@@ -1,0 +1,588 @@
+export const BACKEND_ORIGIN =
+  import.meta.env.VITE_API_ORIGIN ||
+  (import.meta.env.DEV ? 'http://127.0.0.1:8080' : window.location.origin);
+export const API_BASE = `${BACKEND_ORIGIN}/api`;
+export const TOKEN_KEY = 'discovod_token';
+
+export function resolveAssetUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  if (url.startsWith('/uploads/')) {
+    return `${BACKEND_ORIGIN}${url}`;
+  }
+  return url;
+}
+
+export type UserStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
+
+export interface UserPublic {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string | null;
+  avatarUrl: string | null;
+  bannerColor: string;
+  bannerUrl: string | null;
+  bio: string;
+  pronouns: string;
+  status: UserStatus;
+  customStatus: string;
+  isAdmin: boolean;
+  createdAt: number;
+}
+
+export interface InviteCode {
+  code: string;
+  createdBy: string | null;
+  creatorName: string | null;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: number | null;
+  grantsAdmin: boolean;
+  createdAt: number;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserPublic;
+}
+
+export type Permission =
+  | 'ADMINISTRATOR'
+  | 'MANAGE_SERVER'
+  | 'MANAGE_CHANNELS'
+  | 'MANAGE_ROLES'
+  | 'MANAGE_MESSAGES'
+  | 'KICK_MEMBERS'
+  | 'BAN_MEMBERS'
+  | 'CREATE_INVITE';
+
+export interface ServerCategory {
+  id: string;
+  serverId: string;
+  name: string;
+  position: number;
+}
+
+export interface ServerChannel {
+  id: string;
+  serverId: string;
+  categoryId: string | null;
+  name: string;
+  type: 'text' | 'voice';
+  position: number;
+  createdAt: number;
+}
+
+export interface ServerRole {
+  id: string;
+  serverId: string;
+  name: string;
+  color: string;
+  position: number;
+  hoist: boolean;
+  permissions: Permission[];
+}
+
+export interface ServerMember {
+  userId: string;
+  joinedAt: number;
+  roleIds: string[];
+}
+
+export interface ServerEmoji {
+  id: string;
+  serverId: string;
+  name: string;
+  imageUrl: string;
+  uploadedBy: string | null;
+  createdAt: number;
+}
+
+export interface ServerSticker {
+  id: string;
+  serverId: string;
+  name: string;
+  imageUrl: string;
+  uploadedBy: string | null;
+  createdAt: number;
+}
+
+export interface MessageAttachment {
+  id: string;
+  url: string;
+  name: string;
+  size: number;
+  mimeType: string;
+}
+
+export interface MessageEmbed {
+  url: string;
+  title?: string;
+  description?: string;
+  image?: string;
+  siteName?: string;
+}
+
+export interface ServerFull {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  ownerId: string;
+  createdAt: number;
+  categories: ServerCategory[];
+  channels: ServerChannel[];
+  roles: ServerRole[];
+  members: ServerMember[];
+  emojis: ServerEmoji[];
+  stickers: ServerSticker[];
+}
+
+export interface DmChannel {
+  id: string;
+  type: 'direct' | 'group';
+  name: string | null;
+  ownerId: string | null;
+  memberIds: string[];
+  createdAt: number;
+}
+
+export interface ServerInvite {
+  code: string;
+  serverId: string;
+  createdBy: string | null;
+  creatorName: string | null;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearStoredToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(options.headers);
+  const isFormData = options.body instanceof FormData;
+
+  if (options.body && !isFormData && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers
+    });
+  } catch {
+    throw new Error('Не удалось подключиться к серверу. Убедитесь, что бэкенд запущен.');
+  }
+
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    throw new Error(data?.error || `Ошибка сервера (${res.status})`);
+  }
+
+  return data as T;
+}
+
+export const api = {
+  register(payload: {
+    inviteCode: string;
+    username: string;
+    displayName?: string;
+    email?: string;
+    password: string;
+  }) {
+    return request<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  login(payload: { login: string; password: string }) {
+    return request<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  getMe() {
+    return request<{ user: UserPublic }>('/auth/me');
+  },
+
+  changePassword(payload: { currentPassword: string; newPassword: string }) {
+    return request<{ ok: boolean }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  getInvites() {
+    return request<{ invites: InviteCode[] }>('/invites');
+  },
+
+  createInvite(payload: { maxUses?: number | null; expiresInHours?: number | null }) {
+    return request<{ invite: InviteCode }>('/invites', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  deleteInvite(code: string) {
+    return request<{ ok: boolean }>(`/invites/${encodeURIComponent(code)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  getUsers() {
+    return request<{ users: UserPublic[] }>('/users');
+  },
+
+  updateProfile(
+    payload: Partial<{
+      displayName: string;
+      pronouns: string;
+      bio: string;
+      bannerColor: string;
+      customStatus: string;
+      status: UserStatus;
+    }>
+  ) {
+    return request<{ user: UserPublic }>('/users/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  uploadAvatar(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<{ user: UserPublic }>('/users/me/avatar', {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteAvatar() {
+    return request<{ user: UserPublic }>('/users/me/avatar', {
+      method: 'DELETE'
+    });
+  },
+
+  uploadBanner(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<{ user: UserPublic }>('/users/me/banner', {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteBanner() {
+    return request<{ user: UserPublic }>('/users/me/banner', {
+      method: 'DELETE'
+    });
+  },
+
+  // Servers
+  getServers() {
+    return request<{ servers: ServerFull[] }>('/servers');
+  },
+
+  createServer(name: string) {
+    return request<{ server: ServerFull }>('/servers', {
+      method: 'POST',
+      body: JSON.stringify({ name })
+    });
+  },
+
+  joinServer(code: string) {
+    return request<{ server: ServerFull }>('/servers/join', {
+      method: 'POST',
+      body: JSON.stringify({ code })
+    });
+  },
+
+  updateServer(serverId: string, payload: { name: string }) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  uploadServerIcon(serverId: string, file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/icon`, {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteServer(serverId: string) {
+    return request<{ ok: boolean }>(`/servers/${encodeURIComponent(serverId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  leaveServer(serverId: string) {
+    return request<{ ok: boolean }>(`/servers/${encodeURIComponent(serverId)}/leave`, {
+      method: 'POST'
+    });
+  },
+
+  // Categories
+  createCategory(serverId: string, name: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/categories`, {
+      method: 'POST',
+      body: JSON.stringify({ name })
+    });
+  },
+
+  updateCategory(serverId: string, categoryId: string, name: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/categories/${encodeURIComponent(categoryId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name })
+    });
+  },
+
+  deleteCategory(serverId: string, categoryId: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/categories/${encodeURIComponent(categoryId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Channels
+  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice'; categoryId?: string | null }) {
+    return request<{ server: ServerFull; channelId: string }>(`/servers/${encodeURIComponent(serverId)}/channels`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  updateChannel(serverId: string, channelId: string, payload: { name?: string; categoryId?: string | null }) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  deleteChannel(serverId: string, channelId: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Roles
+  createRole(serverId: string, payload: { name: string; color?: string; hoist?: boolean; permissions?: Permission[] }) {
+    return request<{ server: ServerFull; roleId: string }>(`/servers/${encodeURIComponent(serverId)}/roles`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  reorderRoles(serverId: string, roleIds: string[]) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/roles/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ roleIds })
+    });
+  },
+
+  updateRole(
+    serverId: string,
+    roleId: string,
+    payload: Partial<{ name: string; color: string; hoist: boolean; permissions: Permission[]; position: number }>
+  ) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  deleteRole(serverId: string, roleId: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  setMemberRoles(serverId: string, userId: string, roleIds: string[]) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/roles`, {
+      method: 'PUT',
+      body: JSON.stringify({ roleIds })
+    });
+  },
+
+  kickMember(serverId: string, userId: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/kick`, {
+      method: 'POST'
+    });
+  },
+
+  banMember(serverId: string, userId: string, reason?: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/ban`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    });
+  },
+
+  // Server Invites
+  getServerInvites(serverId: string) {
+    return request<{ invites: ServerInvite[] }>(`/servers/${encodeURIComponent(serverId)}/invites`);
+  },
+
+  createServerInvite(serverId: string, payload: { maxUses?: number | null }) {
+    return request<{ invite: ServerInvite }>(`/servers/${encodeURIComponent(serverId)}/invites`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  deleteServerInvite(serverId: string, code: string) {
+    return request<{ ok: boolean }>(`/servers/${encodeURIComponent(serverId)}/invites/${encodeURIComponent(code)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Channels & Search
+  getChannelMessages(channelId: string, before?: number, limit = 50) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (before) params.set('before', String(before));
+    return request<{ messages: any[]; hasMore: boolean }>(
+      `/channels/${encodeURIComponent(channelId)}/messages?${params.toString()}`
+    );
+  },
+
+  getPinnedMessages(channelId: string) {
+    return request<{ messages: any[] }>(`/channels/${encodeURIComponent(channelId)}/pins`);
+  },
+
+  markChannelRead(channelId: string) {
+    return request<{ lastReadAt: number }>(`/channels/${encodeURIComponent(channelId)}/read`, {
+      method: 'POST'
+    });
+  },
+
+  searchServerMessages(serverId: string, q: string, authorId?: string) {
+    const params = new URLSearchParams({ q });
+    if (authorId) params.set('authorId', authorId);
+    return request<{ messages: any[] }>(
+      `/servers/${encodeURIComponent(serverId)}/search?${params.toString()}`
+    );
+  },
+
+  uploadAttachments(channelId: string, files: File[]) {
+    const formData = new FormData();
+    for (const f of files) {
+      formData.append('files', f);
+    }
+    return request<{ attachments: MessageAttachment[] }>(
+      `/channels/${encodeURIComponent(channelId)}/attachments`,
+      { method: 'POST', body: formData }
+    );
+  },
+
+  uploadServerEmoji(serverId: string, name: string, file: File) {
+    const formData = new FormData();
+    formData.append('name', name);
+    formData.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/emojis`, {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteServerEmoji(serverId: string, emojiId: string) {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/emojis/${encodeURIComponent(emojiId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  uploadServerSticker(serverId: string, name: string, file: File) {
+    const formData = new FormData();
+    formData.append('name', name);
+    formData.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/stickers`, {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteServerSticker(serverId: string, stickerId: string) {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/stickers/${encodeURIComponent(stickerId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  // DMs & Group Chats
+  getDms() {
+    return request<{ dms: DmChannel[] }>('/dms');
+  },
+
+  openDirectDm(targetUserId: string) {
+    return request<{ dm: DmChannel }>('/dms/direct', {
+      method: 'POST',
+      body: JSON.stringify({ targetUserId })
+    });
+  },
+
+  createGroupDm(name: string | null, memberIds: string[]) {
+    return request<{ dm: DmChannel }>('/dms/group', {
+      method: 'POST',
+      body: JSON.stringify({ name, memberIds })
+    });
+  },
+
+  renameGroupDm(dmId: string, name: string | null) {
+    return request<{ dm: DmChannel }>(`/dms/${encodeURIComponent(dmId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name })
+    });
+  },
+
+  addDmMember(dmId: string, userId: string) {
+    return request<{ dm: DmChannel }>(`/dms/${encodeURIComponent(dmId)}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ userId })
+    });
+  },
+
+  removeDmMember(dmId: string, userId: string) {
+    return request<{ ok: boolean }>(`/dms/${encodeURIComponent(dmId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'DELETE'
+    });
+  }
+};

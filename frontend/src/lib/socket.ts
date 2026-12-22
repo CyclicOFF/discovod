@@ -1,0 +1,344 @@
+import { useAppStore } from '../store/useAppStore';
+import type { Message, VoiceParticipant } from '../store/useAppStore';
+import type { DmChannel, MessageAttachment, ServerFull, UserPublic, UserStatus } from './api';
+import { playNotificationSound } from './sound';
+
+export interface WebRtcSignalPayload {
+  type: 'offer' | 'answer' | 'ice';
+  sdp?: any;
+  candidate?: any;
+}
+
+export type ServerEvent =
+  | {
+      type: 'INIT_STATE';
+      payload: {
+        messagesByChannel: Record<string, Message[]>;
+        users: UserPublic[];
+        servers: ServerFull[];
+        dms: DmChannel[];
+        readStates: Record<string, number>;
+        voiceStates: Record<string, VoiceParticipant[]>;
+      };
+    }
+  | { type: 'VOICE_STATES_SYNC'; payload: { voiceStates: Record<string, VoiceParticipant[]> } }
+  | { type: 'WEBRTC_SIGNAL'; payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload } }
+  | { type: 'USER_UPDATE'; payload: { user: UserPublic } }
+  | { type: 'DM_UPDATE'; payload: { dm: DmChannel } }
+  | { type: 'DM_DELETE'; payload: { dmId: string } }
+  | { type: 'SERVER_UPDATE'; payload: { server: ServerFull } }
+  | { type: 'SERVER_DELETE'; payload: { serverId: string } }
+  | { type: 'MESSAGE_CREATE'; payload: { channelId: string; message: Message } }
+  | { type: 'MESSAGE_UPDATE'; payload: { channelId: string; message: Message } }
+  | { type: 'MESSAGE_DELETE'; payload: { channelId: string; messageId: string } }
+  | { type: 'TYPING_START'; payload: { channelId: string; userId: string; displayName: string } }
+  | { type: 'PRESENCE_UPDATE'; payload: { userId: string; status: UserStatus } };
+
+type VoiceSyncHandler = (voiceStates: Record<string, VoiceParticipant[]>) => void;
+type SignalHandler = (fromUserId: string, channelId: string, signal: WebRtcSignalPayload) => void;
+
+class SocketClient {
+  private ws: WebSocket | null = null;
+  private baseUrl: string;
+  private token: string | null = null;
+  private shouldReconnect = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private voiceSyncHandler: VoiceSyncHandler | null = null;
+  private signalHandler: SignalHandler | null = null;
+
+  constructor(baseUrl: string) {
+    this.baseUrl = baseUrl;
+  }
+
+  setVoiceHandlers(onSync: VoiceSyncHandler, onSignal: SignalHandler) {
+    this.voiceSyncHandler = onSync;
+    this.signalHandler = onSignal;
+  }
+
+  connect(token: string) {
+    if (!token) return;
+
+    const sameActive =
+      this.token === token &&
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING);
+
+    if (sameActive) return;
+
+    if (this.ws) {
+      this.disconnect();
+    }
+
+    this.token = token;
+    this.shouldReconnect = true;
+
+    const url = `${this.baseUrl}?token=${encodeURIComponent(token)}`;
+    console.log('[WebSocket] Подключение к Discovod Backend...');
+
+    try {
+      this.ws = new WebSocket(url);
+    } catch (err) {
+      console.warn('[WebSocket] Ошибка инициализации:', err);
+      this.scheduleReconnect();
+      return;
+    }
+
+    this.ws.onopen = () => {
+      console.log('⚡ [WebSocket] Успешно подключено к Discovod Backend!');
+      useAppStore.getState().setIsConnected(true);
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+    };
+
+    this.ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as ServerEvent;
+        this.handleServerEvent(data);
+      } catch (err) {
+        console.error('[WebSocket] Ошибка парсинга сообщения:', err);
+      }
+    };
+
+    this.ws.onclose = (event) => {
+      useAppStore.getState().setIsConnected(false);
+      this.ws = null;
+
+      if (event.code === 4001) {
+        console.warn('[WebSocket] Сессия недействительна, выполняем выход.');
+        this.shouldReconnect = false;
+        this.token = null;
+        useAppStore.getState().logout();
+        return;
+      }
+
+      if (this.shouldReconnect && this.token) {
+        console.log('[WebSocket] Соединение закрыто. Переподключение через 3 секунды...');
+        this.scheduleReconnect();
+      }
+    };
+
+    this.ws.onerror = (error) => {
+      console.warn('[WebSocket] Ошибка сети:', error);
+      this.ws?.close();
+    };
+  }
+
+  disconnect() {
+    this.shouldReconnect = false;
+    this.token = null;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      const socket = this.ws;
+      this.ws = null;
+      socket.onclose = null;
+      socket.close();
+    }
+    useAppStore.getState().setIsConnected(false);
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnectTimer || !this.shouldReconnect || !this.token) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.shouldReconnect && this.token) {
+        this.connect(this.token);
+      }
+    }, 3000);
+  }
+
+  private handleServerEvent(event: ServerEvent) {
+    const store = useAppStore.getState();
+
+    switch (event.type) {
+      case 'INIT_STATE':
+        if (event.payload.users) {
+          store.setUsers(event.payload.users);
+        }
+        if (event.payload.servers) {
+          store.setServers(event.payload.servers);
+        }
+        if (event.payload.dms) {
+          store.setDms(event.payload.dms);
+        }
+        if (event.payload.readStates) {
+          store.setReadStates(event.payload.readStates);
+        }
+        if (event.payload.voiceStates) {
+          store.setVoiceStates(event.payload.voiceStates);
+          this.voiceSyncHandler?.(event.payload.voiceStates);
+        }
+        if (event.payload.messagesByChannel) {
+          store.setInitialMessages(event.payload.messagesByChannel);
+        }
+        break;
+
+      case 'VOICE_STATES_SYNC':
+        store.setVoiceStates(event.payload.voiceStates);
+        this.voiceSyncHandler?.(event.payload.voiceStates);
+        break;
+
+      case 'WEBRTC_SIGNAL':
+        this.signalHandler?.(event.payload.fromUserId, event.payload.channelId, event.payload.signal);
+        break;
+
+      case 'USER_UPDATE':
+        store.upsertUser(event.payload.user);
+        break;
+
+      case 'DM_UPDATE':
+        store.upsertDm(event.payload.dm);
+        break;
+
+      case 'DM_DELETE':
+        store.removeDm(event.payload.dmId);
+        break;
+
+      case 'SERVER_UPDATE':
+        store.upsertServer(event.payload.server);
+        break;
+
+      case 'SERVER_DELETE':
+        store.removeServer(event.payload.serverId);
+        break;
+
+      case 'MESSAGE_CREATE': {
+        const { channelId, message } = event.payload;
+        store.addMessageFromServer(channelId, message);
+
+        const isOther = message.authorId !== store.currentUser?.id;
+        const isCurrentVisible = channelId === store.activeChannelId && !document.hidden;
+
+        if (isCurrentVisible) {
+          store.markChannelAsRead(channelId);
+        } else if (isOther && store.currentUser?.status !== 'dnd' && !store.isDeafened) {
+          playNotificationSound();
+        }
+        break;
+      }
+
+      case 'MESSAGE_UPDATE':
+        store.updateMessageFromServer(event.payload.channelId, event.payload.message);
+        break;
+
+      case 'MESSAGE_DELETE':
+        store.deleteMessage(event.payload.channelId, event.payload.messageId);
+        break;
+
+      case 'TYPING_START':
+        if (event.payload.userId !== store.currentUser?.id) {
+          store.addTypingUser(event.payload.channelId, event.payload.userId, event.payload.displayName);
+        }
+        break;
+
+      case 'PRESENCE_UPDATE':
+        store.updateUserPresence(event.payload.userId, event.payload.status);
+        break;
+
+      default:
+        console.warn('[WebSocket] Неизвестный тип события:', event);
+    }
+  }
+
+  sendMessage(channelId: string, content: string, replyToId?: string | null, attachments?: MessageAttachment[]) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'SEND_MESSAGE',
+        payload: { channelId, content, replyToId: replyToId || null, attachments: attachments || [] }
+      }));
+    }
+  }
+
+  editMessage(channelId: string, messageId: string, content: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'EDIT_MESSAGE',
+        payload: { channelId, messageId, content }
+      }));
+    }
+  }
+
+  pinMessage(channelId: string, messageId: string, pinned: boolean) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'PIN_MESSAGE',
+        payload: { channelId, messageId, pinned }
+      }));
+    }
+  }
+
+  toggleReaction(channelId: string, messageId: string, emoji: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'REACTION_TOGGLE',
+        payload: { channelId, messageId, emoji }
+      }));
+    }
+  }
+
+  sendTyping(channelId: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'TYPING_START',
+        payload: { channelId }
+      }));
+    }
+  }
+
+  deleteMessage(channelId: string, messageId: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'DELETE_MESSAGE',
+        payload: { channelId, messageId }
+      }));
+    }
+  }
+
+  setStatus(status: 'online' | 'idle' | 'dnd' | 'invisible') {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'SET_STATUS',
+        payload: { status }
+      }));
+    }
+  }
+
+  joinVoice(channelId: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ action: 'VOICE_JOIN', payload: { channelId } }));
+    }
+  }
+
+  leaveVoice() {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ action: 'VOICE_LEAVE', payload: {} }));
+    }
+  }
+
+  updateVoiceState(state: { muted: boolean; deafened: boolean; camera?: boolean; screen?: boolean }) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ action: 'VOICE_STATE_UPDATE', payload: state }));
+    }
+  }
+
+  sendWebRtcSignal(targetUserId: string, channelId: string, signal: WebRtcSignalPayload) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'WEBRTC_SIGNAL',
+        payload: { targetUserId, channelId, signal }
+      }));
+    }
+  }
+}
+
+const DEFAULT_WS_URL =
+  import.meta.env.VITE_WS_URL ||
+  (import.meta.env.DEV
+    ? 'ws://127.0.0.1:8080/ws'
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`);
+
+export const socketClient = new SocketClient(DEFAULT_WS_URL);

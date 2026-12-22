@@ -1,0 +1,992 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Ban, Check, Copy, Plus, Shield, Trash2, Upload, UserMinus, X } from 'lucide-react';
+import { api, resolveAssetUrl } from '../../lib/api';
+import type { Permission, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
+import { cn } from '../../lib/utils';
+import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+
+const ROLE_COLOR_PRESETS = ['#4ade80', '#5865F2', '#f87171', '#f0b232', '#eb459e', '#38bdf8', '#c084fc', '#99aab5'];
+
+const PERMISSION_META: Array<{ key: Permission; label: string; desc: string }> = [
+  { key: 'ADMINISTRATOR', label: 'Администратор', desc: 'Даёт все права на сервере.' },
+  { key: 'MANAGE_SERVER', label: 'Управлять сервером', desc: 'Изменять название, иконку и приглашения.' },
+  { key: 'MANAGE_CHANNELS', label: 'Управлять каналами', desc: 'Создавать, изменять и удалять каналы и категории.' },
+  { key: 'MANAGE_ROLES', label: 'Управлять ролями', desc: 'Создавать и выдавать роли участникам.' },
+  { key: 'MANAGE_MESSAGES', label: 'Управлять сообщениями', desc: 'Удалять чужие сообщения в каналах.' },
+  { key: 'KICK_MEMBERS', label: 'Выгонять участников', desc: 'Исключать пользователей с сервера.' },
+  { key: 'BAN_MEMBERS', label: 'Банить участников', desc: 'Блокировать пользователей на сервере.' },
+  { key: 'CREATE_INVITE', label: 'Создавать приглашения', desc: 'Генерировать инвайт-коды на этот сервер.' }
+];
+
+type TabId = 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers';
+
+export function ServerSettingsModal() {
+  const {
+    serverSettings,
+    setServerSettings,
+    servers,
+    users,
+    currentUser,
+    upsertServer,
+    removeServer
+  } = useAppStore();
+
+  const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Overview state
+  const [serverName, setServerName] = useState('');
+  const [savingOverview, setSavingOverview] = useState(false);
+  const [uploadingIcon, setUploadingIcon] = useState(false);
+  const iconInputRef = useRef<HTMLInputElement>(null);
+
+  // Roles state
+  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
+  const [roleDraft, setRoleDraft] = useState<{
+    name: string;
+    color: string;
+    hoist: boolean;
+    permissions: Permission[];
+  } | null>(null);
+  const [savingRole, setSavingRole] = useState(false);
+
+  // Invites state
+  const [invites, setInvites] = useState<ServerInvite[]>([]);
+  const [invitesLoading, setInvitesLoading] = useState(false);
+  const [inviteMaxUses, setInviteMaxUses] = useState('1');
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  // Emojis & Stickers state
+  const [newEmojiName, setNewEmojiName] = useState('');
+  const [newEmojiFile, setNewEmojiFile] = useState<File | null>(null);
+  const [uploadingEmoji, setUploadingEmoji] = useState(false);
+  const [newStickerName, setNewStickerName] = useState('');
+  const [newStickerFile, setNewStickerFile] = useState<File | null>(null);
+  const [uploadingSticker, setUploadingSticker] = useState(false);
+
+  const server = serverSettings ? servers.find((s) => s.id === serverSettings.serverId) : undefined;
+
+  useEffect(() => {
+    if (serverSettings?.tab) {
+      setActiveTab(serverSettings.tab);
+    } else {
+      setActiveTab('overview');
+    }
+    setFeedback(null);
+  }, [serverSettings]);
+
+  useEffect(() => {
+    if (server) {
+      setServerName(server.name);
+      if (selectedRoleId) {
+        const found = server.roles.find((r) => r.id === selectedRoleId);
+        if (found) {
+          setRoleDraft({
+            name: found.name,
+            color: found.color,
+            hoist: found.hoist,
+            permissions: [...found.permissions]
+          });
+        } else {
+          setSelectedRoleId(null);
+          setRoleDraft(null);
+        }
+      }
+    }
+  }, [server, selectedRoleId]);
+
+  const loadInvites = useCallback(async () => {
+    if (!server) return;
+    setInvitesLoading(true);
+    try {
+      const res = await api.getServerInvites(server.id);
+      setInvites(res.invites);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Не удалось загрузить приглашения' });
+    } finally {
+      setInvitesLoading(false);
+    }
+  }, [server]);
+
+  useEffect(() => {
+    if (serverSettings && activeTab === 'invites' && server) {
+      loadInvites();
+    }
+  }, [serverSettings, activeTab, server, loadInvites]);
+
+  useEffect(() => {
+    if (!serverSettings) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setServerSettings(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [serverSettings, setServerSettings]);
+
+  if (!serverSettings || !server) return null;
+
+  const isOwner = server.ownerId === currentUser?.id;
+  const canManageServer = hasServerPermission(server, currentUser?.id, 'MANAGE_SERVER');
+  const canManageRoles = hasServerPermission(server, currentUser?.id, 'MANAGE_ROLES');
+  const canKick = hasServerPermission(server, currentUser?.id, 'KICK_MEMBERS');
+  const canBan = hasServerPermission(server, currentUser?.id, 'BAN_MEMBERS');
+  const canInvite = hasServerPermission(server, currentUser?.id, 'CREATE_INVITE') || canManageServer;
+
+  const usersById = new Map<string, UserPublic>();
+  for (const u of users) usersById.set(u.id, u);
+  if (currentUser && !usersById.has(currentUser.id)) usersById.set(currentUser.id, currentUser);
+
+  const tabs: Array<{ id: TabId; label: string; visible: boolean }> = [
+    { id: 'overview', label: 'Обзор', visible: true },
+    { id: 'roles', label: 'Роли', visible: canManageRoles },
+    { id: 'emojis', label: 'Эмодзи', visible: canManageServer },
+    { id: 'stickers', label: 'Стикеры', visible: canManageServer },
+    { id: 'members', label: 'Участники', visible: true },
+    { id: 'invites', label: 'Приглашения', visible: canInvite }
+  ];
+
+  const handleSaveOverview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!serverName.trim()) return;
+    setFeedback(null);
+    setSavingOverview(true);
+    try {
+      const res = await api.updateServer(server.id, { name: serverName.trim() });
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Настройки сервера сохранены' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка сохранения' });
+    } finally {
+      setSavingOverview(false);
+    }
+  };
+
+  const handleIconFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFeedback(null);
+    setUploadingIcon(true);
+    try {
+      const res = await api.uploadServerIcon(server.id, file);
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Иконка сервера обновлена' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка загрузки иконки' });
+    } finally {
+      setUploadingIcon(false);
+    }
+  };
+
+  const handleDeleteServer = async () => {
+    if (!window.confirm(`Удалить сервер «${server.name}» без возможности восстановления?`)) return;
+    try {
+      await api.deleteServer(server.id);
+      removeServer(server.id);
+      setServerSettings(null);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления сервера' });
+    }
+  };
+
+  const handleCreateRole = async () => {
+    setFeedback(null);
+    try {
+      const res = await api.createRole(server.id, {
+        name: 'Новая роль',
+        color: '#5865F2',
+        hoist: true,
+        permissions: []
+      });
+      upsertServer(res.server);
+      setSelectedRoleId(res.roleId);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка создания роли' });
+    }
+  };
+
+  const selectRole = (role: ServerRole) => {
+    setSelectedRoleId(role.id);
+    setRoleDraft({
+      name: role.name,
+      color: role.color,
+      hoist: role.hoist,
+      permissions: [...role.permissions]
+    });
+  };
+
+  const toggleDraftPermission = (perm: Permission) => {
+    if (!roleDraft) return;
+    const has = roleDraft.permissions.includes(perm);
+    setRoleDraft({
+      ...roleDraft,
+      permissions: has
+        ? roleDraft.permissions.filter((p) => p !== perm)
+        : [...roleDraft.permissions, perm]
+    });
+  };
+
+  const handleSaveRole = async () => {
+    if (!selectedRoleId || !roleDraft) return;
+    setFeedback(null);
+    setSavingRole(true);
+    try {
+      const res = await api.updateRole(server.id, selectedRoleId, {
+        name: roleDraft.name.trim(),
+        color: roleDraft.color,
+        hoist: roleDraft.hoist,
+        permissions: roleDraft.permissions
+      });
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Роль сохранена' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка сохранения роли' });
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
+  const handleDeleteRole = async (roleId: string) => {
+    setFeedback(null);
+    try {
+      const res = await api.deleteRole(server.id, roleId);
+      upsertServer(res.server);
+      if (selectedRoleId === roleId) {
+        setSelectedRoleId(null);
+        setRoleDraft(null);
+      }
+      setFeedback({ type: 'ok', text: 'Роль удалена' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления роли' });
+    }
+  };
+
+  const handleMoveRole = async (index: number, direction: -1 | 1) => {
+    const ordered = [...server.roles].sort((a, b) => b.position - a.position);
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= ordered.length) return;
+    const swapped = [...ordered];
+    const [moved] = swapped.splice(index, 1);
+    swapped.splice(targetIndex, 0, moved);
+    setFeedback(null);
+    try {
+      const res = await api.reorderRoles(server.id, swapped.map((r) => r.id));
+      upsertServer(res.server);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Не удалось изменить порядок ролей' });
+    }
+  };
+
+  const handleToggleMemberRole = async (userId: string, roleId: string, currentRoleIds: string[]) => {
+    setFeedback(null);
+    const nextRoleIds = currentRoleIds.includes(roleId)
+      ? currentRoleIds.filter((id) => id !== roleId)
+      : [...currentRoleIds, roleId];
+    try {
+      const res = await api.setMemberRoles(server.id, userId, nextRoleIds);
+      upsertServer(res.server);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка назначения роли' });
+    }
+  };
+
+  const handleKick = async (userId: string) => {
+    setFeedback(null);
+    try {
+      const res = await api.kickMember(server.id, userId);
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Участник исключён' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка исключения' });
+    }
+  };
+
+  const handleBan = async (userId: string) => {
+    setFeedback(null);
+    try {
+      const res = await api.banMember(server.id, userId);
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Участник заблокирован' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка блокировки' });
+    }
+  };
+
+  const handleCreateInvite = async () => {
+    setFeedback(null);
+    try {
+      const maxUses = inviteMaxUses === 'unlimited' ? null : Number(inviteMaxUses);
+      const { invite } = await api.createServerInvite(server.id, { maxUses });
+      setInvites((prev) => [invite, ...prev]);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка создания приглашения' });
+    }
+  };
+
+  const handleDeleteInvite = async (code: string) => {
+    try {
+      await api.deleteServerInvite(server.id, code);
+      setInvites((prev) => prev.filter((i) => i.code !== code));
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления приглашения' });
+    }
+  };
+
+  const handleCopyInvite = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleUploadEmoji = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEmojiFile || !newEmojiName.trim()) return;
+    setFeedback(null);
+    setUploadingEmoji(true);
+    try {
+      const res = await api.uploadServerEmoji(server.id, newEmojiName.trim(), newEmojiFile);
+      upsertServer(res.server);
+      setNewEmojiName('');
+      setNewEmojiFile(null);
+      setFeedback({ type: 'ok', text: 'Эмодзи загружен!' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка загрузки эмодзи' });
+    } finally {
+      setUploadingEmoji(false);
+    }
+  };
+
+  const handleDeleteEmoji = async (emojiId: string) => {
+    try {
+      const res = await api.deleteServerEmoji(server.id, emojiId);
+      upsertServer(res.server);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления эмодзи' });
+    }
+  };
+
+  const handleUploadSticker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStickerFile || !newStickerName.trim()) return;
+    setFeedback(null);
+    setUploadingSticker(true);
+    try {
+      const res = await api.uploadServerSticker(server.id, newStickerName.trim(), newStickerFile);
+      upsertServer(res.server);
+      setNewStickerName('');
+      setNewStickerFile(null);
+      setFeedback({ type: 'ok', text: 'Стикер загружен!' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка загрузки стикера' });
+    } finally {
+      setUploadingSticker(false);
+    }
+  };
+
+  const handleDeleteSticker = async (stickerId: string) => {
+    try {
+      const res = await api.deleteServerSticker(server.id, stickerId);
+      upsertServer(res.server);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления стикера' });
+    }
+  };
+
+  const iconSrc = resolveAssetUrl(server.iconUrl);
+
+  return (
+    <div className="fixed inset-0 z-[110] flex bg-discord-gray-600 animate-in fade-in duration-150">
+      {/* Sidebar */}
+      <div className="w-[30%] min-w-[230px] bg-discord-gray-700 flex justify-end pr-4 py-14">
+        <div className="w-[196px] flex flex-col gap-0.5">
+          <div className="px-2 pb-1 text-xs font-bold text-discord-gray-400 uppercase truncate">
+            {server.name}
+          </div>
+          {tabs.filter((t) => t.visible).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                setFeedback(null);
+              }}
+              className={cn(
+                'text-left px-2 py-1.5 rounded cursor-pointer mb-0.5 transition-colors font-medium text-sm',
+                activeTab === tab.id
+                  ? 'bg-discord-gray-500/60 text-gray-200'
+                  : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200'
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+
+          {isOwner && (
+            <>
+              <div className="my-2 border-b border-discord-gray-900/50" />
+              <button
+                type="button"
+                onClick={handleDeleteServer}
+                className="text-left px-2 py-1.5 rounded cursor-pointer text-red-400 hover:bg-red-500/15 font-medium text-sm flex items-center justify-between"
+              >
+                <span>Удалить сервер</span>
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 bg-discord-gray-600 p-10 py-14 relative overflow-y-auto">
+        <div className="w-full max-w-[780px] pr-20">
+          {feedback && (
+            <div className={cn(
+              'mb-5 px-3 py-2 rounded text-sm',
+              feedback.type === 'ok'
+                ? 'bg-green-500/15 border border-green-500/40 text-green-300'
+                : 'bg-red-500/15 border border-red-500/40 text-red-300'
+            )}>
+              {feedback.text}
+            </div>
+          )}
+
+          {activeTab === 'overview' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-6">Обзор сервера</h2>
+              <div className="flex gap-8 items-start flex-col sm:flex-row">
+                <div className="flex flex-col items-center gap-3">
+                  <div className="w-24 h-24 rounded-[24px] bg-discord-blue overflow-hidden flex items-center justify-center text-3xl font-bold text-white shadow-md">
+                    {iconSrc ? (
+                      <img src={iconSrc} alt={server.name} className="w-full h-full object-cover" />
+                    ) : (
+                      server.name.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  {canManageServer && (
+                    <>
+                      <input
+                        ref={iconInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/gif,image/webp"
+                        onChange={handleIconFile}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingIcon}
+                        onClick={() => iconInputRef.current?.click()}
+                        className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded bg-discord-gray-500 hover:bg-discord-gray-400 text-white cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        {uploadingIcon ? 'Загрузка...' : 'Загрузить иконку'}
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <form onSubmit={handleSaveOverview} className="flex-1 w-full">
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                    Название сервера
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={50}
+                    disabled={!canManageServer}
+                    value={serverName}
+                    onChange={(e) => setServerName(e.target.value)}
+                    className="w-full h-10 px-3 rounded bg-[#1e1f22] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60 disabled:opacity-60 mb-4"
+                  />
+                  {canManageServer && (
+                    <button
+                      type="submit"
+                      disabled={savingOverview}
+                      className="px-4 py-2 rounded bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white text-sm font-medium cursor-pointer"
+                    >
+                      {savingOverview ? 'Сохранение...' : 'Сохранить изменения'}
+                    </button>
+                  )}
+                </form>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'roles' && (
+            <div>
+              <div className="flex items-center justify-between mb-6">
+                <h2 className="text-xl font-bold text-white">Роли</h2>
+                <button
+                  type="button"
+                  onClick={handleCreateRole}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Создать роль
+                </button>
+              </div>
+
+              <div className="flex gap-6 flex-col md:flex-row">
+                <div className="w-full md:w-[240px] flex-shrink-0 flex flex-col gap-1">
+                  <div className="text-[11px] text-discord-gray-400 px-1 mb-1">
+                    Выше в списке — выше приоритет цвета и группы
+                  </div>
+                  {server.roles.length === 0 ? (
+                    <div className="text-sm text-discord-gray-400 p-3 bg-[#1e1f22] rounded">
+                      Ролей пока нет.
+                    </div>
+                  ) : (
+                    [...server.roles]
+                      .sort((a, b) => b.position - a.position)
+                      .map((r, idx, arr) => (
+                        <div
+                          key={r.id}
+                          onClick={() => selectRole(r)}
+                          className={cn(
+                            'flex items-center gap-2 px-2.5 py-2 rounded text-sm font-medium cursor-pointer transition-colors group',
+                            selectedRoleId === r.id
+                              ? 'bg-discord-gray-500/70 text-white'
+                              : 'bg-[#1e1f22]/60 text-gray-300 hover:bg-[#1e1f22]'
+                          )}
+                        >
+                          <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: r.color }} />
+                          <span className="truncate flex-1">{r.name}</span>
+                          <div className="flex items-center gap-0.5 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveRole(idx, -1)}
+                              title="Повысить приоритет"
+                              className="p-0.5 rounded hover:bg-discord-gray-600 text-discord-gray-300 hover:text-white disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === arr.length - 1}
+                              onClick={() => handleMoveRole(idx, 1)}
+                              title="Понизить приоритет"
+                              className="p-0.5 rounded hover:bg-discord-gray-600 text-discord-gray-300 hover:text-white disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                  )}
+                </div>
+
+                <div className="flex-1 bg-[#1e1f22] rounded-lg p-5 border border-discord-gray-700/50">
+                  {!roleDraft || !selectedRoleId ? (
+                    <div className="text-sm text-discord-gray-400 flex items-center gap-2">
+                      <Shield className="w-4 h-4" />
+                      Выберите роль слева или создайте новую.
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-5">
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                          Название роли
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={32}
+                          value={roleDraft.name}
+                          onChange={(e) => setRoleDraft({ ...roleDraft, name: e.target.value })}
+                          className="w-full h-9 px-3 rounded bg-[#111214] text-gray-100 text-sm outline-none focus:ring-2 focus:ring-discord-blue/60"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                          Цвет роли
+                        </label>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {ROLE_COLOR_PRESETS.map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setRoleDraft({ ...roleDraft, color: c })}
+                              className={cn(
+                                'w-7 h-7 rounded cursor-pointer border-2',
+                                roleDraft.color.toLowerCase() === c.toLowerCase() ? 'border-white' : 'border-transparent'
+                              )}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={roleDraft.color}
+                            onChange={(e) => setRoleDraft({ ...roleDraft, color: e.target.value })}
+                            className="w-7 h-7 rounded bg-transparent border-0 p-0 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={roleDraft.hoist}
+                          onChange={(e) => setRoleDraft({ ...roleDraft, hoist: e.target.checked })}
+                          className="w-4 h-4 accent-discord-blue"
+                        />
+                        <span className="text-sm text-gray-200">
+                          Отображать участников с этой ролью отдельно в списке
+                        </span>
+                      </label>
+
+                      <div className="border-t border-discord-gray-700/50 pt-4">
+                        <div className="text-xs font-bold uppercase text-discord-gray-400 mb-3">Права</div>
+                        <div className="flex flex-col gap-2.5">
+                          {PERMISSION_META.map((perm) => (
+                            <label key={perm.key} className="flex items-start gap-3 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={roleDraft.permissions.includes(perm.key)}
+                                onChange={() => toggleDraftPermission(perm.key)}
+                                className="w-4 h-4 mt-0.5 accent-discord-blue"
+                              />
+                              <div>
+                                <div className="text-sm font-medium text-gray-200">{perm.label}</div>
+                                <div className="text-xs text-discord-gray-400">{perm.desc}</div>
+                              </div>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-discord-gray-700/50">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRole(selectedRoleId)}
+                          className="text-sm text-red-400 hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          Удалить роль
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingRole}
+                          onClick={handleSaveRole}
+                          className="px-4 py-1.5 rounded bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white text-sm font-medium cursor-pointer"
+                        >
+                          {savingRole ? 'Сохранение...' : 'Сохранить роль'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'members' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-6">
+                Участники — {server.members.length}
+              </h2>
+              <div className="bg-[#1e1f22] rounded-lg border border-discord-gray-700/50 divide-y divide-discord-gray-700/40">
+                {server.members.map((m) => {
+                  const u = usersById.get(m.userId);
+                  if (!u) return null;
+                  const avatarSrc = resolveAssetUrl(u.avatarUrl);
+                  const memberIsOwner = server.ownerId === u.id;
+                  return (
+                    <div key={m.userId} className="p-4 flex items-center justify-between gap-4 flex-wrap">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-discord-blue overflow-hidden flex items-center justify-center text-white font-bold flex-shrink-0">
+                          {avatarSrc ? (
+                            <img src={avatarSrc} alt={u.displayName} className="w-full h-full object-cover" />
+                          ) : (
+                            u.displayName.charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-medium text-white flex items-center gap-2">
+                            <span className="truncate">{u.displayName}</span>
+                            {memberIsOwner && (
+                              <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-yellow-500/20 text-yellow-300 font-bold">
+                                Владелец
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-discord-gray-400">@{u.username}</div>
+                          {canManageRoles && server.roles.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                              {server.roles.map((r) => {
+                                const has = m.roleIds.includes(r.id);
+                                return (
+                                  <button
+                                    key={r.id}
+                                    type="button"
+                                    onClick={() => handleToggleMemberRole(m.userId, r.id, m.roleIds)}
+                                    className={cn(
+                                      'text-[11px] px-2 py-0.5 rounded-full border transition-colors cursor-pointer flex items-center gap-1',
+                                      has ? 'bg-discord-gray-700 text-white' : 'bg-transparent text-discord-gray-400 border-discord-gray-700 hover:text-gray-200'
+                                    )}
+                                    style={has ? { borderColor: r.color } : undefined}
+                                  >
+                                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }} />
+                                    {r.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {!memberIsOwner && u.id !== currentUser?.id && (
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          {canKick && (
+                            <button
+                              type="button"
+                              onClick={() => handleKick(u.id)}
+                              title="Исключить"
+                              className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-discord-gray-700 hover:bg-orange-500/80 text-gray-200 text-xs cursor-pointer"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                              Кик
+                            </button>
+                          )}
+                          {canBan && (
+                            <button
+                              type="button"
+                              onClick={() => handleBan(u.id)}
+                              title="Заблокировать"
+                              className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-discord-gray-700 hover:bg-red-500/80 text-gray-200 text-xs cursor-pointer"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              Бан
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'emojis' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-2">Эмодзи сервера</h2>
+              <p className="text-sm text-discord-gray-400 mb-5">
+                Загружайте PNG, GIF или WebP (до 2 МБ). Используйте в чате как <code className="bg-[#1e1f22] px-1.5 py-0.5 rounded text-gray-200">:имя:</code> или через пикер эмодзи.
+              </p>
+
+              <form onSubmit={handleUploadEmoji} className="bg-[#1e1f22] p-4 rounded-lg border border-discord-gray-700/50 flex flex-wrap items-end gap-3 mb-6">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1">Имя (латиница, _)</label>
+                  <input
+                    type="text"
+                    required
+                    pattern="[a-zA-Z0-9_]{2,32}"
+                    value={newEmojiName}
+                    onChange={(e) => setNewEmojiName(e.target.value)}
+                    placeholder="pepe_happy"
+                    className="h-9 px-3 rounded bg-[#111214] text-gray-100 text-sm outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1">Изображение</label>
+                  <input
+                    type="file"
+                    required
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    onChange={(e) => setNewEmojiFile(e.target.files?.[0] || null)}
+                    className="text-xs text-gray-300 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-discord-gray-600 file:text-white file:cursor-pointer"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={uploadingEmoji || !newEmojiFile}
+                  className="h-9 px-4 rounded bg-discord-blue hover:bg-[#4752C4] disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
+                >
+                  {uploadingEmoji ? 'Загрузка...' : 'Загрузить эмодзи'}
+                </button>
+              </form>
+
+              <div className="bg-[#1e1f22] rounded-lg border border-discord-gray-700/50 divide-y divide-discord-gray-700/40">
+                {(server.emojis || []).length === 0 ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Кастомных эмодзи пока нет.</div>
+                ) : (
+                  (server.emojis || []).map((em) => (
+                    <div key={em.id} className="flex items-center justify-between px-4 py-2.5">
+                      <div className="flex items-center gap-3">
+                        <img src={resolveAssetUrl(em.imageUrl)} alt={em.name} className="w-8 h-8 object-contain" />
+                        <span className="font-mono text-sm text-gray-200">:{em.name}:</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteEmoji(em.id)}
+                        className="p-1.5 rounded bg-discord-gray-700 hover:bg-red-500/80 text-gray-200 cursor-pointer"
+                        title="Удалить"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'stickers' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-2">Стикеры сервера</h2>
+              <p className="text-sm text-discord-gray-400 mb-5">
+                Загружайте PNG, GIF или WebP (до 4 МБ). Стикеры появятся в кнопке стикеров справа в поле ввода чата.
+              </p>
+
+              <form onSubmit={handleUploadSticker} className="bg-[#1e1f22] p-4 rounded-lg border border-discord-gray-700/50 flex flex-wrap items-end gap-3 mb-6">
+                <div>
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1">Название</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={32}
+                    value={newStickerName}
+                    onChange={(e) => setNewStickerName(e.target.value)}
+                    placeholder="Привет"
+                    className="h-9 px-3 rounded bg-[#111214] text-gray-100 text-sm outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1">Изображение</label>
+                  <input
+                    type="file"
+                    required
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    onChange={(e) => setNewStickerFile(e.target.files?.[0] || null)}
+                    className="text-xs text-gray-300 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-discord-gray-600 file:text-white file:cursor-pointer"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={uploadingSticker || !newStickerFile}
+                  className="h-9 px-4 rounded bg-discord-blue hover:bg-[#4752C4] disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
+                >
+                  {uploadingSticker ? 'Загрузка...' : 'Загрузить стикер'}
+                </button>
+              </form>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {(server.stickers || []).length === 0 ? (
+                  <div className="col-span-full p-4 bg-[#1e1f22] rounded-lg text-sm text-discord-gray-400">
+                    Стикеров пока нет.
+                  </div>
+                ) : (
+                  (server.stickers || []).map((st) => (
+                    <div key={st.id} className="relative bg-[#1e1f22] border border-discord-gray-700/50 rounded-lg p-3 flex flex-col items-center group">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSticker(st.id)}
+                        className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 p-1 rounded bg-red-500/80 hover:bg-red-500 text-white cursor-pointer transition-opacity"
+                        title="Удалить стикер"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <img src={resolveAssetUrl(st.imageUrl)} alt={st.name} className="w-24 h-24 object-contain mb-2" />
+                      <div className="text-xs text-gray-200 truncate w-full text-center">{st.name}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'invites' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-2">Приглашения на сервер</h2>
+              <p className="text-sm text-discord-gray-400 mb-4">
+                Поделитесь кодом, чтобы зарегистрированные пользователи могли присоединиться к «{server.name}».
+              </p>
+
+              <div className="flex items-center gap-3 mb-4">
+                <select
+                  value={inviteMaxUses}
+                  onChange={(e) => setInviteMaxUses(e.target.value)}
+                  className="h-9 px-3 rounded bg-[#1e1f22] text-gray-200 text-sm outline-none border border-discord-gray-700/50"
+                >
+                  <option value="1">1 использование</option>
+                  <option value="5">5 использований</option>
+                  <option value="unlimited">Без лимита</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleCreateInvite}
+                  className="flex items-center gap-1.5 h-9 px-4 rounded bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Создать приглашение
+                </button>
+              </div>
+
+              <div className="bg-[#1e1f22] rounded-md border border-discord-gray-700/50 divide-y divide-discord-gray-700/40">
+                {invitesLoading ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Загрузка...</div>
+                ) : invites.length === 0 ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Приглашений пока нет.</div>
+                ) : (
+                  invites.map((inv) => {
+                    const exhausted = inv.maxUses !== null && inv.uses >= inv.maxUses;
+                    return (
+                      <div key={inv.code} className="flex items-center justify-between px-4 py-3 gap-4">
+                        <div>
+                          <div className={cn('font-mono text-sm font-bold tracking-wider', exhausted ? 'text-discord-gray-400 line-through' : 'text-white')}>
+                            {inv.code}
+                          </div>
+                          <div className="text-xs text-discord-gray-400 mt-0.5">
+                            Использовано: {inv.uses} / {inv.maxUses === null ? '∞' : inv.maxUses}
+                            {inv.creatorName ? ` • Создал: ${inv.creatorName}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyInvite(inv.code)}
+                            className="p-1.5 rounded bg-discord-gray-700 hover:bg-discord-gray-600 text-gray-200 cursor-pointer"
+                            title="Копировать код"
+                          >
+                            {copiedCode === inv.code ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteInvite(inv.code)}
+                            className="p-1.5 rounded bg-discord-gray-700 hover:bg-red-500/80 text-gray-200 cursor-pointer"
+                            title="Удалить код"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Close */}
+        <div className="absolute top-14 right-10 flex flex-col items-center">
+          <div
+            onClick={() => setServerSettings(null)}
+            className="w-9 h-9 border-2 border-discord-gray-400 rounded-full flex items-center justify-center text-discord-gray-400 hover:text-white hover:border-white cursor-pointer transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </div>
+          <span className="text-[11px] font-bold text-discord-gray-400 mt-1 select-none">ESC</span>
+        </div>
+      </div>
+    </div>
+  );
+}

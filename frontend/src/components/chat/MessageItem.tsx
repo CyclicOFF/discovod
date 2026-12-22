@@ -1,0 +1,510 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { CornerUpLeft, Download, FileText, Pencil, Pin, SmilePlus, Trash2, X } from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { resolveAssetUrl } from '../../lib/api';
+import type { ServerEmoji } from '../../lib/api';
+import { useAppStore } from '../../store/useAppStore';
+import type { Message } from '../../store/useAppStore';
+import { MarkdownContent } from './MarkdownContent';
+import { EmojiPicker } from './EmojiPicker';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+export interface MessageProps {
+  message: Message;
+  repliedMessage?: Message;
+  isHighlighted?: boolean;
+  isEditing?: boolean;
+  canModerate?: boolean;
+  onStartEdit: (id: string) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: (id: string, content: string) => void;
+  onReply: (message: Message) => void;
+  onTogglePin: (message: Message) => void;
+  onToggleReaction: (messageId: string, emoji: string) => void;
+  onDelete: (messageId: string) => void;
+  onJumpToMessage: (messageId: string) => void;
+  onContextMenu?: (e: React.MouseEvent, id: string) => void;
+}
+
+const QUICK_EMOJIS = ['👍', '😂', '❤️'];
+
+export function MessageItem({
+  message,
+  repliedMessage,
+  isHighlighted,
+  isEditing,
+  canModerate,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onReply,
+  onTogglePin,
+  onToggleReaction,
+  onDelete,
+  onJumpToMessage,
+  onContextMenu
+}: MessageProps) {
+  const { setUserPopout, users, servers, currentUser, fontSize, compactMode } = useAppStore();
+  const [editValue, setEditValue] = useState(message.content || '');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<{ url: string; name: string } | null>(null);
+  const editInputRef = useRef<HTMLInputElement>(null);
+
+  const emojiMap = new Map<string, ServerEmoji>();
+  for (const s of servers) {
+    for (const em of s.emojis || []) {
+      if (!emojiMap.has(em.name)) emojiMap.set(em.name, em);
+    }
+  }
+
+  useEffect(() => {
+    if (isEditing) {
+      setEditValue(message.content || '');
+      setTimeout(() => editInputRef.current?.focus(), 0);
+    }
+  }, [isEditing, message.content]);
+
+  const author = message.author || { name: 'User' };
+  const authorId = message.authorId || author.id;
+  const liveUser = authorId
+    ? (currentUser?.id === authorId ? currentUser : users.find((u) => u.id === authorId))
+    : undefined;
+
+  const displayName = liveUser?.displayName || author.name;
+  const avatarSrc = resolveAssetUrl(liveUser?.avatarUrl ?? author.avatarUrl);
+  const nameColor = author.color || (liveUser?.isAdmin ? '#4ade80' : '#ffffff');
+  const isOwn = Boolean(authorId && currentUser?.id && authorId === currentUser.id);
+  const canDelete = isOwn || Boolean(canModerate) || !authorId;
+  const canPin = isOwn || Boolean(canModerate);
+
+  const content = message.content || '';
+  const mentionsMe = Boolean(
+    content.toLowerCase().includes('@everyone') ||
+      (currentUser?.username &&
+        new RegExp(`@${currentUser.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i').test(content))
+  );
+
+  const openPopout = (e: React.MouseEvent<HTMLElement>) => {
+    e.stopPropagation();
+    setUserPopout({
+      rect: e.currentTarget.getBoundingClientRect(),
+      member: liveUser || { name: displayName, status: 'online', bio: '' },
+      position: 'right',
+      isSelf: isOwn
+    });
+  };
+
+  const handleEditKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && editValue.trim()) {
+      e.preventDefault();
+      onSaveEdit(message.id, editValue.trim());
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      onCancelEdit();
+    }
+  };
+
+  const replyAuthorName = repliedMessage
+    ? (repliedMessage.authorId && users.find((u) => u.id === repliedMessage.authorId)?.displayName) ||
+      repliedMessage.author?.name ||
+      'Пользователь'
+    : '';
+
+  const showHeader = Boolean(message.isGroupStart || message.replyToId);
+  const reactions = message.reactions || [];
+
+  return (
+    <div
+      data-message-id={message.id}
+      onContextMenu={(e) => onContextMenu && onContextMenu(e, message.id)}
+      className={cn(
+        'relative flex flex-col px-4 py-0.5 group transition-colors',
+        showHeader && !compactMode ? 'mt-[17px]' : '',
+        mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-discord-gray-900/40',
+        isHighlighted && 'bg-discord-blue/25!'
+      )}
+    >
+      {/* Hover Quick Actions */}
+      {!isEditing && (
+        <div
+          className={cn(
+            'absolute -top-3.5 right-4 z-20 items-center bg-[#2b2d31] border border-[#1e1f22] rounded-md shadow-md px-1 py-0.5 gap-0.5',
+            pickerOpen ? 'flex' : 'hidden group-hover:flex'
+          )}
+        >
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => onToggleReaction(message.id, em)}
+              title={`Реакция ${em}`}
+              className="w-7 h-7 rounded hover:bg-[#3f4147] flex items-center justify-center text-sm cursor-pointer"
+            >
+              {em}
+            </button>
+          ))}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPickerOpen((v) => !v);
+              }}
+              title="Добавить реакцию"
+              className="w-7 h-7 rounded hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+            >
+              <SmilePlus className="w-4 h-4" />
+            </button>
+            {pickerOpen && (
+              <div className="absolute right-0 top-8">
+                <EmojiPicker
+                  onSelect={(em) => onToggleReaction(message.id, em)}
+                  onClose={() => setPickerOpen(false)}
+                />
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onReply(message)}
+            title="Ответить"
+            className="w-7 h-7 rounded hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <CornerUpLeft className="w-4 h-4" />
+          </button>
+          {isOwn && (
+            <button
+              type="button"
+              onClick={() => onStartEdit(message.id)}
+              title="Изменить"
+              className="w-7 h-7 rounded hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {canPin && (
+            <button
+              type="button"
+              onClick={() => onTogglePin(message)}
+              title={message.pinned ? 'Открепить' : 'Закрепить'}
+              className={cn(
+                'w-7 h-7 rounded hover:bg-[#3f4147] flex items-center justify-center cursor-pointer',
+                message.pinned ? 'text-[#f0b232]' : 'text-discord-gray-300 hover:text-white'
+              )}
+            >
+              <Pin className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(message.id)}
+              title="Удалить"
+              className="w-7 h-7 rounded hover:bg-red-500/80 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Reply preview */}
+      {message.replyToId && (
+        <div
+          onClick={() => onJumpToMessage(message.replyToId!)}
+          className="flex items-center gap-1.5 ml-6 mb-0.5 text-xs text-discord-gray-400 hover:text-gray-200 cursor-pointer select-none"
+        >
+          <div className="w-7 h-3 border-l-2 border-t-2 border-discord-gray-500 rounded-tl-md mt-2 flex-shrink-0" />
+          {repliedMessage ? (
+            <>
+              <span className="font-semibold text-gray-300 flex-shrink-0">@{replyAuthorName}</span>
+              <span className="truncate opacity-80">{repliedMessage.content}</span>
+            </>
+          ) : (
+            <span className="italic opacity-70">Исходное сообщение удалено</span>
+          )}
+        </div>
+      )}
+
+      <div className="flex">
+        {compactMode ? (
+          <>
+            <span className="w-12 flex-shrink-0 text-[10px] text-discord-gray-400 text-right select-none pr-2 pt-0.5">
+              {(message.timestamp || '').split(' ').pop()}
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span
+                  onClick={openPopout}
+                  className="font-medium hover:underline cursor-pointer flex-shrink-0"
+                  style={{ color: nameColor, fontSize }}
+                >
+                  {displayName}
+                </span>
+                {isEditing ? (
+                  <div className="flex-1 min-w-[200px]">
+                    <input
+                      ref={editInputRef}
+                      type="text"
+                      value={editValue}
+                      onChange={(e) => setEditValue(e.target.value)}
+                      onKeyDown={handleEditKeyDown}
+                      className="w-full bg-[#383a40] text-gray-100 px-3 py-1.5 rounded outline-none"
+                      style={{ fontSize }}
+                    />
+                    <div className="text-[11px] text-discord-gray-400 mt-1">
+                      Escape — <button type="button" onClick={onCancelEdit} className="text-[#00a8fc] hover:underline cursor-pointer">отмена</button> • Enter — <button type="button" onClick={() => editValue.trim() && onSaveEdit(message.id, editValue.trim())} className="text-[#00a8fc] hover:underline cursor-pointer">сохранить</button>
+                    </div>
+                  </div>
+                ) : (
+                  <span
+                    className="text-gray-200 whitespace-pre-wrap break-words flex-1 min-w-0"
+                    style={{ fontSize, lineHeight: '1.375rem' }}
+                  >
+                    <MarkdownContent content={content} />
+                    {message.editedAt && (
+                      <span className="text-[10px] text-discord-gray-400 ml-1.5">(изменено)</span>
+                    )}
+                    {message.pinned && (
+                      <Pin className="inline w-3 h-3 text-[#f0b232] ml-1.5" />
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="w-[56px] flex-shrink-0 flex justify-start">
+              {showHeader ? (
+                <div
+                  onClick={openPopout}
+                  className="w-10 h-10 rounded-full bg-discord-blue overflow-hidden cursor-pointer mt-0.5 relative"
+                >
+                  {avatarSrc ? (
+                    <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center font-bold text-white">
+                      {displayName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="w-10 text-[11px] text-discord-gray-400 opacity-0 group-hover:opacity-100 flex items-center justify-end h-[1.375rem] pr-1">
+                  {(message.timestamp || '').split(' ').pop()}
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 min-w-0 pb-1 -ml-1">
+              {showHeader && (
+                <div className="flex items-baseline gap-2 mb-0.5">
+                  <span
+                    onClick={openPopout}
+                    className="font-medium hover:underline cursor-pointer"
+                    style={{ color: nameColor }}
+                  >
+                    {displayName}
+                  </span>
+                  <span className="text-xs text-discord-gray-400 font-medium">{message.timestamp}</span>
+                  {message.pinned && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] text-[#f0b232]">
+                      <Pin className="w-3 h-3" /> закреплено
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {isEditing ? (
+                <div>
+                  <input
+                    ref={editInputRef}
+                    type="text"
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                    onKeyDown={handleEditKeyDown}
+                    className="w-full bg-[#383a40] text-gray-100 px-3 py-2 rounded outline-none"
+                    style={{ fontSize }}
+                  />
+                  <div className="text-[11px] text-discord-gray-400 mt-1">
+                    Escape — <button type="button" onClick={onCancelEdit} className="text-[#00a8fc] hover:underline cursor-pointer">отмена</button> • Enter — <button type="button" onClick={() => editValue.trim() && onSaveEdit(message.id, editValue.trim())} className="text-[#00a8fc] hover:underline cursor-pointer">сохранить</button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="text-gray-200 leading-[1.375rem] whitespace-pre-wrap break-words"
+                  style={{ fontSize }}
+                >
+                  <MarkdownContent content={content} />
+                  {message.editedAt && (
+                    <span className="text-[10px] text-discord-gray-400 ml-1.5 select-none">(изменено)</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Attachments */}
+      {message.attachments && message.attachments.length > 0 && (
+        <div className={cn('flex flex-col gap-2 mt-1.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
+          {message.attachments.map((att) => {
+            const url = resolveAssetUrl(att.url) || att.url;
+            if (att.mimeType?.startsWith('image/')) {
+              return (
+                <div key={att.id} className="max-w-[420px]">
+                  <img
+                    src={url}
+                    alt={att.name}
+                    onClick={() => setLightboxUrl({ url, name: att.name })}
+                    className="max-w-full max-h-[320px] rounded-md object-contain cursor-zoom-in border border-[#1e1f22] bg-[#1e1f22]"
+                  />
+                </div>
+              );
+            }
+            if (att.mimeType?.startsWith('video/')) {
+              return (
+                <video
+                  key={att.id}
+                  src={url}
+                  controls
+                  className="max-w-[480px] max-h-[320px] rounded-md bg-black border border-[#1e1f22]"
+                />
+              );
+            }
+            if (att.mimeType?.startsWith('audio/')) {
+              return (
+                <div key={att.id} className="max-w-[380px] bg-[#2b2d31] border border-[#1e1f22] rounded-md p-2.5">
+                  <div className="text-xs text-gray-300 truncate mb-1.5">{att.name}</div>
+                  <audio src={url} controls className="w-full h-8" />
+                </div>
+              );
+            }
+            return (
+              <a
+                key={att.id}
+                href={url}
+                download={att.name}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-3 max-w-[380px] bg-[#2b2d31] hover:bg-[#313338] border border-[#1e1f22] rounded-md p-3 transition-colors"
+              >
+                <FileText className="w-7 h-7 text-discord-blue flex-shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-[#00a8fc] truncate">{att.name}</div>
+                  <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
+                </div>
+                <Download className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+              </a>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Embeds */}
+      {message.embeds && message.embeds.length > 0 && (
+        <div className={cn('flex flex-col gap-2 mt-1.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
+          {message.embeds.map((em, idx) => (
+            <div
+              key={`${em.url}-${idx}`}
+              className="max-w-[440px] bg-[#2b2d31] rounded border-l-4 border-discord-blue p-3 shadow-sm"
+            >
+              {em.siteName && (
+                <div className="text-[11px] text-discord-gray-400 mb-0.5">{em.siteName}</div>
+              )}
+              {em.title && (
+                <a
+                  href={em.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm font-semibold text-[#00a8fc] hover:underline block mb-1"
+                >
+                  {em.title}
+                </a>
+              )}
+              {em.description && (
+                <div className="text-xs text-gray-300 leading-relaxed mb-2">{em.description}</div>
+              )}
+              {em.image && (
+                <img
+                  src={em.image}
+                  alt={em.title || ''}
+                  onClick={() => setLightboxUrl({ url: em.image!, name: em.title || 'preview' })}
+                  className="max-w-full max-h-[240px] rounded object-cover cursor-zoom-in"
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Reactions bar */}
+      {reactions.length > 0 && (
+        <div className={cn('flex flex-wrap gap-1 mt-1 mb-1', compactMode ? 'pl-14' : 'pl-[52px]')}>
+          {reactions.map((r) => {
+            const reactedByMe = Boolean(currentUser?.id && r.userIds.includes(currentUser.id));
+            const customMatch = r.emoji.startsWith(':') && r.emoji.endsWith(':')
+              ? emojiMap.get(r.emoji.slice(1, -1))
+              : undefined;
+            return (
+              <button
+                key={r.emoji}
+                type="button"
+                onClick={() => onToggleReaction(message.id, r.emoji)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-medium cursor-pointer transition-colors',
+                  reactedByMe
+                    ? 'bg-discord-blue/20 border-discord-blue text-[#c9cdfb]'
+                    : 'bg-[#2b2d31] border-transparent text-gray-300 hover:border-discord-gray-500'
+                )}
+              >
+                {customMatch ? (
+                  <img src={resolveAssetUrl(customMatch.imageUrl)} alt={r.emoji} className="w-4 h-4 object-contain" />
+                ) : (
+                  <span className="text-sm leading-none">{r.emoji}</span>
+                )}
+                <span>{r.userIds.length}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Lightbox */}
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-[300] bg-black/85 flex flex-col items-center justify-center p-6 animate-in fade-in duration-100"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            className="absolute top-5 right-5 w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-6 h-6" />
+          </button>
+          <img
+            src={lightboxUrl.url}
+            alt={lightboxUrl.name}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-[90vw] max-h-[82vh] object-contain rounded shadow-2xl"
+          />
+          <div className="mt-3 flex items-center gap-4 text-sm text-gray-300" onClick={(e) => e.stopPropagation()}>
+            <a href={lightboxUrl.url} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">
+              Открыть оригинал
+            </a>
+            <a href={lightboxUrl.url} download={lightboxUrl.name} className="hover:text-white hover:underline flex items-center gap-1">
+              <Download className="w-4 h-4" /> Скачать
+            </a>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

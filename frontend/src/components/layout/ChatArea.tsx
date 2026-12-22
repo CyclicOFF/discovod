@@ -1,0 +1,930 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bell,
+  Copy,
+  FileText,
+  Hash,
+  HelpCircle,
+  Loader2,
+  MessageSquareReply,
+  Pencil,
+  Pin,
+  Plus,
+  Search,
+  Smile,
+  Sticker,
+  Trash2,
+  Upload,
+  Users,
+  X
+} from 'lucide-react';
+import { api, resolveAssetUrl } from '../../lib/api';
+import type { ServerSticker } from '../../lib/api';
+import { socketClient } from '../../lib/socket';
+import { cn } from '../../lib/utils';
+import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import type { Message } from '../../store/useAppStore';
+import { DateDivider } from '../chat/DateDivider';
+import { EmojiPicker } from '../chat/EmojiPicker';
+import { MessageItem } from '../chat/MessageItem';
+import { HomeUsersView } from '../home/HomeUsersView';
+import { VoiceRoomView } from '../voice/VoiceRoomView';
+
+export function ChatArea() {
+  const {
+    activeChannelId,
+    activeServerId,
+    activeDmId,
+    dms,
+    upsertDm,
+    removeDm,
+    servers,
+    users,
+    currentUser,
+    messagesByChannel,
+    hasMoreByChannel,
+    prependMessages,
+    addMessage,
+    deleteMessage,
+    setActiveChannel,
+    typingByChannel,
+    pruneTypingUsers
+  } = useAppStore();
+
+  const [inputValue, setInputValue] = useState('');
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; messageId: string } | null>(null);
+  const [inputEmojiOpen, setInputEmojiOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+
+  // Pending file attachments
+  const [pendingFiles, setPendingFiles] = useState<Array<{ file: File; previewUrl?: string }>>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Pins popover
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const [pinnedList, setPinnedList] = useState<Message[]>([]);
+  const [pinsLoading, setPinsLoading] = useState(false);
+
+  // Search panel
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState<Message[]>([]);
+
+  // Pagination
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  // Mentions autocomplete
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lastTypingSentRef = useRef<number>(0);
+  const prevChannelRef = useRef<string | null>(null);
+
+  const messages = activeChannelId && messagesByChannel[activeChannelId] ? messagesByChannel[activeChannelId] : [];
+  const activeServer = servers.find((s) => s.id === activeServerId);
+  const activeDm = activeServerId === 'home' && activeDmId ? dms.find((d) => d.id === activeDmId) : undefined;
+  const currentChannel = activeServer?.channels.find((c) => c.id === activeChannelId);
+  const canModerate = activeDm
+    ? false
+    : hasServerPermission(activeServer, currentUser?.id, 'MANAGE_MESSAGES') || Boolean(currentUser?.isAdmin);
+
+  const messagesById = useMemo(() => {
+    const map = new Map<string, Message>();
+    for (const m of messages) map.set(m.id, m);
+    return map;
+  }, [messages]);
+
+  // Reset per-channel states on channel change
+  useEffect(() => {
+    if (prevChannelRef.current !== activeChannelId) {
+      prevChannelRef.current = activeChannelId;
+      setReplyTo(null);
+      setEditingMessageId(null);
+      setPinsOpen(false);
+      setMentionQuery(null);
+      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'auto' }), 0);
+    }
+  }, [activeChannelId]);
+
+  // Auto-scroll when a new message arrives at bottom
+  const lastMsgId = messages[messages.length - 1]?.id;
+  useEffect(() => {
+    if (!loadingOlder) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [lastMsgId, loadingOlder]);
+
+  // Prune expired typing indicators
+  useEffect(() => {
+    const timer = setInterval(() => pruneTypingUsers(), 1000);
+    return () => clearInterval(timer);
+  }, [pruneTypingUsers]);
+
+  // Close menus on outside click
+  useEffect(() => {
+    const handleClick = () => {
+      setContextMenu(null);
+      setInputEmojiOpen(false);
+      setStickerOpen(false);
+      setPinsOpen(false);
+    };
+    window.addEventListener('click', handleClick);
+    return () => window.removeEventListener('click', handleClick);
+  }, []);
+
+  if (activeServerId === 'home' && !activeDm) {
+    return <HomeUsersView />;
+  }
+
+  if (activeServerId !== 'home' && (!activeServer || !currentChannel)) {
+    return (
+      <div className="flex-1 bg-discord-gray-600 flex items-center justify-center text-discord-gray-400 text-lg font-medium">
+        Выберите или создайте канал
+      </div>
+    );
+  }
+
+  const isDm = Boolean(activeDm);
+  const otherDmUser = activeDm && activeDm.type === 'direct'
+    ? users.find((u) => u.id === activeDm.memberIds.find((id) => id !== currentUser?.id))
+    : undefined;
+
+  const channelName = activeDm
+    ? (activeDm.type === 'group'
+        ? (activeDm.name || activeDm.memberIds.filter((id) => id !== currentUser?.id).map((id) => users.find((u) => u.id === id)?.displayName).filter(Boolean).join(', ') || 'Групповой чат')
+        : (otherDmUser?.displayName || 'Личный чат'))
+    : (currentChannel?.name || 'Канал');
+
+  if (!isDm && currentChannel?.type === 'voice') {
+    return <VoiceRoomView channelId={currentChannel.id} channelName={channelName} />;
+  }
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setInputValue(val);
+
+    // Check mention token at end of input
+    const m = val.match(/@([a-zA-Z0-9_.-]*)$/);
+    setMentionQuery(m ? m[1].toLowerCase() : null);
+
+    // Send typing indicator throttled
+    const now = Date.now();
+    if (activeChannelId && val.trim() && now - lastTypingSentRef.current > 2500) {
+      lastTypingSentRef.current = now;
+      socketClient.sendTyping(activeChannelId);
+    }
+  };
+
+  const insertMention = (username: string) => {
+    setInputValue((prev) => prev.replace(/@([a-zA-Z0-9_.-]*)$/, `@${username} `));
+    setMentionQuery(null);
+    inputRef.current?.focus();
+  };
+
+  const mentionCandidates = (() => {
+    if (mentionQuery === null) return [];
+    const memberIds = activeServer
+      ? new Set(activeServer.members.map((m) => m.userId))
+      : activeDm
+        ? new Set(activeDm.memberIds)
+        : new Set<string>();
+    const list: Array<{ key: string; username: string; displayName: string; isSpecial?: boolean }> = [
+      { key: 'everyone', username: 'everyone', displayName: 'everyone — уведомить всех', isSpecial: true }
+    ];
+    for (const u of users) {
+      if (!memberIds.has(u.id)) continue;
+      list.push({ key: u.id, username: u.username, displayName: u.displayName });
+    }
+    return list
+      .filter(
+        (c) =>
+          c.username.toLowerCase().includes(mentionQuery) ||
+          c.displayName.toLowerCase().includes(mentionQuery)
+      )
+      .slice(0, 6);
+  })();
+
+  const addPendingFiles = (files: FileList | File[]) => {
+    const incoming = Array.from(files).slice(0, 5 - pendingFiles.length);
+    if (incoming.length === 0) return;
+    const mapped = incoming.map((file) => ({
+      file,
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined
+    }));
+    setPendingFiles((prev) => [...prev, ...mapped].slice(0, 5));
+  };
+
+  const removePendingFile = (idx: number) => {
+    setPendingFiles((prev) => {
+      const target = prev[idx];
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const files = e.clipboardData?.files;
+    if (files && files.length > 0) {
+      e.preventDefault();
+      addPendingFiles(files);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      addPendingFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleSendSticker = (sticker: ServerSticker) => {
+    if (!activeChannelId) return;
+    setStickerOpen(false);
+    const attachment = {
+      id: sticker.id,
+      url: sticker.imageUrl,
+      name: `${sticker.name}.png`,
+      size: 0,
+      mimeType: 'image/png'
+    };
+    addMessage(activeChannelId, '', null, [attachment]);
+    socketClient.sendMessage(activeChannelId, '', null, [attachment]);
+  };
+
+  const handleSendCurrent = async () => {
+    if (!activeChannelId || uploadingFiles) return;
+    const text = inputValue.trim();
+    if (!text && pendingFiles.length === 0) return;
+
+    const targetReplyId = replyTo?.id || null;
+    let uploadedAttachments: any[] = [];
+
+    if (pendingFiles.length > 0) {
+      setUploadingFiles(true);
+      try {
+        const res = await api.uploadAttachments(
+          activeChannelId,
+          pendingFiles.map((p) => p.file)
+        );
+        uploadedAttachments = res.attachments;
+        for (const p of pendingFiles) {
+          if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+        }
+        setPendingFiles([]);
+      } catch (err) {
+        console.error('Failed to upload attachments:', err);
+        setUploadingFiles(false);
+        return;
+      } finally {
+        setUploadingFiles(false);
+      }
+    }
+
+    addMessage(activeChannelId, text, targetReplyId, uploadedAttachments);
+    socketClient.sendMessage(activeChannelId, text, targetReplyId, uploadedAttachments);
+    setInputValue('');
+    setReplyTo(null);
+    setMentionQuery(null);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (mentionQuery !== null && mentionCandidates.length > 0 && e.key === 'Tab') {
+      e.preventDefault();
+      insertMention(mentionCandidates[0].username);
+      return;
+    }
+    if (e.key === 'Escape' && replyTo) {
+      setReplyTo(null);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSendCurrent();
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    const menuWidth = 220;
+    const menuHeight = 200;
+    let x = e.clientX;
+    let y = e.clientY;
+    if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 10;
+    if (y + menuHeight > window.innerHeight) y = window.innerHeight - menuHeight - 10;
+    setContextMenu({ x, y, messageId: id });
+  };
+
+  const copyMessageText = () => {
+    if (!contextMenu) return;
+    const msg = messagesById.get(contextMenu.messageId);
+    if (msg?.content) navigator.clipboard.writeText(msg.content);
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    if (!activeChannelId) return;
+    deleteMessage(activeChannelId, messageId);
+    socketClient.deleteMessage(activeChannelId, messageId);
+  };
+
+  const handleSaveEdit = (messageId: string, content: string) => {
+    if (!activeChannelId) return;
+    socketClient.editMessage(activeChannelId, messageId, content);
+    setEditingMessageId(null);
+  };
+
+  const handleTogglePin = (msg: Message) => {
+    if (!activeChannelId) return;
+    socketClient.pinMessage(activeChannelId, msg.id, !msg.pinned);
+    if (pinsOpen) {
+      setPinnedList((prev) =>
+        msg.pinned ? prev.filter((p) => p.id !== msg.id) : [{ ...msg, pinned: true }, ...prev]
+      );
+    }
+  };
+
+  const handleToggleReaction = (messageId: string, emoji: string) => {
+    if (!activeChannelId) return;
+    socketClient.toggleReaction(activeChannelId, messageId, emoji);
+  };
+
+  const jumpToMessage = (messageId: string, targetChannelId?: string) => {
+    const doScroll = () => {
+      const el = document.querySelector(`[data-message-id="${messageId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedId(messageId);
+        setTimeout(() => setHighlightedId(null), 1800);
+      }
+    };
+
+    if (targetChannelId && targetChannelId !== activeChannelId) {
+      setActiveChannel(targetChannelId);
+      setTimeout(doScroll, 150);
+    } else {
+      doScroll();
+    }
+  };
+
+  const openPins = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!activeChannelId) return;
+    const nextOpen = !pinsOpen;
+    setPinsOpen(nextOpen);
+    if (nextOpen) {
+      setPinsLoading(true);
+      try {
+        const res = await api.getPinnedMessages(activeChannelId);
+        setPinnedList(res.messages);
+      } catch (err) {
+        console.error('Failed to load pins:', err);
+      } finally {
+        setPinsLoading(false);
+      }
+    }
+  };
+
+  const handleSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim() || !activeServerId) return;
+    setSearchOpen(true);
+    setSearchLoading(true);
+    try {
+      const res = await api.searchServerMessages(activeServerId, searchQuery.trim());
+      setSearchResults(res.messages);
+    } catch (err) {
+      console.error('Search error:', err);
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  const handleLoadOlder = async () => {
+    if (!activeChannelId || loadingOlder || messages.length === 0) return;
+    const oldestTs = messages.find((m) => m.createdAt)?.createdAt;
+    if (!oldestTs) return;
+    setLoadingOlder(true);
+    try {
+      const res = await api.getChannelMessages(activeChannelId, oldestTs, 50);
+      prependMessages(activeChannelId, res.messages, res.hasMore);
+    } catch (err) {
+      console.error('Failed to load older messages:', err);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const ctxMessage = contextMenu ? messagesById.get(contextMenu.messageId) : undefined;
+  const ctxIsOwn = Boolean(ctxMessage?.authorId && ctxMessage.authorId === currentUser?.id);
+  const ctxCanDelete = ctxIsOwn || canModerate || !ctxMessage?.authorId;
+  const ctxCanPin = ctxIsOwn || canModerate;
+
+  const typingList = (activeChannelId && typingByChannel[activeChannelId]) || [];
+  const typingText =
+    typingList.length === 1
+      ? `${typingList[0].displayName} печатает...`
+      : typingList.length === 2
+        ? `${typingList[0].displayName} и ${typingList[1].displayName} печатают...`
+        : typingList.length > 2
+          ? 'Несколько человек печатают...'
+          : '';
+
+  const hasMore = Boolean(activeChannelId && hasMoreByChannel[activeChannelId]);
+
+  return (
+    <div
+      className="flex-1 flex min-w-0 bg-discord-gray-600 relative"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragOver) setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={handleDrop}
+    >
+      {dragOver && (
+        <div className="absolute inset-0 z-50 bg-discord-blue/30 backdrop-blur-xs border-4 border-dashed border-discord-blue flex flex-col items-center justify-center pointer-events-none">
+          <Upload className="w-12 h-12 text-white mb-2" />
+          <div className="text-xl font-bold text-white">Перетащите файлы, чтобы отправить в #{channelName}</div>
+        </div>
+      )}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Header */}
+        <div className="h-12 border-b border-discord-gray-900/50 flex items-center justify-between px-4 shadow-sm flex-shrink-0 z-10 bg-discord-gray-600 relative">
+          <div className="flex items-center gap-2 min-w-0">
+            <Hash className="w-6 h-6 text-discord-gray-400 flex-shrink-0" />
+            <span className="font-bold text-gray-100 truncate">{channelName}</span>
+          </div>
+
+          <div className="flex items-center gap-3 text-discord-gray-400">
+            <Bell className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
+            <div className="relative">
+              <button
+                type="button"
+                onClick={openPins}
+                title="Закреплённые сообщения"
+                className={cn(
+                  'flex items-center hover:text-gray-200 cursor-pointer transition-colors',
+                  pinsOpen && 'text-white'
+                )}
+              >
+                <Pin className="w-5 h-5" />
+              </button>
+
+              {pinsOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-9 w-[380px] max-h-[420px] bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-2xl overflow-hidden flex flex-col z-50"
+                >
+                  <div className="px-4 py-3 bg-[#232428] border-b border-[#1e1f22] font-bold text-white text-sm flex items-center justify-between">
+                    <span>Закреплённые сообщения</span>
+                    <button type="button" onClick={() => setPinsOpen(false)} className="text-discord-gray-400 hover:text-white cursor-pointer">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 scrollbar-thin">
+                    {pinsLoading ? (
+                      <div className="text-sm text-discord-gray-400 text-center py-6">Загрузка...</div>
+                    ) : pinnedList.length === 0 ? (
+                      <div className="text-sm text-discord-gray-400 text-center py-6">
+                        В этом канале пока нет закреплённых сообщений.
+                      </div>
+                    ) : (
+                      pinnedList.map((pm) => (
+                        <div
+                          key={pm.id}
+                          onClick={() => {
+                            setPinsOpen(false);
+                            jumpToMessage(pm.id);
+                          }}
+                          className="p-3 rounded bg-[#313338] hover:bg-[#383a40] cursor-pointer border border-[#1e1f22]"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-semibold text-white text-xs">{pm.author?.name}</span>
+                            <span className="text-[11px] text-discord-gray-400">{pm.timestamp}</span>
+                          </div>
+                          <div className="text-sm text-gray-200 line-clamp-3 break-words">{pm.content}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <Users className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
+
+            <form onSubmit={handleSearchSubmit} className="relative">
+              {!isDm && (
+                <>
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Поиск"
+                    className="bg-discord-gray-900 text-xs text-gray-200 pl-2 pr-7 py-1 rounded w-36 focus:w-52 transition-all outline-none"
+                  />
+                  <button type="submit" className="absolute right-1.5 top-1 text-discord-gray-400 hover:text-white cursor-pointer">
+                    <Search className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </form>
+            {activeDm && activeDm.type === 'group' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = window.prompt('Новое название группы:', activeDm.name || '');
+                  if (next === null) return;
+                  try {
+                    const res = await api.renameGroupDm(activeDm.id, next.trim() || null);
+                    upsertDm(res.dm);
+                  } catch (err) {
+                    console.error(err);
+                  }
+                }}
+                title="Переименовать группу"
+                className="text-discord-gray-400 hover:text-white cursor-pointer"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+            )}
+            {activeDm && activeDm.type === 'group' && currentUser && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await api.removeDmMember(activeDm.id, currentUser.id);
+                    removeDm(activeDm.id);
+                  } catch (err) {
+                    console.error(err);
+                  }
+                }}
+                title="Покинуть группу"
+                className="text-red-400 hover:text-red-300 cursor-pointer text-xs font-medium"
+              >
+                Выйти
+              </button>
+            )}
+
+            <HelpCircle className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
+          </div>
+        </div>
+
+        {/* Messages */}
+        <div className="flex-1 overflow-y-auto flex flex-col pt-4 scrollbar-thin">
+          {hasMore && (
+            <div className="flex justify-center mb-3">
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={handleLoadOlder}
+                className="px-3 py-1.5 rounded bg-discord-gray-700 hover:bg-discord-gray-500 text-xs text-gray-200 cursor-pointer flex items-center gap-1.5"
+              >
+                {loadingOlder && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Загрузить более ранние сообщения
+              </button>
+            </div>
+          )}
+
+          {/* Welcome Header */}
+          <div className="mt-4 mb-4 px-4">
+            <div className="w-[68px] h-[68px] bg-discord-gray-500 rounded-full flex items-center justify-center mb-4">
+              <Hash className="w-10 h-10 text-white" />
+            </div>
+            <h1 className="text-3xl font-bold text-white mb-2">Добро пожаловать в #{channelName}!</h1>
+            <p className="text-discord-gray-400 text-[15px]">
+              Это начало истории канала <span className="font-medium text-discord-gray-300">#{channelName}</span>.
+            </p>
+          </div>
+
+          {messages.map((msg) => {
+            if (msg.type === 'divider') {
+              return <DateDivider key={msg.id} date={msg.date!} />;
+            }
+            return (
+              <MessageItem
+                key={msg.id}
+                message={msg}
+                repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
+                isHighlighted={highlightedId === msg.id}
+                isEditing={editingMessageId === msg.id}
+                canModerate={canModerate}
+                onStartEdit={(id) => setEditingMessageId(id)}
+                onCancelEdit={() => setEditingMessageId(null)}
+                onSaveEdit={handleSaveEdit}
+                onReply={(m) => {
+                  setReplyTo(m);
+                  inputRef.current?.focus();
+                }}
+                onTogglePin={handleTogglePin}
+                onToggleReaction={handleToggleReaction}
+                onDelete={handleDeleteMessage}
+                onJumpToMessage={(id) => jumpToMessage(id)}
+                onContextMenu={handleContextMenu}
+              />
+            );
+          })}
+
+          <div ref={messagesEndRef} className="h-4 flex-shrink-0"></div>
+        </div>
+
+        {/* Input area */}
+        <div className="px-4 pb-2 flex-shrink-0 relative">
+          {/* Mention autocomplete */}
+          {mentionQuery !== null && mentionCandidates.length > 0 && (
+            <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md">
+              <div className="px-2 py-0.5 text-[10px] font-bold uppercase text-discord-gray-400">
+                Участники
+              </div>
+              {mentionCandidates.map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => insertMention(c.username)}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer"
+                >
+                  <span className="font-medium">@{c.username}</span>
+                  <span className="text-xs text-discord-gray-400 truncate ml-2">{c.displayName}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Pending attachments preview */}
+          {pendingFiles.length > 0 && (
+            <div className="mb-2 bg-[#2b2d31] rounded-lg p-3 flex gap-3 overflow-x-auto border border-[#1e1f22]">
+              {pendingFiles.map((item, idx) => (
+                <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[#1e1f22] rounded-md p-2 flex flex-col items-center">
+                  <button
+                    type="button"
+                    onClick={() => removePendingFile(idx)}
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                  {item.previewUrl ? (
+                    <img src={item.previewUrl} alt={item.file.name} className="w-full h-16 object-cover rounded mb-1" />
+                  ) : (
+                    <div className="w-full h-16 flex items-center justify-center mb-1">
+                      <FileText className="w-8 h-8 text-discord-blue" />
+                    </div>
+                  )}
+                  <div className="text-[11px] text-gray-300 truncate w-full text-center">{item.file.name}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Reply bar */}
+          {replyTo && (
+            <div className="bg-[#2b2d31] rounded-t-lg px-4 py-1.5 flex items-center justify-between text-xs text-discord-gray-300 border-b border-[#1e1f22]">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <MessageSquareReply className="w-3.5 h-3.5 text-discord-gray-400 flex-shrink-0" />
+                <span>Ответ пользователю</span>
+                <span className="font-bold text-white flex-shrink-0">{replyTo.author?.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                className="text-discord-gray-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <div className={cn('bg-discord-gray-500/50 h-11 flex items-center px-4 gap-3 relative', replyTo ? 'rounded-b-lg' : 'rounded-lg')}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) addPendingFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="Прикрепить файл"
+              className="w-6 h-6 bg-discord-gray-400 text-discord-gray-700 rounded-full flex items-center justify-center hover:text-white hover:bg-discord-blue transition-colors flex-shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <input
+              ref={inputRef}
+              type="text"
+              value={inputValue}
+              onChange={handleInputChange}
+              onPaste={handlePaste}
+              onKeyDown={handleKeyDown}
+              disabled={uploadingFiles}
+              placeholder={uploadingFiles ? 'Загрузка файлов...' : `Написать в #${channelName}`}
+              className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400"
+            />
+            {/* Sticker picker */}
+            {activeServer?.stickers && activeServer.stickers.length > 0 && (
+              <div className="relative flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setInputEmojiOpen(false);
+                    setStickerOpen((v) => !v);
+                  }}
+                  className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center"
+                  title="Стикеры сервера"
+                >
+                  <Sticker className="w-5 h-5" />
+                </button>
+                {stickerOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 bottom-10 w-[280px] bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-2xl p-3 z-[220]"
+                  >
+                    <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">Стикеры сервера</div>
+                    <div className="grid grid-cols-3 gap-2 max-h-[220px] overflow-y-auto scrollbar-thin">
+                      {activeServer.stickers.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => handleSendSticker(st)}
+                          className="p-1.5 rounded bg-[#1e1f22] hover:bg-[#3f4147] flex flex-col items-center cursor-pointer transition-colors"
+                          title={st.name}
+                        >
+                          <img src={resolveAssetUrl(st.imageUrl)} alt={st.name} className="w-16 h-16 object-contain" />
+                          <span className="text-[10px] text-gray-300 truncate w-full text-center mt-1">{st.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="relative flex-shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setStickerOpen(false);
+                  setInputEmojiOpen((v) => !v);
+                }}
+                className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center"
+                title="Эмодзи"
+              >
+                <Smile className="w-5 h-5" />
+              </button>
+              {inputEmojiOpen && (
+                <div className="absolute right-0 bottom-10">
+                  <EmojiPicker
+                    onSelect={(em) => {
+                      setInputValue((prev) => prev + em);
+                      inputRef.current?.focus();
+                    }}
+                    onClose={() => setInputEmojiOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Typing indicator */}
+          <div className="h-5 flex items-center px-1 text-[11px] text-discord-gray-300">
+            {typingText && (
+              <span className="flex items-center gap-1.5">
+                <span className="flex gap-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '0ms' }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '150ms' }} />
+                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+                </span>
+                <span className="font-medium">{typingText}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Search Results Sidebar */}
+      {searchOpen && (
+        <div className="w-[320px] bg-[#2b2d31] border-l border-[#1e1f22] flex flex-col flex-shrink-0">
+          <div className="h-12 px-4 border-b border-[#1e1f22] flex items-center justify-between">
+            <span className="text-sm font-bold text-white">
+              Поиск: {searchResults.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(false)}
+              className="text-discord-gray-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 scrollbar-thin">
+            {searchLoading ? (
+              <div className="text-sm text-discord-gray-400 text-center py-8">Поиск...</div>
+            ) : searchResults.length === 0 ? (
+              <div className="text-sm text-discord-gray-400 text-center py-8">Ничего не найдено</div>
+            ) : (
+              searchResults.map((res) => {
+                const ch = activeServer?.channels.find((c) => c.id === res.channelId);
+                return (
+                  <div
+                    key={res.id}
+                    onClick={() => jumpToMessage(res.id, res.channelId)}
+                    className="p-2.5 rounded bg-[#313338] hover:bg-[#383a40] cursor-pointer border border-[#1e1f22]"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-discord-gray-400 mb-1">
+                      <span className="font-medium text-gray-300">#{ch?.name || res.channelId}</span>
+                      <span>{res.timestamp}</span>
+                    </div>
+                    <div className="text-xs font-semibold text-white mb-0.5">{res.author?.name}</div>
+                    <div className="text-xs text-gray-200 line-clamp-3 break-words">{res.content}</div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Context Menu Overlay */}
+      {contextMenu && ctxMessage && (
+        <div
+          className="fixed z-[200] w-52 bg-[#111214] rounded shadow-xl border border-[#1e1f22] p-1.5 flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+            onClick={() => {
+              setReplyTo(ctxMessage);
+              setContextMenu(null);
+              inputRef.current?.focus();
+            }}
+          >
+            <span className="font-medium">Ответить</span>
+            <MessageSquareReply className="w-4 h-4" />
+          </div>
+          <div
+            className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+            onClick={() => {
+              copyMessageText();
+              setContextMenu(null);
+            }}
+          >
+            <span className="font-medium">Копировать текст</span>
+            <Copy className="w-4 h-4" />
+          </div>
+          {ctxIsOwn && (
+            <div
+              className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+              onClick={() => {
+                setEditingMessageId(ctxMessage.id);
+                setContextMenu(null);
+              }}
+            >
+              <span className="font-medium">Изменить</span>
+              <Pencil className="w-4 h-4" />
+            </div>
+          )}
+          {ctxCanPin && (
+            <div
+              className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+              onClick={() => {
+                handleTogglePin(ctxMessage);
+                setContextMenu(null);
+              }}
+            >
+              <span className="font-medium">{ctxMessage.pinned ? 'Открепить' : 'Закрепить'}</span>
+              <Pin className="w-4 h-4" />
+            </div>
+          )}
+          {ctxCanDelete && (
+            <>
+              <div className="my-0.5 border-b border-[#2b2d31]"></div>
+              <div
+                className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-red-400 hover:bg-red-500 hover:text-white cursor-pointer transition-colors"
+                onClick={() => {
+                  handleDeleteMessage(ctxMessage.id);
+                  setContextMenu(null);
+                }}
+              >
+                <span className="font-medium">Удалить сообщение</span>
+                <Trash2 className="w-4 h-4" />
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

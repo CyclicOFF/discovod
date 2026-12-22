@@ -1,0 +1,404 @@
+export type UserStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
+
+export type Permission =
+  | 'ADMINISTRATOR'
+  | 'MANAGE_SERVER'
+  | 'MANAGE_CHANNELS'
+  | 'MANAGE_ROLES'
+  | 'MANAGE_MESSAGES'
+  | 'KICK_MEMBERS'
+  | 'BAN_MEMBERS'
+  | 'CREATE_INVITE';
+
+export interface UserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string | null;
+  password_hash: string;
+  avatar_url: string | null;
+  banner_color: string;
+  banner_url: string | null;
+  bio: string;
+  pronouns: string;
+  status: UserStatus;
+  custom_status: string;
+  is_admin: number;
+  created_at: number;
+}
+
+export interface UserPublic {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string | null;
+  avatarUrl: string | null;
+  bannerColor: string;
+  bannerUrl: string | null;
+  bio: string;
+  pronouns: string;
+  status: UserStatus;
+  customStatus: string;
+  isAdmin: boolean;
+  createdAt: number;
+}
+
+export interface InviteCodeRow {
+  code: string;
+  created_by: string | null;
+  creator_username?: string | null;
+  creator_display_name?: string | null;
+  max_uses: number | null;
+  uses: number;
+  expires_at: number | null;
+  grants_admin: number;
+  created_at: number;
+}
+
+export interface InviteCodePublic {
+  code: string;
+  createdBy: string | null;
+  creatorName: string | null;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: number | null;
+  grantsAdmin: boolean;
+  createdAt: number;
+}
+
+export interface ServerCategory {
+  id: string;
+  serverId: string;
+  name: string;
+  position: number;
+}
+
+export interface ServerChannel {
+  id: string;
+  serverId: string;
+  categoryId: string | null;
+  name: string;
+  type: 'text' | 'voice';
+  position: number;
+  createdAt: number;
+}
+
+export interface ServerRole {
+  id: string;
+  serverId: string;
+  name: string;
+  color: string;
+  position: number;
+  hoist: boolean;
+  permissions: Permission[];
+}
+
+export interface ServerMember {
+  userId: string;
+  joinedAt: number;
+  roleIds: string[];
+}
+
+export interface ServerEmoji {
+  id: string;
+  serverId: string;
+  name: string;
+  imageUrl: string;
+  uploadedBy: string | null;
+  createdAt: number;
+}
+
+export interface ServerSticker {
+  id: string;
+  serverId: string;
+  name: string;
+  imageUrl: string;
+  uploadedBy: string | null;
+  createdAt: number;
+}
+
+export interface ServerFull {
+  id: string;
+  name: string;
+  iconUrl: string | null;
+  ownerId: string;
+  createdAt: number;
+  categories: ServerCategory[];
+  channels: ServerChannel[];
+  roles: ServerRole[];
+  members: ServerMember[];
+  emojis: ServerEmoji[];
+  stickers: ServerSticker[];
+}
+
+export interface DmChannel {
+  id: string;
+  type: 'direct' | 'group';
+  name: string | null;
+  ownerId: string | null;
+  memberIds: string[];
+  createdAt: number;
+}
+
+export interface ServerInvitePublic {
+  code: string;
+  serverId: string;
+  createdBy: string | null;
+  creatorName: string | null;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
+export interface MessageAttachment {
+  id: string;
+  url: string;
+  name: string;
+  size: number;
+  mimeType: string;
+}
+
+export interface MessageEmbed {
+  url: string;
+  title?: string;
+  description?: string;
+  image?: string;
+  siteName?: string;
+}
+
+export interface MessageReaction {
+  emoji: string;
+  userIds: string[];
+}
+
+export interface MessageRow {
+  id: string;
+  channel_id: string;
+  author_id: string | null;
+  author_name: string;
+  author_color: string | null;
+  author_avatar: string | null;
+  content: string;
+  timestamp: string;
+  created_at: number;
+  is_group_start: number;
+  edited_at: number | null;
+  reply_to_id: string | null;
+  pinned: number;
+  attachments: string | null;
+  embeds: string | null;
+}
+
+export interface Message {
+  id: string;
+  channelId: string;
+  type?: 'message' | 'divider';
+  date?: string;
+  authorId?: string;
+  author: {
+    id?: string;
+    name: string;
+    avatarUrl?: string;
+    color?: string;
+  };
+  content: string;
+  timestamp: string;
+  isGroupStart?: boolean;
+  createdAt: number;
+  editedAt?: number | null;
+  replyToId?: string | null;
+  pinned?: boolean;
+  reactions?: MessageReaction[];
+  attachments?: MessageAttachment[];
+  embeds?: MessageEmbed[];
+}
+
+export interface VoiceParticipant {
+  userId: string;
+  channelId: string;
+  muted: boolean;
+  deafened: boolean;
+  camera: boolean;
+  screen: boolean;
+}
+
+export interface WebRtcSignalPayload {
+  type: 'offer' | 'answer' | 'ice';
+  sdp?: any;
+  candidate?: any;
+}
+
+export type ClientAction =
+  | {
+      action: 'SEND_MESSAGE';
+      payload: {
+        channelId: string;
+        content: string;
+        replyToId?: string | null;
+        attachments?: MessageAttachment[];
+      };
+    }
+  | {
+      action: 'EDIT_MESSAGE';
+      payload: {
+        channelId: string;
+        messageId: string;
+        content: string;
+      };
+    }
+  | {
+      action: 'DELETE_MESSAGE';
+      payload: {
+        channelId: string;
+        messageId: string;
+      };
+    }
+  | {
+      action: 'PIN_MESSAGE';
+      payload: {
+        channelId: string;
+        messageId: string;
+        pinned: boolean;
+      };
+    }
+  | {
+      action: 'REACTION_TOGGLE';
+      payload: {
+        channelId: string;
+        messageId: string;
+        emoji: string;
+      };
+    }
+  | {
+      action: 'TYPING_START';
+      payload: {
+        channelId: string;
+      };
+    }
+  | {
+      action: 'SET_STATUS';
+      payload: {
+        status: 'online' | 'offline' | 'idle' | 'dnd' | 'invisible';
+      };
+    }
+  | {
+      action: 'VOICE_JOIN';
+      payload: {
+        channelId: string;
+      };
+    }
+  | {
+      action: 'VOICE_LEAVE';
+      payload?: Record<string, never>;
+    }
+  | {
+      action: 'VOICE_STATE_UPDATE';
+      payload: {
+        muted: boolean;
+        deafened: boolean;
+        camera?: boolean;
+        screen?: boolean;
+      };
+    }
+  | {
+      action: 'WEBRTC_SIGNAL';
+      payload: {
+        targetUserId: string;
+        channelId: string;
+        signal: WebRtcSignalPayload;
+      };
+    };
+
+export type ServerEvent =
+  | {
+      type: 'INIT_STATE';
+      payload: {
+        messagesByChannel: Record<string, Message[]>;
+        users: UserPublic[];
+        servers: ServerFull[];
+        dms: DmChannel[];
+        readStates: Record<string, number>;
+        voiceStates: Record<string, VoiceParticipant[]>;
+      };
+    }
+  | {
+      type: 'VOICE_STATES_SYNC';
+      payload: {
+        voiceStates: Record<string, VoiceParticipant[]>;
+      };
+    }
+  | {
+      type: 'WEBRTC_SIGNAL';
+      payload: {
+        fromUserId: string;
+        channelId: string;
+        signal: WebRtcSignalPayload;
+      };
+    }
+  | {
+      type: 'USER_UPDATE';
+      payload: {
+        user: UserPublic;
+      };
+    }
+  | {
+      type: 'DM_UPDATE';
+      payload: {
+        dm: DmChannel;
+      };
+    }
+  | {
+      type: 'DM_DELETE';
+      payload: {
+        dmId: string;
+      };
+    }
+  | {
+      type: 'SERVER_UPDATE';
+      payload: {
+        server: ServerFull;
+      };
+    }
+  | {
+      type: 'SERVER_DELETE';
+      payload: {
+        serverId: string;
+      };
+    }
+  | {
+      type: 'MESSAGE_CREATE';
+      payload: {
+        channelId: string;
+        message: Message;
+      };
+    }
+  | {
+      type: 'MESSAGE_UPDATE';
+      payload: {
+        channelId: string;
+        message: Message;
+      };
+    }
+  | {
+      type: 'MESSAGE_DELETE';
+      payload: {
+        channelId: string;
+        messageId: string;
+      };
+    }
+  | {
+      type: 'TYPING_START';
+      payload: {
+        channelId: string;
+        userId: string;
+        displayName: string;
+      };
+    }
+  | {
+      type: 'PRESENCE_UPDATE';
+      payload: {
+        userId: string;
+        status: UserStatus;
+      };
+    };

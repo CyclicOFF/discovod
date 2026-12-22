@@ -1,0 +1,82 @@
+import { useEffect } from 'react';
+import { ServersSidebar } from './components/layout/ServersSidebar';
+import { ChannelsSidebar } from './components/layout/ChannelsSidebar';
+import { ChatArea } from './components/layout/ChatArea';
+import { MembersSidebar } from './components/layout/MembersSidebar';
+import { UserSettingsModal } from './components/modals/UserSettingsModal';
+import { UserProfilePopout } from './components/modals/UserProfilePopout';
+import { CreateServerModal } from './components/modals/CreateServerModal';
+import { ServerSettingsModal } from './components/modals/ServerSettingsModal';
+import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
+import { AuthScreen } from './components/auth/AuthScreen';
+import { socketClient } from './lib/socket';
+import { voiceManager } from './lib/webrtc';
+import { useAppStore } from './store/useAppStore';
+
+function App() {
+  const { token, currentUser, authLoading, initAuth, toggleMute, toggleDeafen } = useAppStore();
+
+  useEffect(() => {
+    initAuth();
+  }, [initAuth]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') {
+        e.preventDefault();
+        toggleMute();
+        setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+      } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+        e.preventDefault();
+        toggleDeafen();
+        setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentUser, toggleMute, toggleDeafen]);
+
+  useEffect(() => {
+    if (token && currentUser) {
+      socketClient.connect(token);
+      return () => {
+        socketClient.disconnect();
+      };
+    }
+    socketClient.disconnect();
+  }, [token, currentUser]);
+
+  if (authLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen w-full bg-[#313338] text-gray-200 select-none">
+        <div className="w-16 h-16 rounded-[20px] bg-discord-blue flex items-center justify-center text-white font-bold text-3xl animate-pulse mb-4 shadow-lg">
+          Д
+        </div>
+        <div className="text-sm font-medium text-[#b5bac1]">Загрузка Дисковода...</div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthScreen />;
+  }
+
+  return (
+    <div className="flex h-screen w-full bg-discord-gray-600 text-gray-100 font-sans">
+      <ServersSidebar />
+      <ChannelsSidebar />
+      <ChatArea />
+      <MembersSidebar />
+
+      {/* Modals and Overlays */}
+      <UserSettingsModal />
+      <UserProfilePopout />
+      <CreateServerModal />
+      <ServerSettingsModal />
+      <VoicePipOverlay />
+    </div>
+  );
+}
+
+export default App;

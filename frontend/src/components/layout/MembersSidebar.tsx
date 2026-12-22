@@ -1,0 +1,321 @@
+import { useEffect, useState } from 'react';
+import { Ban, Check, User as UserIcon, UserMinus } from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { api, resolveAssetUrl } from '../../lib/api';
+import type { ServerRole, UserPublic } from '../../lib/api';
+import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { StatusBadge } from '../common/StatusBadge';
+
+interface MemberEntry {
+  user: UserPublic;
+  roleIds: string[];
+  color: string;
+  highestHoistRole: ServerRole | null;
+}
+
+function MemberRow({
+  entry,
+  onClick,
+  onContextMenu
+}: {
+  entry: MemberEntry;
+  onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
+}) {
+  const { user, color } = entry;
+  const isOffline = user.status === 'offline' || user.status === 'invisible';
+  const avatarSrc = resolveAssetUrl(user.avatarUrl);
+
+  return (
+    <div
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      className={cn(
+        'flex items-center gap-3 px-2 py-1.5 rounded hover:bg-[#35373c] cursor-pointer transition-colors group',
+        isOffline ? 'opacity-50 hover:opacity-100' : ''
+      )}
+    >
+      <div className="w-8 h-8 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white font-medium text-sm">
+        {avatarSrc ? (
+          <img src={avatarSrc} alt={user.displayName} className="w-full h-full object-cover rounded-full" />
+        ) : (
+          user.displayName.charAt(0).toUpperCase()
+        )}
+
+        {!isOffline && (
+          <>
+            <div className="hidden group-hover:block">
+              <StatusBadge status={user.status} size={16} cutoutColor="#35373c" className="absolute -bottom-1 -right-1" />
+            </div>
+            <div className="block group-hover:hidden">
+              <StatusBadge status={user.status} size={16} cutoutColor="#2b2d31" className="absolute -bottom-1 -right-1" />
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="flex-1 min-w-0">
+        <div className="font-medium truncate leading-tight text-[15px]" style={{ color: isOffline ? '#949ba4' : color }}>
+          {user.displayName}
+        </div>
+        {user.customStatus && (
+          <div className="text-[11px] text-discord-gray-300 truncate leading-tight mt-0.5">
+            {user.customStatus}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function MembersSidebar() {
+  const { activeServerId, servers, setUserPopout, users, currentUser, upsertServer } = useAppStore();
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; userId: string; rect: DOMRect } | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handleClick = () => setContextMenu(null);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('click', handleClick);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('click', handleClick);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [contextMenu]);
+
+  if (activeServerId === 'home') return null;
+
+  const activeServer = servers.find((s) => s.id === activeServerId);
+  if (!activeServer) return null;
+
+  const usersById = new Map<string, UserPublic>();
+  for (const u of users) usersById.set(u.id, u);
+  if (currentUser && !usersById.has(currentUser.id)) {
+    usersById.set(currentUser.id, currentUser);
+  }
+
+  const sortedRoles = [...activeServer.roles].sort((a, b) => b.position - a.position);
+
+  const entries: MemberEntry[] = [];
+  for (const m of activeServer.members) {
+    const user = usersById.get(m.userId);
+    if (!user) continue;
+    const roleSet = new Set(m.roleIds);
+    const memberRoles = sortedRoles.filter((r) => roleSet.has(r.id));
+    const highestRole = memberRoles[0] || null;
+    const highestHoistRole = memberRoles.find((r) => r.hoist) || null;
+    entries.push({
+      user,
+      roleIds: m.roleIds,
+      color: highestRole?.color || '#e3e5e8',
+      highestHoistRole
+    });
+  }
+
+  const groups: Array<{ category: string; entries: MemberEntry[] }> = [];
+  const placedOnline = new Set<string>();
+
+  for (const role of sortedRoles) {
+    if (!role.hoist) continue;
+    const roleMembers = entries.filter(
+      (e) =>
+        e.user.status !== 'offline' &&
+        e.user.status !== 'invisible' &&
+        !placedOnline.has(e.user.id) &&
+        e.highestHoistRole?.id === role.id
+    );
+    if (roleMembers.length > 0) {
+      for (const e of roleMembers) placedOnline.add(e.user.id);
+      groups.push({ category: role.name, entries: roleMembers });
+    }
+  }
+
+  const unhoistedOnline = entries.filter(
+    (e) =>
+      e.user.status !== 'offline' &&
+      e.user.status !== 'invisible' &&
+      !placedOnline.has(e.user.id)
+  );
+  if (unhoistedOnline.length > 0) {
+    groups.push({ category: 'В сети', entries: unhoistedOnline });
+  }
+
+  const offline = entries.filter((e) => e.user.status === 'offline' || e.user.status === 'invisible');
+  if (offline.length > 0) {
+    groups.push({ category: 'Не в сети', entries: offline });
+  }
+
+  const canManageRoles = hasServerPermission(activeServer, currentUser?.id, 'MANAGE_ROLES');
+  const canKick = hasServerPermission(activeServer, currentUser?.id, 'KICK_MEMBERS');
+  const canBan = hasServerPermission(activeServer, currentUser?.id, 'BAN_MEMBERS');
+
+  const handleMemberContextMenu = (e: React.MouseEvent<HTMLDivElement>, userId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuWidth = 220;
+    const estimatedHeight = 120 + (canManageRoles ? sortedRoles.length * 32 : 0) + (canKick || canBan ? 70 : 0);
+    let x = e.clientX;
+    let y = e.clientY;
+    if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 10;
+    if (y + estimatedHeight > window.innerHeight) y = Math.max(10, window.innerHeight - estimatedHeight - 10);
+    setContextMenu({ x, y, userId, rect: e.currentTarget.getBoundingClientRect() });
+  };
+
+  const ctxEntry = contextMenu ? entries.find((e) => e.user.id === contextMenu.userId) : undefined;
+  const ctxIsOwner = ctxEntry ? activeServer.ownerId === ctxEntry.user.id : false;
+  const ctxIsSelf = ctxEntry ? ctxEntry.user.id === currentUser?.id : false;
+
+  const handleToggleRole = async (userId: string, roleId: string, currentRoleIds: string[]) => {
+    const nextRoleIds = currentRoleIds.includes(roleId)
+      ? currentRoleIds.filter((id) => id !== roleId)
+      : [...currentRoleIds, roleId];
+    try {
+      const res = await api.setMemberRoles(activeServer.id, userId, nextRoleIds);
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to toggle member role:', err);
+    }
+  };
+
+  const handleKick = async (userId: string) => {
+    setContextMenu(null);
+    try {
+      const res = await api.kickMember(activeServer.id, userId);
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to kick member:', err);
+    }
+  };
+
+  const handleBan = async (userId: string) => {
+    setContextMenu(null);
+    try {
+      const res = await api.banMember(activeServer.id, userId);
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to ban member:', err);
+    }
+  };
+
+  return (
+    <div className="w-[240px] bg-discord-gray-700 flex-shrink-0 hidden lg:flex flex-col relative">
+      <div className="p-4 pt-6 flex-1 overflow-y-auto scrollbar-thin">
+        {groups.map((group) => (
+          <div key={group.category} className="mb-6">
+            <div className="text-[12px] font-bold text-discord-gray-400 uppercase tracking-wider mb-1 pl-2">
+              {group.category} — {group.entries.length}
+            </div>
+
+            {group.entries.map((entry) => (
+              <MemberRow
+                key={entry.user.id}
+                entry={entry}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setContextMenu(null);
+                  setUserPopout({
+                    rect: e.currentTarget.getBoundingClientRect(),
+                    member: entry.user,
+                    position: 'left',
+                    isSelf: entry.user.id === currentUser?.id
+                  });
+                }}
+                onContextMenu={(e) => handleMemberContextMenu(e, entry.user.id)}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+
+      {/* Member Context Menu */}
+      {contextMenu && ctxEntry && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="fixed z-[200] w-[220px] bg-[#111214] rounded-md shadow-2xl border border-[#1e1f22] p-1.5 flex flex-col gap-0.5 text-sm animate-in fade-in zoom-in-95 duration-100"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              setUserPopout({
+                rect: contextMenu.rect,
+                member: ctxEntry.user,
+                position: 'left',
+                isSelf: ctxIsSelf
+              });
+            }}
+            className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+          >
+            <span>Профиль</span>
+            <UserIcon className="w-4 h-4" />
+          </button>
+
+          {canManageRoles && sortedRoles.length > 0 && (
+            <>
+              <div className="my-1 border-b border-[#2b2d31]" />
+              <div className="px-2.5 py-1 text-[11px] font-bold uppercase text-discord-gray-400">
+                Роли
+              </div>
+              <div className="flex flex-col gap-0.5 max-h-[200px] overflow-y-auto scrollbar-thin">
+                {sortedRoles.map((role) => {
+                  const hasRole = ctxEntry.roleIds.includes(role.id);
+                  return (
+                    <button
+                      key={role.id}
+                      type="button"
+                      onClick={() => handleToggleRole(ctxEntry.user.id, role.id, ctxEntry.roleIds)}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-gray-200 hover:bg-[#2b2d31] cursor-pointer transition-colors"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
+                        <span className="truncate">{role.name}</span>
+                      </span>
+                      <span
+                        className={cn(
+                          'w-4 h-4 rounded border flex items-center justify-center flex-shrink-0',
+                          hasRole ? 'bg-discord-blue border-discord-blue text-white' : 'border-discord-gray-500'
+                        )}
+                      >
+                        {hasRole && <Check className="w-3 h-3" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {!ctxIsOwner && !ctxIsSelf && (canKick || canBan) && (
+            <>
+              <div className="my-1 border-b border-[#2b2d31]" />
+              {canKick && (
+                <button
+                  type="button"
+                  onClick={() => handleKick(ctxEntry.user.id)}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-orange-400 hover:bg-orange-500 hover:text-white cursor-pointer transition-colors"
+                >
+                  <span>Исключить</span>
+                  <UserMinus className="w-4 h-4" />
+                </button>
+              )}
+              {canBan && (
+                <button
+                  type="button"
+                  onClick={() => handleBan(ctxEntry.user.id)}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-red-400 hover:bg-red-500 hover:text-white cursor-pointer transition-colors"
+                >
+                  <span>Заблокировать</span>
+                  <Ban className="w-4 h-4" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

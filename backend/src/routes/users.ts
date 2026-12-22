@@ -1,0 +1,238 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { Router } from 'express';
+import multer from 'multer';
+import { UPLOADS_DIR } from '../config.js';
+import { db } from '../db/index.js';
+import { requireAuth } from '../middleware/auth.js';
+import type { UserRow, UserStatus } from '../types.js';
+import { toPublicUser } from '../utils/auth.js';
+import type { GatewayController } from '../ws/gateway.js';
+
+const AVATARS_DIR = path.resolve(UPLOADS_DIR, 'avatars');
+const BANNERS_DIR = path.resolve(UPLOADS_DIR, 'banners');
+fs.mkdirSync(AVATARS_DIR, { recursive: true });
+fs.mkdirSync(BANNERS_DIR, { recursive: true });
+
+const ALLOWED_IMAGE_MIME: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp'
+};
+
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+const ALLOWED_STATUSES: UserStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+
+function safeRemoveUploadedFile(url: string | null | undefined) {
+  if (!url || !url.startsWith('/uploads/')) return;
+  const relative = url.slice('/uploads/'.length);
+  const resolved = path.resolve(UPLOADS_DIR, relative);
+  if (!resolved.startsWith(UPLOADS_DIR)) return;
+  try {
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+  } catch (err) {
+    console.warn('[Uploads] Failed to delete old file:', resolved, err);
+  }
+}
+
+function makeImageUpload(destDir: string, maxBytes: number) {
+  const storage = multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      cb(null, destDir);
+    },
+    filename: (req, file, cb) => {
+      const ext = ALLOWED_IMAGE_MIME[file.mimetype] || '.png';
+      const userId = req.user?.id || 'anon';
+      const unique = crypto.randomBytes(6).toString('hex');
+      cb(null, `${userId}-${Date.now()}-${unique}${ext}`);
+    }
+  });
+
+  return multer({
+    storage,
+    limits: { fileSize: maxBytes },
+    fileFilter: (_req, file, cb) => {
+      if (ALLOWED_IMAGE_MIME[file.mimetype]) {
+        cb(null, true);
+      } else {
+        cb(new Error('Поддерживаются только изображения (JPG, PNG, GIF, WebP)'));
+      }
+    }
+  });
+}
+
+const avatarUpload = makeImageUpload(AVATARS_DIR, 5 * 1024 * 1024);
+const bannerUpload = makeImageUpload(BANNERS_DIR, 8 * 1024 * 1024);
+
+function handleUploadSingle(
+  upload: multer.Multer,
+  fieldName: string
+): express.RequestHandler {
+  return (req, res, next) => {
+    upload.single(fieldName)(req, res, (err: any) => {
+      if (err) {
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({ error: 'Файл слишком большой' });
+          return;
+        }
+        res.status(400).json({ error: err?.message || 'Ошибка загрузки файла' });
+        return;
+      }
+      next();
+    });
+  };
+}
+
+export function createUsersRouter(gateway: GatewayController): Router {
+  const router = Router();
+  router.use(requireAuth);
+
+  router.get('/', (_req, res) => {
+    const rows = db.prepare('SELECT * FROM users ORDER BY created_at ASC').all() as unknown as UserRow[];
+    const users = rows.map((row) => ({
+      ...toPublicUser(row),
+      status: gateway.getEffectiveStatus(row)
+    }));
+    res.json({ users });
+  });
+
+  router.patch('/me', (req, res) => {
+    const user = req.user!;
+    const { displayName, pronouns, bio, bannerColor, customStatus, status } = req.body ?? {};
+
+    const updates: string[] = [];
+    const params: Array<string | number | null> = [];
+    let statusChanged = false;
+
+    if (displayName !== undefined) {
+      const clean = typeof displayName === 'string' ? displayName.trim() : '';
+      if (clean.length < 1 || clean.length > 32) {
+        res.status(400).json({ error: 'Отображаемое имя должно содержать от 1 до 32 символов' });
+        return;
+      }
+      updates.push('display_name = ?');
+      params.push(clean);
+    }
+
+    if (pronouns !== undefined) {
+      const clean = typeof pronouns === 'string' ? pronouns.trim() : '';
+      if (clean.length > 40) {
+        res.status(400).json({ error: 'Местоимения не должны превышать 40 символов' });
+        return;
+      }
+      updates.push('pronouns = ?');
+      params.push(clean);
+    }
+
+    if (bio !== undefined) {
+      const clean = typeof bio === 'string' ? bio.trim() : '';
+      if (clean.length > 300) {
+        res.status(400).json({ error: 'Раздел «Обо мне» не должен превышать 300 символов' });
+        return;
+      }
+      updates.push('bio = ?');
+      params.push(clean);
+    }
+
+    if (customStatus !== undefined) {
+      const clean = typeof customStatus === 'string' ? customStatus.trim() : '';
+      if (clean.length > 128) {
+        res.status(400).json({ error: 'Статус не должен превышать 128 символов' });
+        return;
+      }
+      updates.push('custom_status = ?');
+      params.push(clean);
+    }
+
+    if (bannerColor !== undefined) {
+      const clean = typeof bannerColor === 'string' ? bannerColor.trim() : '';
+      if (!HEX_COLOR_REGEX.test(clean)) {
+        res.status(400).json({ error: 'Цвет баннера должен быть в формате #RRGGBB' });
+        return;
+      }
+      updates.push('banner_color = ?');
+      params.push(clean);
+    }
+
+    if (status !== undefined) {
+      if (typeof status !== 'string' || !ALLOWED_STATUSES.includes(status as UserStatus)) {
+        res.status(400).json({ error: 'Недопустимый статус пользователя' });
+        return;
+      }
+      statusChanged = status !== user.status;
+      updates.push('status = ?');
+      params.push(status);
+    }
+
+    if (updates.length > 0) {
+      params.push(user.id);
+      db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+    }
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    gateway.broadcastUserUpdate(updated);
+    if (statusChanged) {
+      gateway.broadcastPresence(updated.id, gateway.getEffectiveStatus(updated));
+    }
+
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  router.post('/me/avatar', handleUploadSingle(avatarUpload, 'file'), (req, res) => {
+    const user = req.user!;
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+
+    safeRemoveUploadedFile(user.avatar_url);
+    const nextUrl = `/uploads/avatars/${req.file.filename}`;
+    db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(nextUrl, user.id);
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    gateway.broadcastUserUpdate(updated);
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  router.delete('/me/avatar', (req, res) => {
+    const user = req.user!;
+    safeRemoveUploadedFile(user.avatar_url);
+    db.prepare('UPDATE users SET avatar_url = NULL WHERE id = ?').run(user.id);
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    gateway.broadcastUserUpdate(updated);
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  router.post('/me/banner', handleUploadSingle(bannerUpload, 'file'), (req, res) => {
+    const user = req.user!;
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+
+    safeRemoveUploadedFile(user.banner_url);
+    const nextUrl = `/uploads/banners/${req.file.filename}`;
+    db.prepare('UPDATE users SET banner_url = ? WHERE id = ?').run(nextUrl, user.id);
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    gateway.broadcastUserUpdate(updated);
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  router.delete('/me/banner', (req, res) => {
+    const user = req.user!;
+    safeRemoveUploadedFile(user.banner_url);
+    db.prepare('UPDATE users SET banner_url = NULL WHERE id = ?').run(user.id);
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
+    gateway.broadcastUserUpdate(updated);
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  return router;
+}

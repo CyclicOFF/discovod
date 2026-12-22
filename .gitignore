@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.jwt-secret
+uploads/
+data/
+.env
+.env.local
+.DS_Store
+Thumbs.db

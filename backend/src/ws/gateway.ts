@@ -1,0 +1,600 @@
+import type http from 'node:http';
+import { WebSocketServer, WebSocket } from 'ws';
+import {
+  db,
+  getAllMessagesGrouped,
+  getDmChannel,
+  getDmsForUser,
+  getMessageById,
+  getServerFull,
+  getServersForUser,
+  getUserReadStates,
+  markChannelRead,
+  removeMessage,
+  saveMessage,
+  setMessagePinned,
+  toggleMessageReaction,
+  updateMessageContent,
+  updateMessageEmbeds
+} from '../db/index.js';
+import type { ClientAction, Message, MessageAttachment, ServerEvent, UserRow, UserStatus, VoiceParticipant } from '../types.js';
+import { toPublicUser, verifyToken } from '../utils/auth.js';
+import { fetchEmbedsForText } from '../utils/embeds.js';
+import { hasPermission } from '../utils/permissions.js';
+
+interface ClientMetadata {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isAdmin: boolean;
+  status: UserStatus;
+  isAlive: boolean;
+}
+
+export interface GatewayController {
+  wss: WebSocketServer;
+  isUserConnected: (userId: string) => boolean;
+  getEffectiveStatus: (user: UserRow) => UserStatus;
+  broadcastUserUpdate: (user: UserRow) => void;
+  broadcastPresence: (userId: string, status: UserStatus) => void;
+  broadcastServerUpdate: (serverId: string) => void;
+  broadcastServerDelete: (serverId: string, userIds: string[]) => void;
+  broadcastDmUpdate: (dmId: string) => void;
+  broadcastDmDelete: (dmId: string, userIds: string[]) => void;
+}
+
+export function attachWebSocketGateway(server: http.Server): GatewayController {
+  const wss = new WebSocketServer({ server, path: '/ws' });
+  const clientMap = new Map<WebSocket, ClientMetadata>();
+  const voiceByChannel = new Map<string, Map<string, VoiceParticipant>>();
+  const userVoiceChannel = new Map<string, string>();
+
+  function serializeVoiceStates(): Record<string, VoiceParticipant[]> {
+    const out: Record<string, VoiceParticipant[]> = {};
+    for (const [chId, map] of voiceByChannel.entries()) {
+      if (map.size > 0) out[chId] = Array.from(map.values());
+    }
+    return out;
+  }
+
+  function removeFromVoice(userId: string): boolean {
+    const prevChannel = userVoiceChannel.get(userId);
+    if (!prevChannel) return false;
+    const chMap = voiceByChannel.get(prevChannel);
+    if (chMap) {
+      chMap.delete(userId);
+      if (chMap.size === 0) voiceByChannel.delete(prevChannel);
+    }
+    userVoiceChannel.delete(userId);
+    return true;
+  }
+
+  function broadcastVoiceStates() {
+    broadcast({
+      type: 'VOICE_STATES_SYNC',
+      payload: { voiceStates: serializeVoiceStates() }
+    });
+  }
+
+  function isUserConnected(userId: string): boolean {
+    for (const meta of clientMap.values()) {
+      if (meta.userId === userId) return true;
+    }
+    return false;
+  }
+
+  function getEffectiveStatus(user: UserRow): UserStatus {
+    if (!isUserConnected(user.id) || user.status === 'invisible') {
+      return 'offline';
+    }
+    return user.status;
+  }
+
+  function broadcast(event: ServerEvent, except?: WebSocket) {
+    const data = JSON.stringify(event);
+    for (const client of wss.clients) {
+      if (client !== except && client.readyState === WebSocket.OPEN) {
+        client.send(data);
+      }
+    }
+  }
+
+  function broadcastToUsers(event: ServerEvent, userIds: Set<string>) {
+    const data = JSON.stringify(event);
+    for (const [client, meta] of clientMap.entries()) {
+      if (client.readyState === WebSocket.OPEN && userIds.has(meta.userId)) {
+        client.send(data);
+      }
+    }
+  }
+
+  function broadcastPresence(userId: string, status: UserStatus, except?: WebSocket) {
+    broadcast(
+      {
+        type: 'PRESENCE_UPDATE',
+        payload: { userId, status }
+      },
+      except
+    );
+  }
+
+  function broadcastUserUpdate(user: UserRow) {
+    const effectiveStatus = getEffectiveStatus(user);
+    for (const meta of clientMap.values()) {
+      if (meta.userId === user.id) {
+        meta.displayName = user.display_name;
+        meta.avatarUrl = user.avatar_url;
+        meta.isAdmin = Boolean(user.is_admin);
+        meta.status = effectiveStatus;
+      }
+    }
+    broadcast({
+      type: 'USER_UPDATE',
+      payload: {
+        user: {
+          ...toPublicUser(user),
+          status: effectiveStatus
+        }
+      }
+    });
+  }
+
+  function broadcastServerUpdate(serverId: string) {
+    const full = getServerFull(serverId);
+    if (!full) return;
+    const memberIds = new Set(full.members.map((m) => m.userId));
+    broadcastToUsers(
+      {
+        type: 'SERVER_UPDATE',
+        payload: { server: full }
+      },
+      memberIds
+    );
+  }
+
+  function broadcastServerDelete(serverId: string, userIds: string[]) {
+    if (userIds.length === 0) return;
+    broadcastToUsers(
+      {
+        type: 'SERVER_DELETE',
+        payload: { serverId }
+      },
+      new Set(userIds)
+    );
+  }
+
+  function broadcastDmUpdate(dmId: string) {
+    const dm = getDmChannel(dmId);
+    if (!dm) return;
+    broadcastToUsers(
+      {
+        type: 'DM_UPDATE',
+        payload: { dm }
+      },
+      new Set(dm.memberIds)
+    );
+  }
+
+  function broadcastDmDelete(dmId: string, userIds: string[]) {
+    if (userIds.length === 0) return;
+    broadcastToUsers(
+      {
+        type: 'DM_DELETE',
+        payload: { dmId }
+      },
+      new Set(userIds)
+    );
+  }
+
+  wss.on('connection', (ws: WebSocket, req) => {
+    let token: string | null = null;
+    try {
+      const reqUrl = new URL(req.url || '/ws', 'http://localhost');
+      token = reqUrl.searchParams.get('token');
+    } catch {
+      token = null;
+    }
+
+    if (!token) {
+      ws.close(4001, 'Unauthorized');
+      return;
+    }
+
+    const payload = verifyToken(token);
+    if (!payload) {
+      ws.close(4001, 'Unauthorized');
+      return;
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.userId) as unknown as UserRow | undefined;
+    if (!user) {
+      ws.close(4001, 'Unauthorized');
+      return;
+    }
+
+    const metadata: ClientMetadata = {
+      userId: user.id,
+      username: user.username,
+      displayName: user.display_name,
+      avatarUrl: user.avatar_url,
+      isAdmin: Boolean(user.is_admin),
+      status: user.status === 'invisible' ? 'offline' : user.status,
+      isAlive: true
+    };
+    clientMap.set(ws, metadata);
+
+    console.log(`[WS] Client connected: ${metadata.username} (${metadata.userId})`);
+
+    const initialMessages = getAllMessagesGrouped();
+    const allUsers = (db.prepare('SELECT * FROM users ORDER BY created_at ASC').all() as unknown as UserRow[]).map(
+      (row) => ({
+        ...toPublicUser(row),
+        status: getEffectiveStatus(row)
+      })
+    );
+    const userServers = getServersForUser(user.id);
+    const userDms = getDmsForUser(user.id);
+    const readStates = getUserReadStates(user.id);
+
+    const initEvent: ServerEvent = {
+      type: 'INIT_STATE',
+      payload: {
+        messagesByChannel: initialMessages,
+        users: allUsers,
+        servers: userServers,
+        dms: userDms,
+        readStates,
+        voiceStates: serializeVoiceStates()
+      }
+    };
+    ws.send(JSON.stringify(initEvent));
+
+    broadcastPresence(metadata.userId, metadata.status, ws);
+
+    ws.on('pong', () => {
+      metadata.isAlive = true;
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        const data = JSON.parse(raw.toString()) as ClientAction;
+        handleClientAction(ws, metadata, data);
+      } catch (err) {
+        console.error('[WS] Error processing message:', err);
+      }
+    });
+
+    ws.on('close', () => {
+      console.log(`[WS] Client disconnected: ${metadata.username}`);
+      clientMap.delete(ws);
+
+      if (!isUserConnected(metadata.userId)) {
+        broadcastPresence(metadata.userId, 'offline');
+        if (removeFromVoice(metadata.userId)) {
+          broadcastVoiceStates();
+        }
+      }
+    });
+
+    ws.on('error', (err) => {
+      console.error(`[WS] Client error (${metadata.username}):`, err);
+    });
+  });
+
+  function canModerateChannel(channelId: string, client: ClientMetadata): boolean {
+    if (client.isAdmin) return true;
+    const channelRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
+      | { server_id: string }
+      | undefined;
+    return channelRow ? hasPermission(channelRow.server_id, client.userId, 'MANAGE_MESSAGES') : false;
+  }
+
+  function handleClientAction(ws: WebSocket, client: ClientMetadata, action: ClientAction) {
+    switch (action.action) {
+      case 'SEND_MESSAGE': {
+        const { channelId, content, replyToId, attachments } = action.payload ?? {};
+        const cleanContent = typeof content === 'string' ? content.trim() : '';
+        const cleanAttachments: MessageAttachment[] = Array.isArray(attachments)
+          ? attachments
+              .filter(
+                (a): a is MessageAttachment =>
+                  Boolean(a && typeof a.url === 'string' && a.url.startsWith('/uploads/') && typeof a.name === 'string')
+              )
+              .slice(0, 5)
+          : [];
+
+        if (!channelId || (!cleanContent && cleanAttachments.length === 0)) return;
+
+        const nowDate = new Date();
+        const nowTs = nowDate.getTime();
+        const timeString = `Сегодня, в ${nowDate.getHours().toString().padStart(2, '0')}:${nowDate.getMinutes().toString().padStart(2, '0')}`;
+
+        const freshUser = db.prepare('SELECT display_name, avatar_url FROM users WHERE id = ?').get(client.userId) as
+          | { display_name: string; avatar_url: string | null }
+          | undefined;
+
+        const authorName = freshUser?.display_name || client.displayName;
+        const avatarUrl = freshUser?.avatar_url || undefined;
+
+        const newMsg: Message = {
+          id: `${nowTs}-${Math.random().toString(36).substring(2, 6)}`,
+          channelId,
+          authorId: client.userId,
+          content: cleanContent,
+          author: {
+            id: client.userId,
+            name: authorName,
+            color: '#4ade80',
+            avatarUrl
+          },
+          timestamp: timeString,
+          createdAt: nowTs,
+          isGroupStart: true,
+          editedAt: null,
+          replyToId: replyToId || null,
+          pinned: false,
+          reactions: [],
+          attachments: cleanAttachments,
+          embeds: []
+        };
+
+        saveMessage(newMsg);
+        markChannelRead(client.userId, channelId, nowTs);
+        console.log(`[WS] Message saved in "${channelId}" from "${authorName}": ${newMsg.content || `[${cleanAttachments.length} files]`}`);
+
+        broadcast({
+          type: 'MESSAGE_CREATE',
+          payload: {
+            channelId,
+            message: newMsg
+          }
+        });
+
+        // Asynchronously fetch OpenGraph embeds if message has links
+        if (cleanContent && /https?:\/\//i.test(cleanContent)) {
+          const msgId = newMsg.id;
+          fetchEmbedsForText(cleanContent)
+            .then((embeds) => {
+              if (embeds.length === 0) return;
+              const updated = updateMessageEmbeds(msgId, embeds);
+              if (!updated) return;
+              broadcast({
+                type: 'MESSAGE_UPDATE',
+                payload: {
+                  channelId,
+                  message: updated
+                }
+              });
+            })
+            .catch(() => {});
+        }
+        break;
+      }
+
+      case 'EDIT_MESSAGE': {
+        const { channelId, messageId, content } = action.payload ?? {};
+        if (!channelId || !messageId || typeof content !== 'string' || !content.trim()) return;
+
+        const existing = getMessageById(messageId);
+        if (!existing) return;
+
+        if (existing.author_id !== client.userId) {
+          console.warn(`[WS] Unauthorized edit attempt by ${client.username} on message ${messageId}`);
+          return;
+        }
+
+        const updated = updateMessageContent(messageId, content.trim());
+        if (!updated) return;
+
+        broadcast({
+          type: 'MESSAGE_UPDATE',
+          payload: {
+            channelId,
+            message: updated
+          }
+        });
+        break;
+      }
+
+      case 'PIN_MESSAGE': {
+        const { channelId, messageId, pinned } = action.payload ?? {};
+        if (!channelId || !messageId) return;
+
+        const existing = getMessageById(messageId);
+        if (!existing) return;
+
+        const allowed = existing.author_id === client.userId || canModerateChannel(channelId, client);
+        if (!allowed) {
+          console.warn(`[WS] Unauthorized pin attempt by ${client.username} on message ${messageId}`);
+          return;
+        }
+
+        const updated = setMessagePinned(messageId, Boolean(pinned));
+        if (!updated) return;
+
+        broadcast({
+          type: 'MESSAGE_UPDATE',
+          payload: {
+            channelId,
+            message: updated
+          }
+        });
+        break;
+      }
+
+      case 'REACTION_TOGGLE': {
+        const { channelId, messageId, emoji } = action.payload ?? {};
+        if (!channelId || !messageId || typeof emoji !== 'string' || !emoji.trim()) return;
+
+        const existing = getMessageById(messageId);
+        if (!existing) return;
+
+        const updated = toggleMessageReaction(messageId, client.userId, emoji.trim().slice(0, 16));
+        if (!updated) return;
+
+        broadcast({
+          type: 'MESSAGE_UPDATE',
+          payload: {
+            channelId,
+            message: updated
+          }
+        });
+        break;
+      }
+
+      case 'TYPING_START': {
+        const { channelId } = action.payload ?? {};
+        if (!channelId) return;
+
+        broadcast(
+          {
+            type: 'TYPING_START',
+            payload: {
+              channelId,
+              userId: client.userId,
+              displayName: client.displayName
+            }
+          },
+          ws
+        );
+        break;
+      }
+
+      case 'DELETE_MESSAGE': {
+        const { channelId, messageId } = action.payload ?? {};
+        if (!channelId || !messageId) return;
+
+        const existing = getMessageById(messageId);
+        if (!existing) return;
+
+        const canDelete =
+          !existing.author_id ||
+          existing.author_id === client.userId ||
+          canModerateChannel(channelId, client);
+
+        if (!canDelete) {
+          console.warn(`[WS] Unauthorized delete attempt by ${client.username} on message ${messageId}`);
+          return;
+        }
+
+        removeMessage(messageId);
+        console.log(`[WS] Message deleted: ${messageId} in channel ${channelId}`);
+
+        broadcast({
+          type: 'MESSAGE_DELETE',
+          payload: {
+            channelId,
+            messageId
+          }
+        });
+        break;
+      }
+
+      case 'SET_STATUS': {
+        const nextStatus = action.payload?.status;
+        if (!nextStatus || !['online', 'idle', 'dnd', 'invisible'].includes(nextStatus)) return;
+        const effectiveStatus: UserStatus = nextStatus === 'invisible' ? 'offline' : nextStatus;
+        db.prepare('UPDATE users SET status = ? WHERE id = ?').run(nextStatus, client.userId);
+        for (const meta of clientMap.values()) {
+          if (meta.userId === client.userId) {
+            meta.status = effectiveStatus;
+          }
+        }
+        broadcastPresence(client.userId, effectiveStatus);
+        break;
+      }
+
+      case 'VOICE_JOIN': {
+        const channelId = action.payload?.channelId;
+        if (!channelId || typeof channelId !== 'string') return;
+        removeFromVoice(client.userId);
+        let chMap = voiceByChannel.get(channelId);
+        if (!chMap) {
+          chMap = new Map<string, VoiceParticipant>();
+          voiceByChannel.set(channelId, chMap);
+        }
+        chMap.set(client.userId, {
+          userId: client.userId,
+          channelId,
+          muted: false,
+          deafened: false,
+          camera: false,
+          screen: false
+        });
+        userVoiceChannel.set(client.userId, channelId);
+        broadcastVoiceStates();
+        break;
+      }
+
+      case 'VOICE_LEAVE': {
+        if (removeFromVoice(client.userId)) {
+          broadcastVoiceStates();
+        }
+        break;
+      }
+
+      case 'VOICE_STATE_UPDATE': {
+        const chId = userVoiceChannel.get(client.userId);
+        if (!chId) return;
+        const participant = voiceByChannel.get(chId)?.get(client.userId);
+        if (!participant) return;
+        if (typeof action.payload?.muted === 'boolean') participant.muted = action.payload.muted;
+        if (typeof action.payload?.deafened === 'boolean') participant.deafened = action.payload.deafened;
+        if (typeof action.payload?.camera === 'boolean') participant.camera = action.payload.camera;
+        if (typeof action.payload?.screen === 'boolean') participant.screen = action.payload.screen;
+        broadcastVoiceStates();
+        break;
+      }
+
+      case 'WEBRTC_SIGNAL': {
+        const { targetUserId, channelId, signal } = action.payload ?? {};
+        if (!targetUserId || !channelId || !signal) return;
+        broadcastToUsers(
+          {
+            type: 'WEBRTC_SIGNAL',
+            payload: {
+              fromUserId: client.userId,
+              channelId,
+              signal
+            }
+          },
+          new Set([targetUserId])
+        );
+        break;
+      }
+
+      default:
+        console.warn('[WS] Unhandled action:', action);
+    }
+  }
+
+  const pingInterval = setInterval(() => {
+    for (const [ws, meta] of clientMap.entries()) {
+      if (!meta.isAlive) {
+        console.log(`[WS] Client timed out: ${meta.username}`);
+        ws.terminate();
+        clientMap.delete(ws);
+        continue;
+      }
+      meta.isAlive = false;
+      ws.ping();
+    }
+  }, 30000);
+
+  wss.on('close', () => {
+    clearInterval(pingInterval);
+  });
+
+  return {
+    wss,
+    isUserConnected,
+    getEffectiveStatus,
+    broadcastUserUpdate,
+    broadcastPresence,
+    broadcastServerUpdate,
+    broadcastServerDelete,
+    broadcastDmUpdate,
+    broadcastDmDelete
+  };
+}

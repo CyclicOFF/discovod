@@ -1,0 +1,10 @@
+{
+  "name": "discovod",
+  "version": "1.0.0",
+  "description": "Discovod - Discord Fullstack Clone (React + Node.js + WebSockets + SQLite)",
+  "scripts": {
+    "dev:backend": "npm --prefix backend start",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "start": "node -e \"console.log('Use npm run dev:backend and npm run dev:frontend')\""
+  }
+}

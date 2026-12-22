@@ -1,0 +1,107 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { Router } from 'express';
+import multer from 'multer';
+import { UPLOADS_DIR } from '../config.js';
+import {
+  getChannelMessagesPage,
+  getPinnedMessages,
+  markChannelRead,
+  searchMessages
+} from '../db/index.js';
+import { requireAuth } from '../middleware/auth.js';
+import type { MessageAttachment } from '../types.js';
+
+const ATTACHMENTS_DIR = path.resolve(UPLOADS_DIR, 'attachments');
+fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+
+const attachmentUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, ATTACHMENTS_DIR),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '').slice(0, 12) || '';
+      const safeExt = /^[a-zA-Z0-9.]+$/.test(ext) ? ext : '';
+      cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`);
+    }
+  }),
+  limits: {
+    fileSize: 25 * 1024 * 1024,
+    files: 5
+  }
+});
+
+const handleAttachmentsUpload: express.RequestHandler = (req, res, next) => {
+  attachmentUpload.array('files', 5)(req, res, (err: any) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(400).json({ error: 'Файл слишком большой (максимум 25 МБ)' });
+        return;
+      }
+      res.status(400).json({ error: err?.message || 'Ошибка загрузки файлов' });
+      return;
+    }
+    next();
+  });
+};
+
+export const channelsRouter = Router();
+channelsRouter.use(requireAuth);
+
+channelsRouter.get('/:channelId/messages', (req, res) => {
+  const channelId = String(req.params.channelId);
+  const before = req.query.before ? Number(req.query.before) : undefined;
+  const limit = req.query.limit ? Number(req.query.limit) : 50;
+  const page = getChannelMessagesPage(
+    channelId,
+    before && Number.isFinite(before) ? before : undefined,
+    Number.isFinite(limit) ? limit : 50
+  );
+  res.json(page);
+});
+
+channelsRouter.get('/:channelId/pins', (req, res) => {
+  const channelId = String(req.params.channelId);
+  res.json({ messages: getPinnedMessages(channelId) });
+});
+
+channelsRouter.post('/:channelId/read', (req, res) => {
+  const channelId = String(req.params.channelId);
+  const lastReadAt = markChannelRead(req.user!.id, channelId, Date.now());
+  res.json({ lastReadAt });
+});
+
+channelsRouter.get('/:channelId/search', (req, res) => {
+  const channelId = String(req.params.channelId);
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const authorId = typeof req.query.authorId === 'string' ? req.query.authorId : undefined;
+  res.json({ messages: searchMessages({ channelId, query: q, authorId }) });
+});
+
+channelsRouter.post('/:channelId/attachments', handleAttachmentsUpload, (req, res) => {
+  const files = (req.files as Express.Multer.File[]) || [];
+  if (files.length === 0) {
+    res.status(400).json({ error: 'Файлы не переданы' });
+    return;
+  }
+
+  const attachments: MessageAttachment[] = files.map((f) => {
+    let originalName = f.originalname || f.filename;
+    try {
+      // Fix latin1-decoded UTF-8 filenames in multer/busboy
+      const decoded = Buffer.from(originalName, 'latin1').toString('utf8');
+      if (!decoded.includes('\uFFFD')) originalName = decoded;
+    } catch {
+      // ignore
+    }
+    return {
+      id: crypto.randomUUID(),
+      url: `/uploads/attachments/${f.filename}`,
+      name: originalName.slice(0, 120),
+      size: f.size,
+      mimeType: f.mimetype || 'application/octet-stream'
+    };
+  });
+
+  res.status(201).json({ attachments });
+});

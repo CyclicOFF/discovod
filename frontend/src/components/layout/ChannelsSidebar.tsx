@@ -1,0 +1,962 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  FolderPlus,
+  Hash,
+  Headphones,
+  LogOut,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Plus,
+  Settings,
+  Trash2,
+  UserPlus,
+  Users,
+  Video,
+  Volume2,
+  X
+} from 'lucide-react';
+import { api, resolveAssetUrl } from '../../lib/api';
+import type { DmChannel, ServerChannel, UserPublic } from '../../lib/api';
+import { voiceManager } from '../../lib/webrtc';
+import { cn } from '../../lib/utils';
+import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
+
+export function ChannelsSidebar() {
+  const {
+    activeChannelId,
+    setActiveChannel,
+    activeServerId,
+    servers,
+    dms,
+    users,
+    activeDmId,
+    setActiveDm,
+    upsertDm,
+    currentUser,
+    upsertServer,
+    removeServer,
+    setServerSettings,
+    voiceStates,
+    speakingUserIds,
+    userVolumes,
+    messagesByChannel: _messagesByChannel,
+    readStates: _readStates
+  } = useAppStore();
+
+  const [voiceCtx, setVoiceCtx] = useState<{ x: number; y: number; userId: string } | null>(null);
+
+  useEffect(() => {
+    if (!voiceCtx) return;
+    const close = () => setVoiceCtx(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [voiceCtx]);
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
+  const [createChannelModal, setCreateChannelModal] = useState<{ categoryId: string | null } | null>(null);
+  const [newChannelName, setNewChannelName] = useState('');
+  const [newChannelType, setNewChannelType] = useState<'text' | 'voice'>('text');
+  const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [groupName, setGroupName] = useState('');
+  const [groupMemberIds, setGroupMemberIds] = useState<string[]>([]);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('click', handleClick);
+    return () => window.removeEventListener('click', handleClick);
+  }, [menuOpen]);
+
+  const isHome = activeServerId === 'home';
+
+  if (isHome) {
+    const usersById = new Map<string, UserPublic>();
+    for (const u of users) usersById.set(u.id, u);
+    const otherUsers = users.filter((u) => u.id !== currentUser?.id);
+
+    const handleCreateGroup = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (groupMemberIds.length === 0) return;
+      setModalError(null);
+      try {
+        const { dm } = await api.createGroupDm(groupName.trim() || null, groupMemberIds);
+        upsertDm(dm);
+        setActiveDm(dm.id);
+        setGroupName('');
+        setGroupMemberIds([]);
+        setCreateGroupOpen(false);
+      } catch (err: any) {
+        setModalError(err?.message || 'Ошибка создания группы');
+      }
+    };
+
+    const getDmTitle = (dm: DmChannel) => {
+      if (dm.type === 'group') {
+        if (dm.name) return dm.name;
+        const names = dm.memberIds
+          .filter((id) => id !== currentUser?.id)
+          .map((id) => usersById.get(id)?.displayName)
+          .filter(Boolean);
+        return names.length > 0 ? names.join(', ') : 'Групповой чат';
+      }
+      const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
+      return (otherId && usersById.get(otherId)?.displayName) || 'Личный чат';
+    };
+
+    return (
+      <div className="w-[240px] bg-discord-gray-700 flex flex-col flex-shrink-0 rounded-tl-lg">
+        <div className="h-12 border-b border-discord-gray-900/50 flex items-center px-3 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setActiveDm(null)}
+            className={cn(
+              'w-full flex items-center gap-2.5 px-2 py-1.5 rounded text-sm font-medium cursor-pointer transition-colors',
+              !activeDmId ? 'bg-discord-gray-500/60 text-white' : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200'
+            )}
+          >
+            <Users className="w-4 h-4" />
+            Пользователи
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 scrollbar-thin">
+          <div className="flex items-center justify-between px-2 pt-2 pb-1">
+            <span className="text-[11px] font-bold uppercase text-discord-gray-400 tracking-wider">
+              Личные сообщения
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setModalError(null);
+                setCreateGroupOpen(true);
+              }}
+              title="Создать групповой чат"
+              className="text-discord-gray-400 hover:text-white cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          {dms.length === 0 ? (
+            <div className="px-2 py-3 text-xs text-discord-gray-400">
+              Пока нет открытых диалогов.
+            </div>
+          ) : (
+            dms.map((dm) => {
+              const otherId = dm.type === 'direct' ? dm.memberIds.find((id) => id !== currentUser?.id) : undefined;
+              const other = otherId ? usersById.get(otherId) : undefined;
+              const avatarSrc = other ? resolveAssetUrl(other.avatarUrl) : undefined;
+              const isCurrent = activeDmId === dm.id;
+              const msgs = _messagesByChannel[dm.id] || [];
+              const lastRead = _readStates[dm.id] || 0;
+              const hasUnread =
+                !isCurrent &&
+                msgs.some((m) => (m.createdAt || 0) > lastRead && (!m.authorId || m.authorId !== currentUser?.id));
+              const title = getDmTitle(dm);
+
+              return (
+                <div
+                  key={dm.id}
+                  onClick={() => setActiveDm(dm.id)}
+                  className={cn(
+                    'flex items-center gap-2.5 px-2 py-1.5 rounded-md cursor-pointer mb-0.5 transition-colors group relative',
+                    isCurrent
+                      ? 'bg-discord-gray-500/60 text-white'
+                      : hasUnread
+                        ? 'text-white font-semibold hover:bg-discord-gray-600/50'
+                        : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200'
+                  )}
+                >
+                  {hasUnread && !isCurrent && (
+                    <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1 h-2 bg-white rounded-r" />
+                  )}
+                  <div className="w-8 h-8 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-xs font-bold">
+                    {dm.type === 'group' ? (
+                      <Users className="w-4 h-4" />
+                    ) : avatarSrc ? (
+                      <img src={avatarSrc} alt={title} className="w-full h-full object-cover rounded-full" />
+                    ) : (
+                      title.charAt(0).toUpperCase()
+                    )}
+                    {dm.type === 'direct' && other && (
+                      <StatusBadge
+                        status={other.status}
+                        size={14}
+                        cutoutColor="#2b2d31"
+                        className="absolute -bottom-0.5 -right-0.5"
+                      />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm truncate leading-tight">{title}</div>
+                    {dm.type === 'group' ? (
+                      <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
+                        {dm.memberIds.length} участн.
+                      </div>
+                    ) : other?.customStatus ? (
+                      <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
+                        {other.customStatus}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Create Group DM Modal */}
+        {createGroupOpen && (
+          <div
+            className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4"
+            onClick={() => setCreateGroupOpen(false)}
+          >
+            <form
+              onSubmit={handleCreateGroup}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[420px] bg-[#313338] rounded-lg p-6 shadow-2xl border border-discord-gray-700/50"
+            >
+              <h3 className="text-lg font-bold text-white mb-4">Создать групповой чат</h3>
+              {modalError && (
+                <div className="mb-3 px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                  {modalError}
+                </div>
+              )}
+              <div className="mb-4">
+                <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                  Название (необязательно)
+                </label>
+                <input
+                  type="text"
+                  maxLength={50}
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="Посиделки"
+                  className="w-full h-9 px-3 rounded bg-[#1e1f22] text-gray-100 text-sm outline-none"
+                />
+              </div>
+              <div className="mb-4">
+                <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                  Участники
+                </div>
+                <div className="max-h-[180px] overflow-y-auto scrollbar-thin flex flex-col gap-1 bg-[#1e1f22] rounded p-2">
+                  {otherUsers.length === 0 ? (
+                    <div className="text-xs text-discord-gray-400 p-2">Других пользователей пока нет.</div>
+                  ) : (
+                    otherUsers.map((u) => {
+                      const checked = groupMemberIds.includes(u.id);
+                      return (
+                        <label
+                          key={u.id}
+                          className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-[#2b2d31] cursor-pointer text-sm text-gray-200"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setGroupMemberIds((prev) =>
+                                checked ? prev.filter((id) => id !== u.id) : [...prev, u.id]
+                              )
+                            }
+                            className="accent-discord-blue"
+                          />
+                          <span className="truncate">{u.displayName}</span>
+                          <span className="text-xs text-discord-gray-400">@{u.username}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateGroupOpen(false)}
+                  className="px-4 py-2 text-sm text-gray-300 hover:underline cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={groupMemberIds.length === 0}
+                  className="px-4 py-2 rounded bg-discord-blue hover:bg-[#4752C4] disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
+                >
+                  Создать
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        <UserPanel />
+      </div>
+    );
+  }
+
+  const server = servers.find((s) => s.id === activeServerId);
+
+  if (!server) {
+    return (
+      <div className="w-[240px] bg-discord-gray-700 flex flex-col flex-shrink-0 rounded-tl-lg">
+        <div className="h-12 border-b border-discord-gray-900/50 flex items-center px-4 font-bold shadow-sm text-discord-gray-400">
+          Нет сервера
+        </div>
+        <div className="flex-1 p-4 text-sm text-discord-gray-400">
+          Создайте сервер или присоединитесь по приглашению через «+» слева.
+        </div>
+        <UserPanel />
+      </div>
+    );
+  }
+
+  const isOwner = server.ownerId === currentUser?.id;
+  const canManageChannels = hasServerPermission(server, currentUser?.id, 'MANAGE_CHANNELS');
+  const canManageServer = hasServerPermission(server, currentUser?.id, 'MANAGE_SERVER');
+  const canManageRoles = hasServerPermission(server, currentUser?.id, 'MANAGE_ROLES');
+  const canInvite = hasServerPermission(server, currentUser?.id, 'CREATE_INVITE') || canManageServer;
+  const canOpenSettings =
+    canManageServer ||
+    canManageRoles ||
+    hasServerPermission(server, currentUser?.id, 'KICK_MEMBERS') ||
+    hasServerPermission(server, currentUser?.id, 'BAN_MEMBERS') ||
+    canInvite;
+
+  const uncategorizedChannels = server.channels.filter((ch) => !ch.categoryId);
+
+  const toggleCategory = (catId: string) => {
+    setCollapsedCats((prev) => ({ ...prev, [catId]: !prev[catId] }));
+  };
+
+  const handleCreateChannelSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createChannelModal || !newChannelName.trim()) return;
+    setModalError(null);
+    try {
+      const res = await api.createChannel(server.id, {
+        name: newChannelName.trim(),
+        type: newChannelType,
+        categoryId: createChannelModal.categoryId
+      });
+      upsertServer(res.server);
+      setActiveChannel(res.channelId);
+      setNewChannelName('');
+      setNewChannelType('text');
+      setCreateChannelModal(null);
+    } catch (err: any) {
+      setModalError(err?.message || 'Ошибка создания канала');
+    }
+  };
+
+  const handleCreateCategorySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    setModalError(null);
+    try {
+      const res = await api.createCategory(server.id, newCategoryName.trim());
+      upsertServer(res.server);
+      setNewCategoryName('');
+      setCreateCategoryOpen(false);
+    } catch (err: any) {
+      setModalError(err?.message || 'Ошибка создания категории');
+    }
+  };
+
+  const handleDeleteChannel = async (e: React.MouseEvent, channelId: string) => {
+    e.stopPropagation();
+    try {
+      const res = await api.deleteChannel(server.id, channelId);
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to delete channel:', err);
+    }
+  };
+
+  const handleDeleteCategory = async (e: React.MouseEvent, categoryId: string) => {
+    e.stopPropagation();
+    try {
+      const res = await api.deleteCategory(server.id, categoryId);
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to delete category:', err);
+    }
+  };
+
+  const handleLeaveServer = async () => {
+    setMenuOpen(false);
+    try {
+      await api.leaveServer(server.id);
+      removeServer(server.id);
+    } catch (err) {
+      console.error('Failed to leave server:', err);
+    }
+  };
+
+  const renderChannel = (ch: ServerChannel) => {
+    const msgs = ch.type === 'text' ? (useAppStore.getState().messagesByChannel[ch.id] || []) : [];
+    const lastRead = useAppStore.getState().readStates[ch.id] || 0;
+    const isCurrent = activeChannelId === ch.id;
+    let hasUnread = false;
+    let mentions = 0;
+    if (!isCurrent && ch.type === 'text') {
+      const userRegex = currentUser?.username
+        ? new RegExp(`@${currentUser.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
+        : null;
+      for (const m of msgs) {
+        if (m.type === 'divider') continue;
+        if ((m.createdAt || 0) <= lastRead) continue;
+        if (m.authorId && currentUser?.id && m.authorId === currentUser.id) continue;
+        hasUnread = true;
+        const text = m.content || '';
+        if (text.toLowerCase().includes('@everyone') || (userRegex && userRegex.test(text))) {
+          mentions++;
+        }
+      }
+    }
+    return (
+      <div key={ch.id}>
+        <ChannelItem
+          name={ch.name}
+          type={ch.type}
+          isActive={isCurrent}
+          hasUnread={hasUnread}
+          mentions={mentions}
+          canManage={canManageChannels}
+          onClick={() => {
+            setActiveChannel(ch.id);
+            if (ch.type === 'voice') {
+              voiceManager.joinChannel(ch.id);
+            }
+          }}
+          onDelete={(e) => handleDeleteChannel(e, ch.id)}
+        />
+        {ch.type === 'voice' && (voiceStates[ch.id] || []).length > 0 && (
+          <div className="pl-7 pr-1 mb-1 flex flex-col gap-0.5">
+            {(voiceStates[ch.id] || []).map((vp) => {
+              const u = users.find((x) => x.id === vp.userId) || (currentUser?.id === vp.userId ? currentUser : undefined);
+              if (!u) return null;
+              const isSpeaking = Boolean(speakingUserIds[vp.userId]);
+              const avatarSrc = resolveAssetUrl(u.avatarUrl);
+              return (
+                <div
+                  key={vp.userId}
+                  onContextMenu={(e) => {
+                    if (vp.userId === currentUser?.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setVoiceCtx({ x: e.clientX, y: e.clientY, userId: vp.userId });
+                  }}
+                  className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-discord-gray-600/40 cursor-pointer"
+                >
+                  <div
+                    className={cn(
+                      'w-6 h-6 rounded-full bg-discord-blue flex items-center justify-center text-[10px] font-bold text-white overflow-hidden flex-shrink-0 transition-shadow',
+                      isSpeaking && 'ring-2 ring-green-500'
+                    )}
+                  >
+                    {avatarSrc ? <img src={avatarSrc} alt={u.displayName} className="w-full h-full object-cover" /> : u.displayName.charAt(0).toUpperCase()}
+                  </div>
+                  <span className={cn('text-xs truncate flex-1', isSpeaking ? 'text-white font-medium' : 'text-discord-gray-300')}>
+                    {u.displayName}
+                  </span>
+                  {vp.screen && (
+                    <span className="px-1 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white leading-none flex-shrink-0">
+                      LIVE
+                    </span>
+                  )}
+                  {vp.camera && !vp.screen && <Video className="w-3 h-3 text-gray-300 flex-shrink-0" />}
+                  {vp.muted && <MicOff className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />}
+                  {vp.deafened && <Headphones className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="w-[240px] bg-discord-gray-700 flex flex-col flex-shrink-0 rounded-tl-lg relative">
+      {/* Server Header */}
+      <div className="relative" ref={menuRef}>
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuOpen((v) => !v);
+          }}
+          className="h-12 border-b border-discord-gray-900/50 flex items-center justify-between px-4 font-bold shadow-sm cursor-pointer hover:bg-discord-gray-600/50 transition-colors select-none"
+        >
+          <span className="truncate">{server.name}</span>
+          {menuOpen ? (
+            <X className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
+          )}
+        </div>
+
+        {menuOpen && (
+          <div className="absolute top-[52px] left-2 right-2 z-50 bg-[#111214] rounded-md shadow-2xl border border-[#1e1f22] p-1.5 flex flex-col gap-0.5 text-sm">
+            {canInvite && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setServerSettings({ serverId: server.id, tab: 'invites' });
+                }}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded text-[#99a5ff] hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+              >
+                <span>Пригласить людей</span>
+                <UserPlus className="w-4 h-4" />
+              </button>
+            )}
+            {canOpenSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setServerSettings({ serverId: server.id, tab: 'overview' });
+                }}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+              >
+                <span>Настройки сервера</span>
+                <Settings className="w-4 h-4" />
+              </button>
+            )}
+            {canManageChannels && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setModalError(null);
+                    setCreateChannelModal({ categoryId: null });
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+                >
+                  <span>Создать канал</span>
+                  <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setModalError(null);
+                    setCreateCategoryOpen(true);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+                >
+                  <span>Создать категорию</span>
+                  <FolderPlus className="w-4 h-4" />
+                </button>
+              </>
+            )}
+            {!isOwner && (
+              <>
+                <div className="my-1 border-b border-[#2b2d31]" />
+                <button
+                  type="button"
+                  onClick={handleLeaveServer}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-red-400 hover:bg-red-500 hover:text-white transition-colors cursor-pointer"
+                >
+                  <span>Покинуть сервер</span>
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Channels List */}
+      <div className="flex-1 overflow-y-auto p-2 scrollbar-thin">
+        {uncategorizedChannels.map(renderChannel)}
+
+        {server.categories.map((cat) => {
+          const catChannels = server.channels.filter((ch) => ch.categoryId === cat.id);
+          const isCollapsed = Boolean(collapsedCats[cat.id]);
+          return (
+            <div key={cat.id} className="mt-3">
+              <div className="flex items-center justify-between px-1 mb-1 group">
+                <button
+                  type="button"
+                  onClick={() => toggleCategory(cat.id)}
+                  className="flex items-center gap-0.5 text-[11px] font-bold text-discord-gray-400 hover:text-gray-200 uppercase tracking-wider truncate cursor-pointer flex-1 text-left"
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="w-3 h-3 flex-shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 flex-shrink-0" />
+                  )}
+                  <span className="truncate">{cat.name}</span>
+                </button>
+                {canManageChannels && (
+                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setModalError(null);
+                        setCreateChannelModal({ categoryId: cat.id });
+                      }}
+                      title="Создать канал в категории"
+                      className="p-0.5 text-discord-gray-400 hover:text-white cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteCategory(e, cat.id)}
+                      title="Удалить категорию"
+                      className="p-0.5 text-discord-gray-400 hover:text-red-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!isCollapsed && catChannels.map(renderChannel)}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Inline Create Channel Modal */}
+      {createChannelModal && (
+        <div
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setCreateChannelModal(null)}
+        >
+          <form
+            onSubmit={handleCreateChannelSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[420px] bg-[#313338] rounded-lg p-6 shadow-2xl border border-discord-gray-700/50"
+          >
+            <h3 className="text-lg font-bold text-white mb-4">Создать канал</h3>
+            {modalError && (
+              <div className="mb-3 px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                {modalError}
+              </div>
+            )}
+            <div className="mb-4">
+              <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">Тип канала</div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewChannelType('text')}
+                  className={cn(
+                    'flex-1 flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    newChannelType === 'text'
+                      ? 'bg-[#3f4147] border-discord-blue text-white'
+                      : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
+                  )}
+                >
+                  <Hash className="w-4 h-4" />
+                  Текстовый
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewChannelType('voice')}
+                  className={cn(
+                    'flex-1 flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    newChannelType === 'voice'
+                      ? 'bg-[#3f4147] border-discord-blue text-white'
+                      : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
+                  )}
+                >
+                  <Volume2 className="w-4 h-4" />
+                  Голосовой
+                </button>
+              </div>
+            </div>
+            <div className="mb-5">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                Название канала
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                maxLength={40}
+                value={newChannelName}
+                onChange={(e) => setNewChannelName(e.target.value)}
+                placeholder="новый-канал"
+                className="w-full h-10 px-3 rounded bg-[#1e1f22] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateChannelModal(null)}
+                className="px-4 py-2 text-sm text-gray-300 hover:underline cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium cursor-pointer"
+              >
+                Создать
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Inline Create Category Modal */}
+      {createCategoryOpen && (
+        <div
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setCreateCategoryOpen(false)}
+        >
+          <form
+            onSubmit={handleCreateCategorySubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[420px] bg-[#313338] rounded-lg p-6 shadow-2xl border border-discord-gray-700/50"
+          >
+            <h3 className="text-lg font-bold text-white mb-4">Создать категорию</h3>
+            {modalError && (
+              <div className="mb-3 px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                {modalError}
+              </div>
+            )}
+            <div className="mb-5">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                Название категории
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                maxLength={40}
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="Игры"
+                className="w-full h-10 px-3 rounded bg-[#1e1f22] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateCategoryOpen(false)}
+                className="px-4 py-2 text-sm text-gray-300 hover:underline cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium cursor-pointer"
+              >
+                Создать
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Voice user volume context menu */}
+      {voiceCtx && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ left: Math.min(voiceCtx.x, window.innerWidth - 220), top: Math.min(voiceCtx.y, window.innerHeight - 100) }}
+          className="fixed z-[220] w-[210px] bg-[#111214] rounded-md shadow-2xl border border-[#1e1f22] p-3"
+        >
+          <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2 flex justify-between">
+            <span>Громкость</span>
+            <span className="text-white">{userVolumes[voiceCtx.userId] ?? 100}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={200}
+            value={userVolumes[voiceCtx.userId] ?? 100}
+            onChange={(e) => voiceManager.updatePeerVolume(voiceCtx.userId, Number(e.target.value))}
+            className="w-full accent-discord-blue cursor-pointer"
+          />
+        </div>
+      )}
+
+      <UserPanel />
+    </div>
+  );
+}
+
+function ChannelItem({
+  name,
+  type,
+  isActive,
+  hasUnread,
+  mentions = 0,
+  canManage,
+  onClick,
+  onDelete
+}: {
+  name: string;
+  type: 'text' | 'voice';
+  isActive: boolean;
+  hasUnread?: boolean;
+  mentions?: number;
+  canManage: boolean;
+  onClick: () => void;
+  onDelete: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <div
+      onClick={onClick}
+      className={cn(
+        'relative px-2 py-1.5 rounded-md cursor-pointer flex items-center gap-1.5 mb-0.5 group transition-colors',
+        isActive
+          ? 'bg-discord-gray-500/60 text-gray-100'
+          : hasUnread
+            ? 'text-white font-semibold hover:bg-discord-gray-600/50'
+            : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-300'
+      )}
+    >
+      {hasUnread && !isActive && (
+        <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1 h-2 bg-white rounded-r" />
+      )}
+      {type === 'text' ? (
+        <Hash className={cn('w-5 h-5 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
+      ) : (
+        <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+      )}
+      <span className="font-medium truncate flex-1">{name}</span>
+      {mentions > 0 && (
+        <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0">
+          {mentions}
+        </span>
+      )}
+      {canManage && (
+        <button
+          type="button"
+          onClick={onDelete}
+          title="Удалить канал"
+          className="opacity-0 group-hover:opacity-100 p-0.5 text-discord-gray-400 hover:text-red-400 transition-opacity cursor-pointer flex-shrink-0"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function UserPanel() {
+  const {
+    setSettingsOpen,
+    isMuted,
+    isDeafened,
+    toggleMute,
+    toggleDeafen,
+    setUserPopout,
+    isConnected,
+    currentUser,
+    activeVoiceChannelId,
+    servers
+  } = useAppStore();
+  const displayName = currentUser?.displayName || currentUser?.username || 'User';
+  const avatarLetter = displayName.charAt(0).toUpperCase();
+  const avatarSrc = resolveAssetUrl(currentUser?.avatarUrl);
+  const status = !isConnected ? 'idle' : (currentUser?.status || 'online');
+  const subtitle = !isConnected
+    ? 'Подключение...'
+    : (currentUser?.customStatus || STATUS_LABELS[status] || 'В сети');
+
+  const voiceChannelName = activeVoiceChannelId
+    ? servers.flatMap((s) => s.channels).find((c) => c.id === activeVoiceChannelId)?.name || 'Голосовой канал'
+    : null;
+
+  return (
+    <div className="flex flex-col flex-shrink-0">
+      {activeVoiceChannelId && (
+        <div className="bg-[#1e1f22] border-t border-b border-discord-gray-900/60 px-2.5 py-2 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-green-400 leading-tight">Голосовая связь подключена</div>
+            <div className="text-[11px] text-discord-gray-400 truncate leading-tight">{voiceChannelName}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => voiceManager.leaveChannel()}
+            title="Отключиться"
+            className="p-1.5 rounded hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer flex-shrink-0"
+          >
+            <PhoneOff className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+      <div className="h-[52px] bg-discord-gray-900/40 flex items-center px-2 gap-2 flex-shrink-0">
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setUserPopout({
+              rect: e.currentTarget.getBoundingClientRect(),
+              member: currentUser || { name: displayName, status },
+              position: 'top',
+              isSelf: true
+            });
+          }}
+          className="flex items-center gap-2 flex-1 min-w-0 hover:bg-discord-gray-600/50 p-1 rounded-md cursor-pointer group"
+        >
+          <div className="w-8 h-8 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-xs font-bold">
+            {avatarSrc ? (
+              <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover rounded-full" />
+            ) : (
+              avatarLetter
+            )}
+            <StatusBadge status={status} size={15} cutoutColor="#232428" className="absolute -bottom-0.5 -right-0.5 group-hover:hidden" />
+            <StatusBadge status={status} size={15} cutoutColor="#35373c" className="absolute -bottom-0.5 -right-0.5 hidden group-hover:block" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-bold truncate leading-tight">{displayName}</div>
+            <div className="text-[11px] text-discord-gray-400 truncate leading-tight flex items-center gap-1">
+              {subtitle}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-0.5 text-discord-gray-400">
+          <button
+            onClick={() => {
+              toggleMute();
+              setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+            }}
+            className="p-1.5 hover:bg-discord-gray-600/50 hover:text-gray-200 rounded-md transition-colors relative cursor-pointer"
+          >
+            {isMuted ? <MicOff className="w-4 h-4 text-red-400" /> : <Mic className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => {
+              toggleDeafen();
+              setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+            }}
+            className="p-1.5 hover:bg-discord-gray-600/50 hover:text-gray-200 rounded-md transition-colors relative cursor-pointer"
+          >
+            <Headphones className={cn('w-4 h-4', isDeafened && 'text-red-400')} />
+            {isDeafened && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="w-[18px] h-[2px] bg-[#2b2d31] absolute transform -rotate-45"></div>
+                <div className="w-[16px] h-[2px] bg-red-400 absolute transform -rotate-45"></div>
+              </div>
+            )}
+          </button>
+          <button onClick={() => setSettingsOpen(true)} className="p-1.5 hover:bg-discord-gray-600/50 hover:text-gray-200 rounded-md transition-colors cursor-pointer">
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

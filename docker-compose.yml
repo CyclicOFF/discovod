@@ -1,0 +1,35 @@
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8080
+      DB_PATH: /data/db/discovod.db
+      UPLOADS_DIR: /data/uploads
+      # Задай свой длинный секретный ключ перед выкладкой:
+      # JWT_SECRET: "change-me-to-a-long-random-string"
+    volumes:
+      - ./data/db:/data/db
+      - ./data/uploads:/data/uploads
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+  # Опциональный TURN-сервер для друзей со строгим NAT (раскомментируй при необходимости):
+  # coturn:
+  #   image: coturn/coturn:latest
+  #   restart: unless-stopped
+  #   network_mode: host
+  #   command:
+  #     - -n
+  #     - --listening-port=3478
+  #     - --realm=your-domain.ru
+  #     - --user=discovod:StrongPasswordHere
+  #     - --lt-cred-mech

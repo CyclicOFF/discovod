@@ -1,0 +1,926 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { Router } from 'express';
+import multer from 'multer';
+import { UPLOADS_DIR } from '../config.js';
+import { db, getServerFull, getServersForUser, searchMessages } from '../db/index.js';
+import { requireAuth } from '../middleware/auth.js';
+import type { Permission, ServerInvitePublic } from '../types.js';
+import { ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
+import type { GatewayController } from '../ws/gateway.js';
+
+const SERVERS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'servers');
+const EMOJIS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'emojis');
+const STICKERS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'stickers');
+fs.mkdirSync(SERVERS_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(EMOJIS_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(STICKERS_UPLOADS_DIR, { recursive: true });
+
+const EMOJI_NAME_REGEX = /^[a-zA-Z0-9_]{2,32}$/;
+
+const ALLOWED_IMAGE_MIME: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp'
+};
+
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateServerInviteCode(): string {
+  const bytes = crypto.randomBytes(6);
+  let raw = '';
+  for (let i = 0; i < 6; i++) {
+    raw += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return `SRV-${raw}`;
+}
+
+function safeRemoveFile(url: string | null | undefined) {
+  if (!url || !url.startsWith('/uploads/')) return;
+  const resolved = path.resolve(UPLOADS_DIR, url.slice('/uploads/'.length));
+  if (!resolved.startsWith(UPLOADS_DIR)) return;
+  try {
+    if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
+  } catch (err) {
+    console.warn('[Uploads] Failed to delete file:', resolved, err);
+  }
+}
+
+const serverIconUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, SERVERS_UPLOADS_DIR),
+    filename: (req, file, cb) => {
+      const ext = ALLOWED_IMAGE_MIME[file.mimetype] || '.png';
+      const unique = crypto.randomBytes(6).toString('hex');
+      cb(null, `${req.params.serverId || 'srv'}-${Date.now()}-${unique}${ext}`);
+    }
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_IMAGE_MIME[file.mimetype]) cb(null, true);
+    else cb(new Error('Поддерживаются только изображения (JPG, PNG, GIF, WebP)'));
+  }
+});
+
+const handleIconUpload: express.RequestHandler = (req, res, next) => {
+  serverIconUpload.single('file')(req, res, (err: any) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(400).json({ error: 'Иконка слишком большая (макс. 5 МБ)' });
+        return;
+      }
+      res.status(400).json({ error: err?.message || 'Ошибка загрузки файла' });
+      return;
+    }
+    next();
+  });
+};
+
+function makeMediaUpload(destDir: string, maxMb: number): express.RequestHandler {
+  const uploader = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, destDir),
+      filename: (req, file, cb) => {
+        const ext = ALLOWED_IMAGE_MIME[file.mimetype] || '.png';
+        cb(null, `${req.params.serverId || 'srv'}-${Date.now()}-${crypto.randomBytes(5).toString('hex')}${ext}`);
+      }
+    }),
+    limits: { fileSize: maxMb * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (ALLOWED_IMAGE_MIME[file.mimetype]) cb(null, true);
+      else cb(new Error('Поддерживаются только изображения (JPG, PNG, GIF, WebP)'));
+    }
+  });
+  return (req, res, next) => {
+    uploader.single('file')(req, res, (err: any) => {
+      if (err) {
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({ error: `Файл слишком большой (макс. ${maxMb} МБ)` });
+          return;
+        }
+        res.status(400).json({ error: err?.message || 'Ошибка загрузки файла' });
+        return;
+      }
+      next();
+    });
+  };
+}
+
+const handleEmojiUpload = makeMediaUpload(EMOJIS_UPLOADS_DIR, 2);
+const handleStickerUpload = makeMediaUpload(STICKERS_UPLOADS_DIR, 4);
+
+function sanitizePermissions(raw: unknown): Permission[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(new Set(raw.filter((p): p is Permission => ALL_PERMISSIONS.includes(p as Permission))));
+}
+
+function toPublicServerInvite(row: any): ServerInvitePublic {
+  return {
+    code: row.code,
+    serverId: row.server_id,
+    createdBy: row.created_by,
+    creatorName: row.creator_display_name || row.creator_username || null,
+    maxUses: row.max_uses === null ? null : Number(row.max_uses),
+    uses: Number(row.uses),
+    expiresAt: row.expires_at === null ? null : Number(row.expires_at),
+    createdAt: Number(row.created_at)
+  };
+}
+
+export function createServersRouter(gateway: GatewayController): Router {
+  const router = Router();
+  router.use(requireAuth);
+
+  // List user's servers
+  router.get('/', (req, res) => {
+    res.json({ servers: getServersForUser(req.user!.id) });
+  });
+
+  // Search messages inside server
+  router.get('/:serverId/search', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!isServerMember(serverId, req.user!.id)) {
+      res.status(403).json({ error: 'Нет доступа к этому серверу' });
+      return;
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const authorId = typeof req.query.authorId === 'string' && req.query.authorId.trim()
+      ? req.query.authorId.trim()
+      : undefined;
+    res.json({ messages: searchMessages({ serverId, query: q, authorId }) });
+  });
+
+  // Create server
+  router.post('/', (req, res) => {
+    const user = req.user!;
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (name.length < 2 || name.length > 50) {
+      res.status(400).json({ error: 'Название сервера должно содержать от 2 до 50 символов' });
+      return;
+    }
+
+    const serverId = crypto.randomUUID();
+    const catTextId = crypto.randomUUID();
+    const catVoiceId = crypto.randomUUID();
+    const chGeneralId = crypto.randomUUID();
+    const chVoiceId = crypto.randomUUID();
+    const now = Date.now();
+
+    db.exec('BEGIN;');
+    try {
+      db.prepare('INSERT INTO servers (id, name, icon_url, owner_id, created_at) VALUES (?, ?, NULL, ?, ?)')
+        .run(serverId, name, user.id, now);
+      db.prepare('INSERT INTO categories (id, server_id, name, position) VALUES (?, ?, ?, ?)')
+        .run(catTextId, serverId, 'Текстовые каналы', 0);
+      db.prepare('INSERT INTO categories (id, server_id, name, position) VALUES (?, ?, ?, ?)')
+        .run(catVoiceId, serverId, 'Голосовые каналы', 1);
+      db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(chGeneralId, serverId, catTextId, 'основной', 'text', 0, now);
+      db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(chVoiceId, serverId, catVoiceId, 'Основной', 'voice', 0, now);
+      db.prepare('INSERT INTO server_members (server_id, user_id, joined_at) VALUES (?, ?, ?)')
+        .run(serverId, user.id, now);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      console.error('[Servers] Create error:', err);
+      res.status(500).json({ error: 'Не удалось создать сервер' });
+      return;
+    }
+
+    const server = getServerFull(serverId)!;
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server });
+  });
+
+  // Join server by invite code
+  router.post('/join', (req, res) => {
+    const user = req.user!;
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    if (!rawCode) {
+      res.status(400).json({ error: 'Введите код приглашения на сервер' });
+      return;
+    }
+
+    const invite = db.prepare('SELECT * FROM server_invites WHERE UPPER(code) = ?').get(rawCode) as any;
+    if (!invite) {
+      res.status(404).json({ error: 'Приглашение не найдено' });
+      return;
+    }
+
+    if (invite.expires_at !== null && Number(invite.expires_at) <= Date.now()) {
+      res.status(400).json({ error: 'Срок действия приглашения истёк' });
+      return;
+    }
+
+    if (invite.max_uses !== null && Number(invite.uses) >= Number(invite.max_uses)) {
+      res.status(400).json({ error: 'Лимит использований приглашения исчерпан' });
+      return;
+    }
+
+    const banned = db.prepare('SELECT 1 FROM server_bans WHERE server_id = ? AND user_id = ?').get(invite.server_id, user.id);
+    if (banned) {
+      res.status(403).json({ error: 'Вы заблокированы на этом сервере' });
+      return;
+    }
+
+    const alreadyMember = isServerMember(invite.server_id, user.id);
+    if (!alreadyMember) {
+      db.exec('BEGIN;');
+      try {
+        db.prepare('INSERT INTO server_members (server_id, user_id, joined_at) VALUES (?, ?, ?)')
+          .run(invite.server_id, user.id, Date.now());
+        db.prepare('UPDATE server_invites SET uses = uses + 1 WHERE code = ?').run(invite.code);
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        res.status(500).json({ error: 'Не удалось присоединиться к серверу' });
+        return;
+      }
+    }
+
+    const server = getServerFull(invite.server_id)!;
+    gateway.broadcastServerUpdate(invite.server_id);
+    res.json({ server });
+  });
+
+  // Update server
+  router.patch('/:serverId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения сервера' });
+      return;
+    }
+
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (name.length < 2 || name.length > 50) {
+      res.status(400).json({ error: 'Название сервера должно содержать от 2 до 50 символов' });
+      return;
+    }
+
+    db.prepare('UPDATE servers SET name = ? WHERE id = ?').run(name, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload server icon
+  router.post('/:serverId/icon', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения иконки сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+
+    const existing = db.prepare('SELECT icon_url FROM servers WHERE id = ?').get(serverId) as
+      | { icon_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+
+    safeRemoveFile(existing.icon_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET icon_url = ? WHERE id = ?').run(nextUrl, serverId);
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Delete server (owner only)
+  router.delete('/:serverId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const existing = db.prepare('SELECT owner_id, icon_url FROM servers WHERE id = ?').get(serverId) as
+      | { owner_id: string; icon_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    if (existing.owner_id !== req.user!.id) {
+      res.status(403).json({ error: 'Только владелец может удалить сервер' });
+      return;
+    }
+
+    const memberIds = (
+      db.prepare('SELECT user_id FROM server_members WHERE server_id = ?').all(serverId) as Array<{ user_id: string }>
+    ).map((m) => m.user_id);
+
+    const channelIds = (
+      db.prepare('SELECT id FROM channels WHERE server_id = ?').all(serverId) as Array<{ id: string }>
+    ).map((c) => c.id);
+
+    db.exec('BEGIN;');
+    try {
+      for (const chId of channelIds) {
+        db.prepare('DELETE FROM messages WHERE channel_id = ?').run(chId);
+      }
+      db.prepare('DELETE FROM servers WHERE id = ?').run(serverId);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      console.error('[Servers] Delete error:', err);
+      res.status(500).json({ error: 'Ошибка удаления сервера' });
+      return;
+    }
+
+    safeRemoveFile(existing.icon_url);
+    gateway.broadcastServerDelete(serverId, memberIds);
+    res.json({ ok: true });
+  });
+
+  // Leave server
+  router.post('/:serverId/leave', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const user = req.user!;
+    const existing = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as
+      | { owner_id: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    if (existing.owner_id === user.id) {
+      res.status(400).json({ error: 'Владелец не может покинуть свой сервер — сначала удалите его' });
+      return;
+    }
+
+    db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, user.id);
+    db.prepare('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(serverId, user.id);
+
+    gateway.broadcastServerDelete(serverId, [user.id]);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ ok: true });
+  });
+
+  // Categories
+  router.post('/:serverId/categories', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания категории' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > 40) {
+      res.status(400).json({ error: 'Название категории должно содержать 1–40 символов' });
+      return;
+    }
+
+    const maxPos = (
+      db.prepare('SELECT COALESCE(MAX(position), -1) as p FROM categories WHERE server_id = ?').get(serverId) as { p: number }
+    ).p;
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO categories (id, server_id, name, position) VALUES (?, ?, ?, ?)')
+      .run(id, serverId, name, maxPos + 1);
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server });
+  });
+
+  router.patch('/:serverId/categories/:categoryId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const categoryId = String(req.params.categoryId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения категории' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > 40) {
+      res.status(400).json({ error: 'Название категории должно содержать 1–40 символов' });
+      return;
+    }
+    db.prepare('UPDATE categories SET name = ? WHERE id = ? AND server_id = ?').run(name, categoryId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/categories/:categoryId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const categoryId = String(req.params.categoryId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления категории' });
+      return;
+    }
+    db.prepare('DELETE FROM categories WHERE id = ? AND server_id = ?').run(categoryId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Channels
+  router.post('/:serverId/channels', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания канала' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const type = req.body?.type === 'voice' ? 'voice' : 'text';
+    const categoryId = typeof req.body?.categoryId === 'string' && req.body.categoryId.trim()
+      ? req.body.categoryId.trim()
+      : null;
+
+    if (!name || name.length > 40) {
+      res.status(400).json({ error: 'Название канала должно содержать 1–40 символов' });
+      return;
+    }
+
+    if (categoryId) {
+      const cat = db.prepare('SELECT id FROM categories WHERE id = ? AND server_id = ?').get(categoryId, serverId);
+      if (!cat) {
+        res.status(400).json({ error: 'Указанная категория не найдена' });
+        return;
+      }
+    }
+
+    const maxPos = (
+      db.prepare('SELECT COALESCE(MAX(position), -1) as p FROM channels WHERE server_id = ?').get(serverId) as { p: number }
+    ).p;
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, categoryId, name, type, maxPos + 1, Date.now());
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server, channelId: id });
+  });
+
+  router.patch('/:serverId/channels/:channelId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения канала' });
+      return;
+    }
+
+    const updates: string[] = [];
+    const params: Array<string | null> = [];
+
+    if (req.body?.name !== undefined) {
+      const clean = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (!clean || clean.length > 40) {
+        res.status(400).json({ error: 'Название канала должно содержать 1–40 символов' });
+        return;
+      }
+      updates.push('name = ?');
+      params.push(clean);
+    }
+
+    if (req.body?.categoryId !== undefined) {
+      const catId = typeof req.body.categoryId === 'string' && req.body.categoryId.trim() ? req.body.categoryId.trim() : null;
+      updates.push('category_id = ?');
+      params.push(catId);
+    }
+
+    if (updates.length > 0) {
+      params.push(channelId, serverId);
+      db.prepare(`UPDATE channels SET ${updates.join(', ')} WHERE id = ? AND server_id = ?`).run(...params);
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/channels/:channelId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления канала' });
+      return;
+    }
+    db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
+    db.prepare('DELETE FROM channels WHERE id = ? AND server_id = ?').run(channelId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Roles
+  router.post('/:serverId/roles', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_ROLES')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания роли' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : 'Новая роль';
+    if (!name || name.length > 32) {
+      res.status(400).json({ error: 'Название роли должно содержать 1–32 символа' });
+      return;
+    }
+    const color = typeof req.body?.color === 'string' && HEX_COLOR_REGEX.test(req.body.color)
+      ? req.body.color
+      : '#99aab5';
+    const hoist = req.body?.hoist === undefined ? 1 : (req.body.hoist ? 1 : 0);
+    const permissions = sanitizePermissions(req.body?.permissions);
+
+    const maxPos = (
+      db.prepare('SELECT COALESCE(MAX(position), 0) as p FROM roles WHERE server_id = ?').get(serverId) as { p: number }
+    ).p;
+
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO roles (id, server_id, name, color, position, hoist, permissions) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, name, color, maxPos + 1, hoist, JSON.stringify(permissions));
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server, roleId: id });
+  });
+
+  router.put('/:serverId/roles/reorder', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_ROLES')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения порядка ролей' });
+      return;
+    }
+
+    const roleIds: string[] = Array.isArray(req.body?.roleIds)
+      ? Array.from(new Set((req.body.roleIds as unknown[]).filter((x): x is string => typeof x === 'string')))
+      : [];
+
+    if (roleIds.length === 0) {
+      res.status(400).json({ error: 'Передайте список идентификаторов ролей' });
+      return;
+    }
+
+    const existingRows = db.prepare('SELECT id FROM roles WHERE server_id = ?').all(serverId) as Array<{ id: string }>;
+    const existingIds = new Set(existingRows.map((r) => r.id));
+    const orderedValid = roleIds.filter((id) => existingIds.has(id));
+    for (const id of existingIds) {
+      if (!orderedValid.includes(id)) orderedValid.push(id);
+    }
+
+    db.exec('BEGIN;');
+    try {
+      const updateStmt = db.prepare('UPDATE roles SET position = ? WHERE id = ? AND server_id = ?');
+      orderedValid.forEach((roleId, index) => {
+        const position = (orderedValid.length - index) * 10;
+        updateStmt.run(position, roleId, serverId);
+      });
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      console.error('[Servers] Role reorder error:', err);
+      res.status(500).json({ error: 'Не удалось обновить порядок ролей' });
+      return;
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.patch('/:serverId/roles/:roleId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const roleId = String(req.params.roleId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_ROLES')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения роли' });
+      return;
+    }
+
+    const updates: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (req.body?.name !== undefined) {
+      const clean = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (!clean || clean.length > 32) {
+        res.status(400).json({ error: 'Название роли должно содержать 1–32 символа' });
+        return;
+      }
+      updates.push('name = ?');
+      params.push(clean);
+    }
+
+    if (req.body?.color !== undefined) {
+      if (typeof req.body.color !== 'string' || !HEX_COLOR_REGEX.test(req.body.color)) {
+        res.status(400).json({ error: 'Цвет должен быть в формате #RRGGBB' });
+        return;
+      }
+      updates.push('color = ?');
+      params.push(req.body.color);
+    }
+
+    if (req.body?.hoist !== undefined) {
+      updates.push('hoist = ?');
+      params.push(req.body.hoist ? 1 : 0);
+    }
+
+    if (req.body?.position !== undefined && typeof req.body.position === 'number') {
+      updates.push('position = ?');
+      params.push(Math.floor(req.body.position));
+    }
+
+    if (req.body?.permissions !== undefined) {
+      updates.push('permissions = ?');
+      params.push(JSON.stringify(sanitizePermissions(req.body.permissions)));
+    }
+
+    if (updates.length > 0) {
+      params.push(roleId, serverId);
+      db.prepare(`UPDATE roles SET ${updates.join(', ')} WHERE id = ? AND server_id = ?`).run(...params);
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/roles/:roleId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const roleId = String(req.params.roleId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_ROLES')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления роли' });
+      return;
+    }
+    db.prepare('DELETE FROM roles WHERE id = ? AND server_id = ?').run(roleId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.put('/:serverId/members/:userId/roles', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const targetUserId = String(req.params.userId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_ROLES')) {
+      res.status(403).json({ error: 'Недостаточно прав для назначения ролей' });
+      return;
+    }
+    if (!isServerMember(serverId, targetUserId)) {
+      res.status(404).json({ error: 'Пользователь не состоит на сервере' });
+      return;
+    }
+
+    const roleIds: string[] = Array.isArray(req.body?.roleIds)
+      ? Array.from(new Set((req.body.roleIds as unknown[]).filter((x): x is string => typeof x === 'string')))
+      : [];
+
+    const validRoleRows = db.prepare('SELECT id FROM roles WHERE server_id = ?').all(serverId) as Array<{ id: string }>;
+    const validSet = new Set(validRoleRows.map((r) => r.id));
+
+    db.exec('BEGIN;');
+    try {
+      db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+      const insert = db.prepare('INSERT INTO member_roles (server_id, user_id, role_id) VALUES (?, ?, ?)');
+      for (const rId of roleIds) {
+        if (validSet.has(rId)) {
+          insert.run(serverId, targetUserId, rId);
+        }
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      res.status(500).json({ error: 'Не удалось обновить роли участника' });
+      return;
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Kick / Ban
+  router.post('/:serverId/members/:userId/kick', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const targetUserId = String(req.params.userId);
+    if (!hasPermission(serverId, req.user!.id, 'KICK_MEMBERS')) {
+      res.status(403).json({ error: 'Недостаточно прав для исключения участников' });
+      return;
+    }
+
+    const srv = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as { owner_id: string } | undefined;
+    if (!srv) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    if (srv.owner_id === targetUserId) {
+      res.status(400).json({ error: 'Нельзя исключить владельца сервера' });
+      return;
+    }
+
+    db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+    db.prepare('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+
+    gateway.broadcastServerDelete(serverId, [targetUserId]);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server: getServerFull(serverId) });
+  });
+
+  router.post('/:serverId/members/:userId/ban', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const targetUserId = String(req.params.userId);
+    if (!hasPermission(serverId, req.user!.id, 'BAN_MEMBERS')) {
+      res.status(403).json({ error: 'Недостаточно прав для блокировки участников' });
+      return;
+    }
+
+    const srv = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as { owner_id: string } | undefined;
+    if (!srv) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    if (srv.owner_id === targetUserId) {
+      res.status(400).json({ error: 'Нельзя заблокировать владельца сервера' });
+      return;
+    }
+
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : null;
+    db.prepare('INSERT OR REPLACE INTO server_bans (server_id, user_id, reason, created_at) VALUES (?, ?, ?, ?)')
+      .run(serverId, targetUserId, reason, Date.now());
+    db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+    db.prepare('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+
+    gateway.broadcastServerDelete(serverId, [targetUserId]);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server: getServerFull(serverId) });
+  });
+
+  // Server Invites
+  router.get('/:serverId/invites', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (
+      !hasPermission(serverId, req.user!.id, 'CREATE_INVITE') &&
+      !hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')
+    ) {
+      res.status(403).json({ error: 'Недостаточно прав для просмотра приглашений' });
+      return;
+    }
+
+    const rows = db.prepare(`
+      SELECT i.*, u.username as creator_username, u.display_name as creator_display_name
+      FROM server_invites i
+      LEFT JOIN users u ON u.id = i.created_by
+      WHERE i.server_id = ?
+      ORDER BY i.created_at DESC
+    `).all(serverId);
+
+    res.json({ invites: rows.map(toPublicServerInvite) });
+  });
+
+  router.post('/:serverId/invites', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (
+      !hasPermission(serverId, req.user!.id, 'CREATE_INVITE') &&
+      !hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')
+    ) {
+      res.status(403).json({ error: 'Недостаточно прав для создания приглашений' });
+      return;
+    }
+
+    let maxUses: number | null = 1;
+    if (req.body?.maxUses === null) maxUses = null;
+    else if (typeof req.body?.maxUses === 'number' && Number.isFinite(req.body.maxUses) && req.body.maxUses > 0) {
+      maxUses = Math.floor(req.body.maxUses);
+    }
+
+    let code = generateServerInviteCode();
+    for (let i = 0; i < 10; i++) {
+      if (!db.prepare('SELECT code FROM server_invites WHERE code = ?').get(code)) break;
+      code = generateServerInviteCode();
+    }
+
+    db.prepare('INSERT INTO server_invites (code, server_id, created_by, max_uses, uses, expires_at, created_at) VALUES (?, ?, ?, ?, 0, NULL, ?)')
+      .run(code, serverId, req.user!.id, maxUses, Date.now());
+
+    const row = db.prepare(`
+      SELECT i.*, u.username as creator_username, u.display_name as creator_display_name
+      FROM server_invites i
+      LEFT JOIN users u ON u.id = i.created_by
+      WHERE i.code = ?
+    `).get(code);
+
+    res.status(201).json({ invite: toPublicServerInvite(row) });
+  });
+
+  router.delete('/:serverId/invites/:code', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const code = String(req.params.code).trim().toUpperCase();
+    const existing = db.prepare('SELECT * FROM server_invites WHERE server_id = ? AND UPPER(code) = ?').get(serverId, code) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Приглашение не найдено' });
+      return;
+    }
+    if (existing.created_by !== req.user!.id && !hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления приглашения' });
+      return;
+    }
+    db.prepare('DELETE FROM server_invites WHERE code = ?').run(existing.code);
+    res.json({ ok: true });
+  });
+
+  // Server Emojis
+  router.post('/:serverId/emojis', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для загрузки эмодзи' });
+      return;
+    }
+    next();
+  }, handleEmojiUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!EMOJI_NAME_REGEX.test(name)) {
+      if (req.file) safeRemoveFile(`/uploads/emojis/${req.file.filename}`);
+      res.status(400).json({ error: 'Имя эмодзи: 2–32 символа (латиница, цифры, _)' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+
+    const id = crypto.randomUUID();
+    const imageUrl = `/uploads/emojis/${req.file.filename}`;
+    db.prepare('INSERT INTO server_emojis (id, server_id, name, image_url, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, name, imageUrl, req.user!.id, Date.now());
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server });
+  });
+
+  router.delete('/:serverId/emojis/:emojiId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const emojiId = String(req.params.emojiId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления эмодзи' });
+      return;
+    }
+    const existing = db.prepare('SELECT image_url FROM server_emojis WHERE id = ? AND server_id = ?').get(emojiId, serverId) as
+      | { image_url: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Эмодзи не найден' });
+      return;
+    }
+    safeRemoveFile(existing.image_url);
+    db.prepare('DELETE FROM server_emojis WHERE id = ? AND server_id = ?').run(emojiId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Server Stickers
+  router.post('/:serverId/stickers', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для загрузки стикеров' });
+      return;
+    }
+    next();
+  }, handleStickerUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (name.length < 2 || name.length > 32) {
+      if (req.file) safeRemoveFile(`/uploads/stickers/${req.file.filename}`);
+      res.status(400).json({ error: 'Название стикера: 2–32 символа' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+
+    const id = crypto.randomUUID();
+    const imageUrl = `/uploads/stickers/${req.file.filename}`;
+    db.prepare('INSERT INTO server_stickers (id, server_id, name, image_url, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, name, imageUrl, req.user!.id, Date.now());
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server });
+  });
+
+  router.delete('/:serverId/stickers/:stickerId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const stickerId = String(req.params.stickerId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления стикеров' });
+      return;
+    }
+    const existing = db.prepare('SELECT image_url FROM server_stickers WHERE id = ? AND server_id = ?').get(stickerId, serverId) as
+      | { image_url: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Стикер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.image_url);
+    db.prepare('DELETE FROM server_stickers WHERE id = ? AND server_id = ?').run(stickerId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  return router;
+}

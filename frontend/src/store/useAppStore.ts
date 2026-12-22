@@ -1,0 +1,761 @@
+import { create } from 'zustand';
+import { api, clearStoredToken, getStoredToken, setStoredToken } from '../lib/api';
+import type { DmChannel, MessageAttachment, MessageEmbed, Permission, ServerFull, UserPublic, UserStatus } from '../lib/api';
+
+const APPEARANCE_KEY = 'discovod_appearance';
+const AUDIO_KEY = 'discovod_audio';
+
+export interface VoiceParticipant {
+  userId: string;
+  channelId: string;
+  muted: boolean;
+  deafened: boolean;
+  camera: boolean;
+  screen: boolean;
+}
+
+export interface AudioSettings {
+  inputDeviceId: string;
+  outputDeviceId: string;
+  inputVolume: number;
+  outputVolume: number;
+  inputMode: 'vad' | 'ptt';
+  vadThreshold: number;
+  pttKey: string;
+}
+
+const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
+  inputDeviceId: 'default',
+  outputDeviceId: 'default',
+  inputVolume: 100,
+  outputVolume: 100,
+  inputMode: 'vad',
+  vadThreshold: 20,
+  pttKey: 'Space'
+};
+
+function loadAudioSettings(): AudioSettings {
+  try {
+    const raw = localStorage.getItem(AUDIO_KEY);
+    if (!raw) return DEFAULT_AUDIO_SETTINGS;
+    return { ...DEFAULT_AUDIO_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_AUDIO_SETTINGS;
+  }
+}
+
+function saveAudioSettings(settings: AudioSettings) {
+  try {
+    localStorage.setItem(AUDIO_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+interface AppearanceSettings {
+  fontSize: number;
+  compactMode: boolean;
+}
+
+function loadAppearance(): AppearanceSettings {
+  try {
+    const raw = localStorage.getItem(APPEARANCE_KEY);
+    if (!raw) return { fontSize: 15, compactMode: false };
+    const parsed = JSON.parse(raw);
+    const fontSize = [14, 15, 16, 18].includes(parsed?.fontSize) ? parsed.fontSize : 15;
+    const compactMode = Boolean(parsed?.compactMode);
+    return { fontSize, compactMode };
+  } catch {
+    return { fontSize: 15, compactMode: false };
+  }
+}
+
+function saveAppearance(settings: AppearanceSettings) {
+  try {
+    localStorage.setItem(APPEARANCE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasServerPermission(
+  server: ServerFull | undefined | null,
+  userId: string | undefined | null,
+  perm: Permission
+): boolean {
+  if (!server || !userId) return false;
+  if (server.ownerId === userId) return true;
+  const member = server.members.find((m) => m.userId === userId);
+  if (!member) return false;
+  const memberRoleSet = new Set(member.roleIds);
+  for (const role of server.roles) {
+    if (!memberRoleSet.has(role.id)) continue;
+    if (role.permissions.includes('ADMINISTRATOR') || role.permissions.includes(perm)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pickDefaultChannelId(server: ServerFull | undefined): string | null {
+  if (!server || server.channels.length === 0) return null;
+  const firstText = server.channels.find((c) => c.type === 'text');
+  return (firstText || server.channels[0]).id;
+}
+
+export interface MessageReaction {
+  emoji: string;
+  userIds: string[];
+}
+
+export interface Message {
+  id: string;
+  channelId?: string;
+  type?: 'message' | 'divider';
+  date?: string;
+  authorId?: string;
+  author?: {
+    id?: string;
+    name: string;
+    avatarUrl?: string;
+    color?: string;
+  };
+  content?: string;
+  timestamp?: string;
+  createdAt?: number;
+  isGroupStart?: boolean;
+  editedAt?: number | null;
+  replyToId?: string | null;
+  pinned?: boolean;
+  reactions?: MessageReaction[];
+  attachments?: MessageAttachment[];
+  embeds?: MessageEmbed[];
+}
+
+export interface TypingEntry {
+  userId: string;
+  displayName: string;
+  expiresAt: number;
+}
+
+export interface ServerSettingsState {
+  serverId: string;
+  tab?: 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers';
+}
+
+interface AppState {
+  token: string | null;
+  currentUser: UserPublic | null;
+  authLoading: boolean;
+  initAuth: () => Promise<void>;
+  setAuth: (token: string, user: UserPublic) => void;
+  setCurrentUser: (user: UserPublic) => void;
+  logout: () => void;
+
+  users: UserPublic[];
+  setUsers: (users: UserPublic[]) => void;
+  upsertUser: (user: UserPublic) => void;
+  updateUserPresence: (userId: string, status: UserStatus) => void;
+
+  servers: ServerFull[];
+  setServers: (servers: ServerFull[]) => void;
+  upsertServer: (server: ServerFull) => void;
+  removeServer: (serverId: string) => void;
+
+  dms: DmChannel[];
+  setDms: (dms: DmChannel[]) => void;
+  upsertDm: (dm: DmChannel) => void;
+  removeDm: (dmId: string) => void;
+  activeDmId: string | null;
+  setActiveDm: (dmId: string | null) => void;
+
+  fontSize: number;
+  compactMode: boolean;
+  setAppearance: (partial: Partial<AppearanceSettings>) => void;
+
+  activeServerId: string | null;
+  activeChannelId: string | null;
+  setActiveServer: (id: string) => void;
+  setActiveChannel: (id: string) => void;
+
+  isSettingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+
+  isCreateServerOpen: boolean;
+  setCreateServerOpen: (open: boolean) => void;
+
+  serverSettings: ServerSettingsState | null;
+  setServerSettings: (settings: ServerSettingsState | null) => void;
+
+  userPopout: { rect: DOMRect; member: any; position?: 'right' | 'left' | 'top'; isSelf?: boolean } | null;
+  setUserPopout: (popout: { rect: DOMRect; member: any; position?: 'right' | 'left' | 'top'; isSelf?: boolean } | null) => void;
+
+  isMuted: boolean;
+  isDeafened: boolean;
+  toggleMute: () => void;
+  toggleDeafen: () => void;
+
+  isConnected: boolean;
+  setIsConnected: (connected: boolean) => void;
+
+  messagesByChannel: Record<string, Message[]>;
+  setInitialMessages: (messagesByChannel: Record<string, Message[]>) => void;
+  prependMessages: (channelId: string, older: Message[], hasMore: boolean) => void;
+  hasMoreByChannel: Record<string, boolean>;
+  addMessage: (channelId: string, content: string, replyToId?: string | null, attachments?: MessageAttachment[]) => void;
+  addMessageFromServer: (channelId: string, message: Message) => void;
+  updateMessageFromServer: (channelId: string, message: Message) => void;
+  deleteMessage: (channelId: string, messageId: string) => void;
+
+  readStates: Record<string, number>;
+  setReadStates: (readStates: Record<string, number>) => void;
+  markChannelAsRead: (channelId: string) => void;
+
+  typingByChannel: Record<string, TypingEntry[]>;
+  addTypingUser: (channelId: string, userId: string, displayName: string) => void;
+  pruneTypingUsers: () => void;
+
+  voiceStates: Record<string, VoiceParticipant[]>;
+  setVoiceStates: (voiceStates: Record<string, VoiceParticipant[]>) => void;
+  activeVoiceChannelId: string | null;
+  setActiveVoiceChannelId: (channelId: string | null) => void;
+  speakingUserIds: Record<string, boolean>;
+  setUserSpeaking: (userId: string, speaking: boolean) => void;
+  userVolumes: Record<string, number>;
+  setUserVolume: (userId: string, volume: number) => void;
+  audioSettings: AudioSettings;
+  setAudioSettings: (partial: Partial<AudioSettings>) => void;
+
+  isCameraOn: boolean;
+  isScreenSharing: boolean;
+  mediaVersion: number;
+  setLocalMediaState: (partial: Partial<{ isCameraOn: boolean; isScreenSharing: boolean }>) => void;
+  bumpMediaVersion: () => void;
+}
+
+const initialAppearance = loadAppearance();
+const initialAudio = loadAudioSettings();
+
+export const useAppStore = create<AppState>((set) => ({
+  token: getStoredToken(),
+  currentUser: null,
+  authLoading: true,
+
+  initAuth: async () => {
+    const token = getStoredToken();
+    if (!token) {
+      set({ token: null, currentUser: null, authLoading: false });
+      return;
+    }
+
+    try {
+      const { user } = await api.getMe();
+      set({ token, currentUser: user, authLoading: false });
+    } catch {
+      clearStoredToken();
+      set({ token: null, currentUser: null, authLoading: false });
+    }
+  },
+
+  setAuth: (token, user) => {
+    setStoredToken(token);
+    set({ token, currentUser: user, authLoading: false });
+  },
+
+  setCurrentUser: (user) =>
+    set((state) => {
+      const exists = state.users.some((u) => u.id === user.id);
+      const nextUsers = exists
+        ? state.users.map((u) =>
+            u.id === user.id
+              ? { ...user, status: user.status === 'invisible' ? 'offline' : user.status }
+              : u
+          )
+        : [...state.users, { ...user, status: user.status === 'invisible' ? 'offline' : user.status }];
+
+      const nextMessages = updateAuthorInMessages(state.messagesByChannel, user);
+      return {
+        currentUser: user,
+        users: nextUsers,
+        messagesByChannel: nextMessages
+      };
+    }),
+
+  logout: () => {
+    clearStoredToken();
+    set({
+      token: null,
+      currentUser: null,
+      users: [],
+      servers: [],
+      dms: [],
+      activeDmId: null,
+      authLoading: false,
+      isConnected: false,
+      isSettingsOpen: false,
+      isCreateServerOpen: false,
+      serverSettings: null,
+      userPopout: null
+    });
+  },
+
+  users: [],
+  setUsers: (users) => set({ users }),
+
+  upsertUser: (user) =>
+    set((state) => {
+      const exists = state.users.some((u) => u.id === user.id);
+      const nextUsers = exists
+        ? state.users.map((u) => (u.id === user.id ? user : u))
+        : [...state.users, user];
+
+      let nextCurrentUser = state.currentUser;
+      if (state.currentUser && state.currentUser.id === user.id) {
+        const preservedStatus =
+          state.currentUser.status === 'invisible' && user.status === 'offline'
+            ? 'invisible'
+            : user.status;
+        nextCurrentUser = { ...user, status: preservedStatus };
+      }
+
+      const nextMessages = updateAuthorInMessages(state.messagesByChannel, user);
+      return {
+        users: nextUsers,
+        currentUser: nextCurrentUser,
+        messagesByChannel: nextMessages
+      };
+    }),
+
+  updateUserPresence: (userId, status) =>
+    set((state) => ({
+      users: state.users.map((u) => (u.id === userId ? { ...u, status } : u)),
+      currentUser:
+        state.currentUser && state.currentUser.id === userId
+          ? {
+              ...state.currentUser,
+              status:
+                state.currentUser.status === 'invisible' && status === 'offline'
+                  ? 'invisible'
+                  : status
+            }
+          : state.currentUser
+    })),
+
+  servers: [],
+  setServers: (servers) =>
+    set((state) => {
+      let nextServerId = state.activeServerId;
+      let nextChannelId = state.activeChannelId;
+
+      if (nextServerId !== 'home') {
+        const current = servers.find((s) => s.id === nextServerId);
+        if (!current) {
+          const fallback = servers[0];
+          nextServerId = fallback ? fallback.id : 'home';
+          nextChannelId = pickDefaultChannelId(fallback);
+        } else {
+          const hasCh = current.channels.some((c) => c.id === nextChannelId);
+          if (!hasCh) {
+            nextChannelId = pickDefaultChannelId(current);
+          }
+        }
+      }
+
+      return { servers, activeServerId: nextServerId, activeChannelId: nextChannelId };
+    }),
+
+  upsertServer: (server) =>
+    set((state) => {
+      const exists = state.servers.some((s) => s.id === server.id);
+      const nextServers = exists
+        ? state.servers.map((s) => (s.id === server.id ? server : s))
+        : [...state.servers, server];
+
+      let nextChannelId = state.activeChannelId;
+      if (state.activeServerId === server.id) {
+        const hasCh = server.channels.some((c) => c.id === nextChannelId);
+        if (!hasCh) {
+          nextChannelId = pickDefaultChannelId(server);
+        }
+      }
+
+      return { servers: nextServers, activeChannelId: nextChannelId };
+    }),
+
+  removeServer: (serverId) =>
+    set((state) => {
+      const nextServers = state.servers.filter((s) => s.id !== serverId);
+      let nextServerId = state.activeServerId;
+      let nextChannelId = state.activeChannelId;
+      let nextServerSettings = state.serverSettings;
+
+      if (state.activeServerId === serverId) {
+        const fallback = nextServers[0];
+        nextServerId = fallback ? fallback.id : 'home';
+        nextChannelId = pickDefaultChannelId(fallback);
+      }
+      if (state.serverSettings?.serverId === serverId) {
+        nextServerSettings = null;
+      }
+
+      return {
+        servers: nextServers,
+        activeServerId: nextServerId,
+        activeChannelId: nextChannelId,
+        serverSettings: nextServerSettings
+      };
+    }),
+
+  dms: [],
+  activeDmId: null,
+  setDms: (dms) => set({ dms }),
+  upsertDm: (dm) =>
+    set((state) => {
+      const exists = state.dms.some((d) => d.id === dm.id);
+      const nextDms = exists ? state.dms.map((d) => (d.id === dm.id ? dm : d)) : [dm, ...state.dms];
+      return { dms: nextDms };
+    }),
+  removeDm: (dmId) =>
+    set((state) => ({
+      dms: state.dms.filter((d) => d.id !== dmId),
+      activeDmId: state.activeDmId === dmId ? null : state.activeDmId,
+      activeChannelId: state.activeChannelId === dmId ? null : state.activeChannelId
+    })),
+  setActiveDm: (dmId) =>
+    set((state) => {
+      if (dmId) {
+        api.markChannelRead(dmId).catch(() => {});
+        return {
+          activeServerId: 'home',
+          activeDmId: dmId,
+          activeChannelId: dmId,
+          readStates: { ...state.readStates, [dmId]: Date.now() }
+        };
+      }
+      return {
+        activeServerId: 'home',
+        activeDmId: null,
+        activeChannelId: null
+      };
+    }),
+
+  fontSize: initialAppearance.fontSize,
+  compactMode: initialAppearance.compactMode,
+  setAppearance: (partial) =>
+    set((state) => {
+      const next = {
+        fontSize: partial.fontSize ?? state.fontSize,
+        compactMode: partial.compactMode ?? state.compactMode
+      };
+      saveAppearance(next);
+      return next;
+    }),
+
+  activeServerId: 'server-1',
+  activeChannelId: 'general',
+  isSettingsOpen: false,
+  setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+
+  isCreateServerOpen: false,
+  setCreateServerOpen: (open) => set({ isCreateServerOpen: open }),
+
+  serverSettings: null,
+  setServerSettings: (settings) => set({ serverSettings: settings }),
+
+  userPopout: null,
+  setUserPopout: (popout) => set({ userPopout: popout }),
+
+  isMuted: false,
+  isDeafened: false,
+  toggleMute: () => set((state) => {
+    if (state.isDeafened) {
+      return { isDeafened: false, isMuted: false };
+    }
+    return { isMuted: !state.isMuted };
+  }),
+  toggleDeafen: () => set((state) => {
+    const newDeaf = !state.isDeafened;
+    return { isDeafened: newDeaf, isMuted: newDeaf ? true : state.isMuted };
+  }),
+
+  isConnected: false,
+  setIsConnected: (connected) => set({ isConnected: connected }),
+
+  setActiveServer: (id) =>
+    set((state) => {
+      if (id === 'home') {
+        return { activeServerId: id, activeDmId: null, activeChannelId: null };
+      }
+      const target = state.servers.find((s) => s.id === id);
+      const nextCh = pickDefaultChannelId(target);
+      if (nextCh) {
+        api.markChannelRead(nextCh).catch(() => {});
+        return {
+          activeServerId: id,
+          activeDmId: null,
+          activeChannelId: nextCh,
+          readStates: { ...state.readStates, [nextCh]: Date.now() }
+        };
+      }
+      return { activeServerId: id, activeDmId: null, activeChannelId: null };
+    }),
+  setActiveChannel: (id) =>
+    set((state) => {
+      api.markChannelRead(id).catch(() => {});
+      return {
+        activeChannelId: id,
+        readStates: { ...state.readStates, [id]: Date.now() }
+      };
+    }),
+
+  messagesByChannel: {},
+  hasMoreByChannel: {},
+
+  setInitialMessages: (serverMessages) => set((state) => {
+    const merged = { ...state.messagesByChannel };
+    const nextHasMore = { ...state.hasMoreByChannel };
+    for (const [chId, msgs] of Object.entries(serverMessages)) {
+      merged[chId] = msgs;
+      nextHasMore[chId] = msgs.length >= 100;
+    }
+    return { messagesByChannel: merged, hasMoreByChannel: nextHasMore };
+  }),
+
+  prependMessages: (channelId, older, hasMore) => set((state) => {
+    const existing = state.messagesByChannel[channelId] || [];
+    const existingIds = new Set(existing.map((m) => m.id));
+    const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
+    const combined = [...uniqueOlder, ...existing];
+    return {
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: combined
+      },
+      hasMoreByChannel: {
+        ...state.hasMoreByChannel,
+        [channelId]: hasMore
+      }
+    };
+  }),
+
+  addMessage: (channelId, content, replyToId = null, attachments = []) => set((state) => {
+    const channelMsgs = state.messagesByChannel[channelId] || [];
+    const authorName = state.currentUser?.displayName || state.currentUser?.username || 'User';
+
+    const lastMsg = channelMsgs[channelMsgs.length - 1];
+    let isGroupStart = true;
+
+    if (!replyToId && lastMsg && lastMsg.type !== 'divider' && lastMsg.author?.name === authorName) {
+      isGroupStart = false;
+    }
+
+    const now = new Date();
+    const nowTs = now.getTime();
+    const timeString = `Сегодня, в ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+
+    const newMessage: Message = {
+      id: 'local-' + nowTs.toString(),
+      channelId,
+      authorId: state.currentUser?.id,
+      author: {
+        id: state.currentUser?.id,
+        name: authorName,
+        color: '#4ade80',
+        avatarUrl: state.currentUser?.avatarUrl || undefined
+      },
+      content,
+      timestamp: timeString,
+      createdAt: nowTs,
+      isGroupStart,
+      replyToId,
+      editedAt: null,
+      pinned: false,
+      reactions: [],
+      attachments,
+      embeds: []
+    };
+
+    return {
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: [...channelMsgs, newMessage]
+      },
+      readStates: {
+        ...state.readStates,
+        [channelId]: nowTs
+      }
+    };
+  }),
+
+  addMessageFromServer: (channelId, message) => set((state) => {
+    const channelMsgs = state.messagesByChannel[channelId] || [];
+
+    const existingIndex = channelMsgs.findIndex(
+      (m) => m.id === message.id || (m.id.startsWith('local-') && m.content === message.content && m.author?.name === message.author?.name)
+    );
+
+    if (existingIndex !== -1) {
+      const updated = [...channelMsgs];
+      updated[existingIndex] = {
+        ...message,
+        isGroupStart: updated[existingIndex].isGroupStart
+      };
+      return {
+        messagesByChannel: {
+          ...state.messagesByChannel,
+          [channelId]: updated
+        }
+      };
+    }
+
+    const lastMsg = channelMsgs[channelMsgs.length - 1];
+    const isGroupStart = Boolean(message.replyToId) || !lastMsg || lastMsg.type === 'divider' || lastMsg.author?.name !== message.author?.name;
+    const finalMsg = { ...message, isGroupStart };
+
+    return {
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: [...channelMsgs, finalMsg]
+      }
+    };
+  }),
+
+  updateMessageFromServer: (channelId, message) => set((state) => {
+    const channelMsgs = state.messagesByChannel[channelId] || [];
+    const idx = channelMsgs.findIndex((m) => m.id === message.id);
+    if (idx === -1) return state;
+    const updated = [...channelMsgs];
+    updated[idx] = {
+      ...message,
+      isGroupStart: updated[idx].isGroupStart
+    };
+    return {
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: updated
+      }
+    };
+  }),
+
+  deleteMessage: (channelId, messageId) => set((state) => {
+    const channelMsgs = state.messagesByChannel[channelId] || [];
+    return {
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: channelMsgs.filter((m) => m.id !== messageId)
+      }
+    };
+  }),
+
+  readStates: {},
+  setReadStates: (readStates) => set({ readStates }),
+  markChannelAsRead: (channelId) =>
+    set((state) => {
+      const ts = Date.now();
+      api.markChannelRead(channelId).catch(() => {});
+      return {
+        readStates: {
+          ...state.readStates,
+          [channelId]: ts
+        }
+      };
+    }),
+
+  typingByChannel: {},
+  addTypingUser: (channelId, userId, displayName) =>
+    set((state) => {
+      const list = (state.typingByChannel[channelId] || []).filter(
+        (t) => t.userId !== userId && t.expiresAt > Date.now()
+      );
+      return {
+        typingByChannel: {
+          ...state.typingByChannel,
+          [channelId]: [...list, { userId, displayName, expiresAt: Date.now() + 4000 }]
+        }
+      };
+    }),
+  pruneTypingUsers: () =>
+    set((state) => {
+      const now = Date.now();
+      let changed = false;
+      const next: Record<string, TypingEntry[]> = {};
+      for (const [chId, list] of Object.entries(state.typingByChannel)) {
+        const filtered = list.filter((t) => t.expiresAt > now);
+        if (filtered.length !== list.length) changed = true;
+        if (filtered.length > 0) next[chId] = filtered;
+      }
+      return changed ? { typingByChannel: next } : state;
+    }),
+
+  voiceStates: {},
+  setVoiceStates: (voiceStates) => set({ voiceStates }),
+  activeVoiceChannelId: null,
+  setActiveVoiceChannelId: (channelId) => set({ activeVoiceChannelId: channelId }),
+  speakingUserIds: {},
+  setUserSpeaking: (userId, speaking) =>
+    set((state) => {
+      if (Boolean(state.speakingUserIds[userId]) === speaking) return state;
+      return { speakingUserIds: { ...state.speakingUserIds, [userId]: speaking } };
+    }),
+  userVolumes: {},
+  setUserVolume: (userId, volume) =>
+    set((state) => ({
+      userVolumes: { ...state.userVolumes, [userId]: Math.max(0, Math.min(200, volume)) }
+    })),
+  audioSettings: initialAudio,
+  setAudioSettings: (partial) =>
+    set((state) => {
+      const next = { ...state.audioSettings, ...partial };
+      saveAudioSettings(next);
+      return { audioSettings: next };
+    }),
+
+  isCameraOn: false,
+  isScreenSharing: false,
+  mediaVersion: 0,
+  setLocalMediaState: (partial) =>
+    set((state) => ({
+      ...partial,
+      mediaVersion: state.mediaVersion + 1
+    })),
+  bumpMediaVersion: () => set((state) => ({ mediaVersion: state.mediaVersion + 1 }))
+}));
+
+function updateAuthorInMessages(
+  messagesByChannel: Record<string, Message[]>,
+  user: UserPublic
+): Record<string, Message[]> {
+  let changedAny = false;
+  const next: Record<string, Message[]> = {};
+
+  for (const [channelId, msgs] of Object.entries(messagesByChannel)) {
+    let channelChanged = false;
+    const updatedMsgs = msgs.map((m) => {
+      const authorId = m.authorId || m.author?.id;
+      if (authorId === user.id && m.author) {
+        const nextAvatar = user.avatarUrl || undefined;
+        if (m.author.name !== user.displayName || m.author.avatarUrl !== nextAvatar) {
+          channelChanged = true;
+          return {
+            ...m,
+            author: {
+              ...m.author,
+              name: user.displayName,
+              avatarUrl: nextAvatar
+            }
+          };
+        }
+      }
+      return m;
+    });
+
+    if (channelChanged) {
+      changedAny = true;
+      next[channelId] = updatedMsgs;
+    } else {
+      next[channelId] = msgs;
+    }
+  }
+
+  return changedAny ? next : messagesByChannel;
+}

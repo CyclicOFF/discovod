@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+discovod.db-journal
+discovod.db-wal
+discovod.db-shm
+.jwt-secret
+uploads/
+.DS_Store
