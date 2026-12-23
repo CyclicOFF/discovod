@@ -173,6 +173,18 @@ export function VoiceSettingsTab() {
             }}
             className="mt-2 w-full accent-discord-blue cursor-pointer"
           />
+          <div className="mt-4 flex justify-between text-xs text-discord-gray-400 font-bold uppercase">
+            <span>Громкость саундборда</span>
+            <span className="text-white">{audioSettings.soundboardVolume ?? 70}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={audioSettings.soundboardVolume ?? 70}
+            onChange={(e) => setAudioSettings({ soundboardVolume: Number(e.target.value) })}
+            className="mt-2 w-full accent-discord-blue cursor-pointer"
+          />
         </div>
       </div>
 

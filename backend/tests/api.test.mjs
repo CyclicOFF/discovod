@@ -305,6 +305,13 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const reorderedCh = reorderBody.server.channels.find((c) => c.id === createdChannelId);
     assert.equal(reorderedCh.categoryId, null);
     assert.equal(reorderedCh.position, 0);
+    assert.ok(Array.isArray(reorderBody.server.sounds));
+
+    const emptySoundRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/sounds`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(emptySoundRes.status, 400);
   });
 
   test('Direct messages can be created and listed', async () => {

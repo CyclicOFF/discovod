@@ -27,7 +27,8 @@ function App() {
     isQuickSwitcherOpen,
     setQuickSwitcherOpen,
     mobileNavOpen,
-    setMobileNavOpen
+    setMobileNavOpen,
+    soundboardToast
   } = useAppStore();
 
   useEffect(() => {
@@ -111,6 +112,14 @@ function App() {
       <ShortcutsModal />
       <IncomingCallOverlay />
       <VoicePipOverlay />
+      {soundboardToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[295] px-4 py-2 rounded-full bg-[#15161a]/95 border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.65)] flex items-center gap-2 text-sm text-gray-100 pointer-events-none animate-popout-in">
+          <span className="text-base leading-none">{soundboardToast.emoji}</span>
+          <span className="font-semibold text-white">{soundboardToast.playedByName}</span>
+          <span className="text-discord-gray-400">проиграл</span>
+          <span className="font-medium text-discord-blue">{soundboardToast.soundName}</span>
+        </div>
+      )}
     </div>
   );
 }

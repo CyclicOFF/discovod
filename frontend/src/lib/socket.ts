@@ -1,6 +1,7 @@
 import { useAppStore } from '../store/useAppStore';
 import type { Message, VoiceParticipant } from '../store/useAppStore';
-import type { DmChannel, MessageAttachment, ServerFull, UserPublic, UserStatus } from './api';
+import type { DmChannel, MessageAttachment, ServerFull, ServerSound, UserPublic, UserStatus } from './api';
+import { resolveAssetUrl } from './api';
 import { playNotificationSound, showDesktopNotification, startRingtone, stopRingtone } from './sound';
 
 export interface WebRtcSignalPayload {
@@ -45,7 +46,17 @@ export type ServerEvent =
         isGroup: boolean;
       };
     }
-  | { type: 'CALL_DECLINED'; payload: { dmId: string; userId: string } };
+  | { type: 'CALL_DECLINED'; payload: { dmId: string; userId: string } }
+  | {
+      type: 'SOUNDBOARD_PLAYED';
+      payload: {
+        channelId: string;
+        serverId: string;
+        sound: ServerSound;
+        playedBy: string;
+        playedByName: string;
+      };
+    };
 
 type VoiceSyncHandler = (voiceStates: Record<string, VoiceParticipant[]>) => void;
 type SignalHandler = (fromUserId: string, channelId: string, signal: WebRtcSignalPayload) => void;
@@ -212,6 +223,38 @@ class SocketClient {
         if (store.incomingCall?.dmId === event.payload.dmId) {
           store.setIncomingCall(null);
           stopRingtone();
+        }
+        break;
+      }
+
+      case 'SOUNDBOARD_PLAYED': {
+        const { sound, playedByName } = event.payload;
+        const vol = (store.audioSettings.soundboardVolume ?? 70) / 100;
+        const ts = Date.now();
+        store.setSoundboardToast({
+          soundName: sound.name,
+          emoji: sound.emoji || '🔊',
+          playedByName,
+          ts
+        });
+        setTimeout(() => {
+          const cur = useAppStore.getState().soundboardToast;
+          if (cur && cur.ts === ts) {
+            useAppStore.getState().setSoundboardToast(null);
+          }
+        }, 2800);
+
+        if (!store.isDeafened && vol > 0) {
+          const src = resolveAssetUrl(sound.audioUrl);
+          if (src) {
+            try {
+              const audio = new Audio(src);
+              audio.volume = Math.max(0, Math.min(1, vol));
+              audio.play().catch(() => {});
+            } catch {
+              // ignore autoplay restrictions
+            }
+          }
         }
         break;
       }
@@ -423,6 +466,15 @@ class SocketClient {
       this.ws.send(JSON.stringify({
         action: 'CALL_DECLINE',
         payload: { dmId }
+      }));
+    }
+  }
+
+  playSoundboard(serverId: string, soundId: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'SOUNDBOARD_PLAY',
+        payload: { serverId, soundId }
       }));
     }
   }

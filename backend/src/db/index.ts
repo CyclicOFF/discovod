@@ -14,6 +14,7 @@ import type {
   ServerFull,
   ServerMember,
   ServerRole,
+  ServerSound,
   ServerSticker
 } from '../types.js';
 
@@ -223,6 +224,17 @@ db.exec(`
     FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS server_sounds (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    emoji TEXT NOT NULL DEFAULT '🔊',
+    audio_url TEXT NOT NULL,
+    uploaded_by TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS dm_channels (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL CHECK(type IN ('direct', 'group')),
@@ -413,6 +425,26 @@ export function getServerFull(serverId: string): ServerFull | null {
     createdAt: Number(st.created_at)
   }));
 
+  const sounds = (
+    db.prepare('SELECT * FROM server_sounds WHERE server_id = ? ORDER BY created_at ASC').all(serverId) as Array<{
+      id: string;
+      server_id: string;
+      name: string;
+      emoji: string;
+      audio_url: string;
+      uploaded_by: string | null;
+      created_at: number;
+    }>
+  ).map<ServerSound>((sn) => ({
+    id: sn.id,
+    serverId: sn.server_id,
+    name: sn.name,
+    emoji: sn.emoji,
+    audioUrl: sn.audio_url,
+    uploadedBy: sn.uploaded_by,
+    createdAt: Number(sn.created_at)
+  }));
+
   return {
     id: s.id,
     name: s.name,
@@ -424,7 +456,8 @@ export function getServerFull(serverId: string): ServerFull | null {
     roles,
     members,
     emojis,
-    stickers
+    stickers,
+    sounds
   };
 }
 

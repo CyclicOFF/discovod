@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Ban, Check, Copy, Plus, Shield, Trash2, Upload, UserMinus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Check, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserMinus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { Permission, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -18,7 +18,7 @@ const PERMISSION_META: Array<{ key: Permission; label: string; desc: string }> =
   { key: 'CREATE_INVITE', label: 'Создавать приглашения', desc: 'Генерировать инвайт-коды на этот сервер.' }
 ];
 
-type TabId = 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers';
+type TabId = 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
 
 export function ServerSettingsModal() {
   const {
@@ -63,6 +63,12 @@ export function ServerSettingsModal() {
   const [newStickerName, setNewStickerName] = useState('');
   const [newStickerFile, setNewStickerFile] = useState<File | null>(null);
   const [uploadingSticker, setUploadingSticker] = useState(false);
+
+  // Soundboard state
+  const [newSoundName, setNewSoundName] = useState('');
+  const [newSoundEmoji, setNewSoundEmoji] = useState('🔊');
+  const [newSoundFile, setNewSoundFile] = useState<File | null>(null);
+  const [uploadingSound, setUploadingSound] = useState(false);
 
   const server = serverSettings ? servers.find((s) => s.id === serverSettings.serverId) : undefined;
 
@@ -141,6 +147,7 @@ export function ServerSettingsModal() {
     { id: 'roles', label: 'Роли', visible: canManageRoles },
     { id: 'emojis', label: 'Эмодзи', visible: canManageServer },
     { id: 'stickers', label: 'Стикеры', visible: canManageServer },
+    { id: 'soundboard', label: 'Саундборд', visible: canManageServer },
     { id: 'members', label: 'Участники', visible: true },
     { id: 'invites', label: 'Приглашения', visible: canInvite }
   ];
@@ -393,6 +400,39 @@ export function ServerSettingsModal() {
       upsertServer(res.server);
     } catch (err: any) {
       setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления стикера' });
+    }
+  };
+
+  const handleUploadSound = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSoundName.trim() || !newSoundFile) return;
+    setFeedback(null);
+    setUploadingSound(true);
+    try {
+      const res = await api.uploadServerSound(
+        server.id,
+        newSoundName.trim(),
+        newSoundEmoji.trim() || '🔊',
+        newSoundFile
+      );
+      upsertServer(res.server);
+      setNewSoundName('');
+      setNewSoundEmoji('🔊');
+      setNewSoundFile(null);
+      setFeedback({ type: 'ok', text: 'Звук добавлен в саундборд!' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка загрузки звука' });
+    } finally {
+      setUploadingSound(false);
+    }
+  };
+
+  const handleDeleteSound = async (soundId: string) => {
+    try {
+      const res = await api.deleteServerSound(server.id, soundId);
+      upsertServer(res.server);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления звука' });
     }
   };
 
@@ -896,6 +936,108 @@ export function ServerSettingsModal() {
                       </button>
                       <img src={resolveAssetUrl(st.imageUrl)} alt={st.name} className="w-24 h-24 object-contain mb-2" />
                       <div className="text-xs text-gray-200 truncate w-full text-center">{st.name}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'soundboard' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                <Music className="w-5 h-5 text-discord-blue" />
+                Саундборд
+              </h2>
+              <p className="text-sm text-discord-gray-400 mb-5">
+                Загружайте короткие звуки (MP3, OGG, WAV, WebM, до 2 МБ) — участники голосовых каналов смогут проигрывать их всем.
+              </p>
+
+              <form
+                onSubmit={handleUploadSound}
+                className="p-4 rounded-lg bg-[#1a1b1f] border border-white/[0.06] mb-6 flex flex-wrap items-end gap-3"
+              >
+                <div className="w-16">
+                  <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Эмодзи</label>
+                  <input
+                    type="text"
+                    maxLength={8}
+                    value={newSoundEmoji}
+                    onChange={(e) => setNewSoundEmoji(e.target.value)}
+                    className="w-full h-9 px-2 rounded bg-[#121317] text-center text-gray-100 outline-none border border-white/[0.06]"
+                  />
+                </div>
+                <div className="flex-1 min-w-[160px]">
+                  <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Название</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={32}
+                    value={newSoundName}
+                    onChange={(e) => setNewSoundName(e.target.value)}
+                    placeholder="Например: Фанфары"
+                    className="w-full h-9 px-3 rounded bg-[#121317] text-sm text-gray-100 outline-none border border-white/[0.06]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Аудиофайл</label>
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    required
+                    onChange={(e) => setNewSoundFile(e.target.files?.[0] || null)}
+                    className="text-xs text-gray-300 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-[#222328] file:text-gray-200 file:cursor-pointer"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={uploadingSound || !newSoundFile || !newSoundName.trim()}
+                  className="h-9 px-4 rounded bg-discord-blue hover:bg-discord-blue-hover disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
+                >
+                  {uploadingSound ? 'Загрузка...' : 'Загрузить'}
+                </button>
+              </form>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {(server.sounds || []).length === 0 ? (
+                  <div className="text-sm text-discord-gray-400 py-6 col-span-full">
+                    Звуков пока нет. Загрузите первый!
+                  </div>
+                ) : (
+                  (server.sounds || []).map((sn) => (
+                    <div
+                      key={sn.id}
+                      className="flex items-center justify-between gap-2 p-3 rounded-lg bg-[#1a1b1f] border border-white/[0.06]"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-xl leading-none flex-shrink-0">{sn.emoji || '🔊'}</span>
+                        <span className="text-sm font-medium text-gray-100 truncate">{sn.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = resolveAssetUrl(sn.audioUrl);
+                            if (url) {
+                              const a = new Audio(url);
+                              a.volume = 0.7;
+                              a.play().catch(() => {});
+                            }
+                          }}
+                          title="Предпрослушать"
+                          className="p-1.5 rounded hover:bg-white/[0.08] text-gray-200 cursor-pointer"
+                        >
+                          <Play className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSound(sn.id)}
+                          title="Удалить звук"
+                          className="p-1.5 rounded hover:bg-red-500/20 text-discord-gray-400 hover:text-red-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}

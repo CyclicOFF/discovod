@@ -120,6 +120,16 @@ export interface ServerSticker {
   createdAt: number;
 }
 
+export interface ServerSound {
+  id: string;
+  serverId: string;
+  name: string;
+  emoji: string;
+  audioUrl: string;
+  uploadedBy: string | null;
+  createdAt: number;
+}
+
 export interface ServerFull {
   id: string;
   name: string;
@@ -132,6 +142,7 @@ export interface ServerFull {
   members: ServerMember[];
   emojis: ServerEmoji[];
   stickers: ServerSticker[];
+  sounds: ServerSound[];
 }
 
 export interface DmChannelMember {
@@ -359,6 +370,13 @@ export type ClientAction =
       payload: {
         dmId: string;
       };
+    }
+  | {
+      action: 'SOUNDBOARD_PLAY';
+      payload: {
+        serverId: string;
+        soundId: string;
+      };
     };
 
 export type ServerEvent =
@@ -470,5 +488,15 @@ export type ServerEvent =
       payload: {
         dmId: string;
         userId: string;
+      };
+    }
+  | {
+      type: 'SOUNDBOARD_PLAYED';
+      payload: {
+        channelId: string;
+        serverId: string;
+        sound: ServerSound;
+        playedBy: string;
+        playedByName: string;
       };
     };

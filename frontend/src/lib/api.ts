@@ -110,6 +110,16 @@ export interface ServerSticker {
   createdAt: number;
 }
 
+export interface ServerSound {
+  id: string;
+  serverId: string;
+  name: string;
+  emoji: string;
+  audioUrl: string;
+  uploadedBy: string | null;
+  createdAt: number;
+}
+
 export interface MessageAttachment {
   id: string;
   url: string;
@@ -150,6 +160,7 @@ export interface ServerFull {
   members: ServerMember[];
   emojis: ServerEmoji[];
   stickers: ServerSticker[];
+  sounds?: ServerSound[];
 }
 
 export interface DmChannelMember {
@@ -589,6 +600,24 @@ export const api = {
   deleteServerSticker(serverId: string, stickerId: string) {
     return request<{ server: ServerFull }>(
       `/servers/${encodeURIComponent(serverId)}/stickers/${encodeURIComponent(stickerId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  uploadServerSound(serverId: string, name: string, emoji: string, file: File) {
+    const formData = new FormData();
+    formData.append('name', name);
+    formData.append('emoji', emoji);
+    formData.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/sounds`, {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteServerSound(serverId: string, soundId: string) {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/sounds/${encodeURIComponent(soundId)}`,
       { method: 'DELETE' }
     );
   },

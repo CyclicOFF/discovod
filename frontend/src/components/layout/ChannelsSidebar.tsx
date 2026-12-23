@@ -27,6 +27,7 @@ import { voiceManager } from '../../lib/webrtc';
 import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
+import { SoundboardPopover } from '../voice/SoundboardPopover';
 
 export function ChannelsSidebar() {
   const {
@@ -1246,14 +1247,17 @@ function UserPanel() {
             </div>
             <div className="text-[11px] text-discord-gray-400 truncate leading-tight">{voiceChannelName}</div>
           </div>
-          <button
-            type="button"
-            onClick={() => voiceManager.leaveChannel()}
-            title="Отключиться"
-            className="p-1.5 rounded-md hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer flex-shrink-0 transition-all active:scale-95"
-          >
-            <PhoneOff className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-0.5 flex-shrink-0">
+            <SoundboardPopover size="sm" align="up" />
+            <button
+              type="button"
+              onClick={() => voiceManager.leaveChannel()}
+              title="Отключиться"
+              className="p-1.5 rounded-md hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer flex-shrink-0 transition-all active:scale-95"
+            >
+              <PhoneOff className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
       <div className="h-[54px] flex items-center px-2 gap-1.5 flex-shrink-0 min-w-0">

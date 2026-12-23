@@ -13,9 +13,51 @@ import type { GatewayController } from '../ws/gateway.js';
 const SERVERS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'servers');
 const EMOJIS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'emojis');
 const STICKERS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'stickers');
+const SOUNDS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'sounds');
 fs.mkdirSync(SERVERS_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(EMOJIS_UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(STICKERS_UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(SOUNDS_UPLOADS_DIR, { recursive: true });
+
+const ALLOWED_AUDIO_MIME: Record<string, string> = {
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/ogg': '.ogg',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/webm': '.webm',
+  'audio/mp4': '.m4a'
+};
+
+const handleSoundUpload: express.RequestHandler = (() => {
+  const uploader = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, SOUNDS_UPLOADS_DIR),
+      filename: (req, file, cb) => {
+        const ext = ALLOWED_AUDIO_MIME[file.mimetype] || path.extname(file.originalname || '').slice(0, 8) || '.mp3';
+        cb(null, `${req.params.serverId || 'srv'}-${Date.now()}-${crypto.randomBytes(5).toString('hex')}${ext}`);
+      }
+    }),
+    limits: { fileSize: 2 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (ALLOWED_AUDIO_MIME[file.mimetype] || file.mimetype.startsWith('audio/')) cb(null, true);
+      else cb(new Error('Поддерживаются только аудиофайлы (MP3, OGG, WAV, WebM)'));
+    }
+  });
+  return (req, res, next) => {
+    uploader.single('file')(req, res, (err: any) => {
+      if (err) {
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({ error: 'Аудиофайл слишком большой (макс. 2 МБ)' });
+          return;
+        }
+        res.status(400).json({ error: err?.message || 'Ошибка загрузки аудио' });
+        return;
+      }
+      next();
+    });
+  };
+})();
 
 const EMOJI_NAME_REGEX = /^[a-zA-Z0-9_]{2,32}$/;
 
@@ -978,6 +1020,60 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
     safeRemoveFile(existing.image_url);
     db.prepare('DELETE FROM server_stickers WHERE id = ? AND server_id = ?').run(stickerId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Server Soundboard
+  router.post('/:serverId/sounds', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для загрузки звуков' });
+      return;
+    }
+    next();
+  }, handleSoundUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const emoji = typeof req.body?.emoji === 'string' && req.body.emoji.trim()
+      ? req.body.emoji.trim().slice(0, 8)
+      : '🔊';
+    if (name.length < 1 || name.length > 32) {
+      if (req.file) safeRemoveFile(`/uploads/sounds/${req.file.filename}`);
+      res.status(400).json({ error: 'Название звука: 1–32 символа' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Аудиофайл не передан' });
+      return;
+    }
+
+    const id = crypto.randomUUID();
+    const audioUrl = `/uploads/sounds/${req.file.filename}`;
+    db.prepare('INSERT INTO server_sounds (id, server_id, name, emoji, audio_url, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, name, emoji, audioUrl, req.user!.id, Date.now());
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server });
+  });
+
+  router.delete('/:serverId/sounds/:soundId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const soundId = String(req.params.soundId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления звуков' });
+      return;
+    }
+    const existing = db.prepare('SELECT audio_url FROM server_sounds WHERE id = ? AND server_id = ?').get(soundId, serverId) as
+      | { audio_url: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Звук не найден' });
+      return;
+    }
+    safeRemoveFile(existing.audio_url);
+    db.prepare('DELETE FROM server_sounds WHERE id = ? AND server_id = ?').run(soundId, serverId);
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });

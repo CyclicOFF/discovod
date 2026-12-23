@@ -63,6 +63,7 @@ export interface AudioSettings {
   inputMode: 'vad' | 'ptt';
   vadThreshold: number;
   pttKey: string;
+  soundboardVolume: number;
 }
 
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -72,7 +73,8 @@ const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   outputVolume: 100,
   inputMode: 'vad',
   vadThreshold: 20,
-  pttKey: 'Space'
+  pttKey: 'Space',
+  soundboardVolume: 70
 };
 
 function loadAudioSettings(): AudioSettings {
@@ -180,9 +182,16 @@ export interface TypingEntry {
   expiresAt: number;
 }
 
+export interface SoundboardToast {
+  soundName: string;
+  emoji: string;
+  playedByName: string;
+  ts: number;
+}
+
 export interface ServerSettingsState {
   serverId: string;
-  tab?: 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers';
+  tab?: 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
 }
 
 interface AppState {
@@ -284,6 +293,8 @@ interface AppState {
   setVoicePingMs: (ms: number | null) => void;
   incomingCall: IncomingCall | null;
   setIncomingCall: (call: IncomingCall | null) => void;
+  soundboardToast: SoundboardToast | null;
+  setSoundboardToast: (toast: SoundboardToast | null) => void;
   speakingUserIds: Record<string, boolean>;
   setUserSpeaking: (userId: string, speaking: boolean) => void;
   userVolumes: Record<string, number>;
@@ -819,6 +830,8 @@ export const useAppStore = create<AppState>((set) => ({
   setVoicePingMs: (ms) => set({ voicePingMs: ms }),
   incomingCall: null,
   setIncomingCall: (call) => set({ incomingCall: call }),
+  soundboardToast: null,
+  setSoundboardToast: (toast) => set({ soundboardToast: toast }),
   speakingUserIds: {},
   setUserSpeaking: (userId, speaking) =>
     set((state) => {

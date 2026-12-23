@@ -15,6 +15,7 @@ import { resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { useAppStore } from '../../store/useAppStore';
+import { SoundboardPopover } from './SoundboardPopover';
 
 export function StreamVideo({
   stream,
@@ -284,6 +285,8 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               </div>
             )}
           </div>
+
+          <SoundboardPopover size="md" align="up" />
 
           <button
             type="button"

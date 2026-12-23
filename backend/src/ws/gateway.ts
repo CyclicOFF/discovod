@@ -52,6 +52,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   const clientMap = new Map<WebSocket, ClientMetadata>();
   const voiceByChannel = new Map<string, Map<string, VoiceParticipant>>();
   const userVoiceChannel = new Map<string, string>();
+  const soundboardCooldown = new Map<string, number>();
 
   function serializeVoiceStates(): Record<string, VoiceParticipant[]> {
     const out: Record<string, VoiceParticipant[]> = {};
@@ -649,6 +650,59 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
             payload: {
               dmId,
               userId: client.userId
+            }
+          },
+          targets
+        );
+        break;
+      }
+
+      case 'SOUNDBOARD_PLAY': {
+        const { serverId, soundId } = action.payload ?? {};
+        if (!serverId || !soundId) return;
+        const chId = userVoiceChannel.get(client.userId);
+        if (!chId) return;
+        const chMap = voiceByChannel.get(chId);
+        if (!chMap || chMap.size === 0) return;
+
+        const now = Date.now();
+        const last = soundboardCooldown.get(client.userId) || 0;
+        if (now - last < 3000) return;
+        soundboardCooldown.set(client.userId, now);
+
+        const row = db
+          .prepare('SELECT * FROM server_sounds WHERE id = ? AND server_id = ?')
+          .get(soundId, serverId) as
+          | {
+              id: string;
+              server_id: string;
+              name: string;
+              emoji: string;
+              audio_url: string;
+              uploaded_by: string | null;
+              created_at: number;
+            }
+          | undefined;
+        if (!row) return;
+
+        const targets = new Set(chMap.keys());
+        broadcastToUsers(
+          {
+            type: 'SOUNDBOARD_PLAYED',
+            payload: {
+              channelId: chId,
+              serverId,
+              sound: {
+                id: row.id,
+                serverId: row.server_id,
+                name: row.name,
+                emoji: row.emoji,
+                audioUrl: row.audio_url,
+                uploadedBy: row.uploaded_by,
+                createdAt: Number(row.created_at)
+              },
+              playedBy: client.userId,
+              playedByName: client.displayName
             }
           },
           targets
