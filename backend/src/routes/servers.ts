@@ -458,6 +458,45 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.status(201).json({ server, channelId: id });
   });
 
+  router.put('/:serverId/channels/reorder', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения порядка каналов' });
+      return;
+    }
+
+    const channelOrders = Array.isArray(req.body?.channelOrders) ? req.body.channelOrders : [];
+    const categoryOrders = Array.isArray(req.body?.categoryOrders) ? req.body.categoryOrders : [];
+
+    db.exec('BEGIN;');
+    try {
+      const updateCat = db.prepare('UPDATE categories SET position = ? WHERE id = ? AND server_id = ?');
+      for (const co of categoryOrders) {
+        if (co && typeof co.id === 'string' && Number.isFinite(co.position)) {
+          updateCat.run(Math.floor(co.position), co.id, serverId);
+        }
+      }
+
+      const updateCh = db.prepare('UPDATE channels SET category_id = ?, position = ? WHERE id = ? AND server_id = ?');
+      for (const ch of channelOrders) {
+        if (ch && typeof ch.id === 'string' && Number.isFinite(ch.position)) {
+          const catId = typeof ch.categoryId === 'string' && ch.categoryId.trim() ? ch.categoryId.trim() : null;
+          updateCh.run(catId, Math.floor(ch.position), ch.id, serverId);
+        }
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      console.error('[Servers] Reorder channels error:', err);
+      res.status(500).json({ error: 'Не удалось обновить порядок каналов' });
+      return;
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   router.patch('/:serverId/channels/:channelId', (req, res) => {
     const serverId = String(req.params.serverId);
     const channelId = String(req.params.channelId);
@@ -467,7 +506,7 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
 
     const updates: string[] = [];
-    const params: Array<string | null> = [];
+    const params: Array<string | number | null> = [];
 
     if (req.body?.name !== undefined) {
       const clean = typeof req.body.name === 'string' ? req.body.name.trim() : '';
@@ -483,6 +522,28 @@ export function createServersRouter(gateway: GatewayController): Router {
       const catId = typeof req.body.categoryId === 'string' && req.body.categoryId.trim() ? req.body.categoryId.trim() : null;
       updates.push('category_id = ?');
       params.push(catId);
+    }
+
+    if (req.body?.topic !== undefined) {
+      const cleanTopic = typeof req.body.topic === 'string' ? req.body.topic.trim().slice(0, 200) : '';
+      updates.push('topic = ?');
+      params.push(cleanTopic);
+    }
+
+    if (req.body?.isPrivate !== undefined) {
+      updates.push('is_private = ?');
+      params.push(req.body.isPrivate ? 1 : 0);
+    }
+
+    if (req.body?.allowedRoleIds !== undefined) {
+      const validRoles = new Set(
+        (db.prepare('SELECT id FROM roles WHERE server_id = ?').all(serverId) as Array<{ id: string }>).map((r) => r.id)
+      );
+      const rawIds: string[] = Array.isArray(req.body.allowedRoleIds)
+        ? Array.from(new Set((req.body.allowedRoleIds as unknown[]).filter((x): x is string => typeof x === 'string' && validRoles.has(x))))
+        : [];
+      updates.push('allowed_role_ids = ?');
+      params.push(JSON.stringify(rawIds));
     }
 
     if (updates.length > 0) {

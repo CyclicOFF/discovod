@@ -70,6 +70,9 @@ export interface ServerChannel {
   name: string;
   type: 'text' | 'voice';
   position: number;
+  topic?: string;
+  isPrivate?: boolean;
+  allowedRoleIds?: string[];
   createdAt: number;
 }
 
@@ -400,9 +403,32 @@ export const api = {
     });
   },
 
-  updateChannel(serverId: string, channelId: string, payload: { name?: string; categoryId?: string | null }) {
+  updateChannel(
+    serverId: string,
+    channelId: string,
+    payload: {
+      name?: string;
+      categoryId?: string | null;
+      topic?: string;
+      isPrivate?: boolean;
+      allowedRoleIds?: string[];
+    }
+  ) {
     return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`, {
       method: 'PATCH',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  reorderChannels(
+    serverId: string,
+    payload: {
+      channelOrders?: Array<{ id: string; categoryId: string | null; position: number }>;
+      categoryOrders?: Array<{ id: string; position: number }>;
+    }
+  ) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/channels/reorder`, {
+      method: 'PUT',
       body: JSON.stringify(payload)
     });
   },

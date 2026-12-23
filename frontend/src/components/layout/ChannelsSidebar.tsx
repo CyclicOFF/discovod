@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   ChevronDown,
   FolderPlus,
   Hash,
   Headphones,
+  Lock,
   LogOut,
   Mic,
   MicOff,
@@ -43,7 +46,10 @@ export function ChannelsSidebar() {
     speakingUserIds,
     userVolumes,
     messagesByChannel: _messagesByChannel,
-    readStates: _readStates
+    readStates: _readStates,
+    mutedChannels,
+    mutedServers,
+    toggleMuteServer
   } = useAppStore();
 
   const [voiceCtx, setVoiceCtx] = useState<{ x: number; y: number; userId: string } | null>(null);
@@ -66,6 +72,18 @@ export function ChannelsSidebar() {
   const [groupName, setGroupName] = useState('');
   const [groupMemberIds, setGroupMemberIds] = useState<string[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
+
+  // Edit channel modal (name, topic, privacy, allowed roles)
+  const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
+  const [editChName, setEditChName] = useState('');
+  const [editChTopic, setEditChTopic] = useState('');
+  const [editChPrivate, setEditChPrivate] = useState(false);
+  const [editChRoleIds, setEditChRoleIds] = useState<string[]>([]);
+  const [savingChannel, setSavingChannel] = useState(false);
+
+  // Drag & Drop state for channels
+  const [dragChannelId, setDragChannelId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -426,10 +444,100 @@ export function ChannelsSidebar() {
     }
   };
 
+  const openEditChannel = (e: React.MouseEvent, ch: ServerChannel) => {
+    e.stopPropagation();
+    setModalError(null);
+    setEditingChannel(ch);
+    setEditChName(ch.name);
+    setEditChTopic(ch.topic || '');
+    setEditChPrivate(Boolean(ch.isPrivate));
+    setEditChRoleIds(ch.allowedRoleIds ? [...ch.allowedRoleIds] : []);
+  };
+
+  const handleSaveChannelEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingChannel || !editChName.trim() || savingChannel) return;
+    setModalError(null);
+    setSavingChannel(true);
+    try {
+      const res = await api.updateChannel(server.id, editingChannel.id, {
+        name: editChName.trim(),
+        topic: editChTopic.trim(),
+        isPrivate: editChPrivate,
+        allowedRoleIds: editChRoleIds
+      });
+      upsertServer(res.server);
+      setEditingChannel(null);
+    } catch (err: any) {
+      setModalError(err?.message || 'Ошибка сохранения настроек канала');
+    } finally {
+      setSavingChannel(false);
+    }
+  };
+
+  const handleDropOnChannel = async (targetChannel: ServerChannel) => {
+    setDragOverTarget(null);
+    if (!canManageChannels || !dragChannelId || dragChannelId === targetChannel.id) {
+      setDragChannelId(null);
+      return;
+    }
+    const dragged = server.channels.find((c) => c.id === dragChannelId);
+    setDragChannelId(null);
+    if (!dragged) return;
+
+    const targetCatId = targetChannel.categoryId ?? null;
+    const siblingList = server.channels
+      .filter((c) => (c.categoryId ?? null) === targetCatId && c.id !== dragged.id)
+      .sort((a, b) => a.position - b.position);
+    const targetIdx = siblingList.findIndex((c) => c.id === targetChannel.id);
+    if (targetIdx === -1) return;
+    siblingList.splice(targetIdx, 0, dragged);
+
+    const channelOrders = siblingList.map((c, idx) => ({
+      id: c.id,
+      categoryId: targetCatId,
+      position: idx
+    }));
+
+    try {
+      const res = await api.reorderChannels(server.id, { channelOrders });
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to reorder channels:', err);
+    }
+  };
+
+  const handleDropOnCategory = async (categoryId: string) => {
+    setDragOverTarget(null);
+    if (!canManageChannels || !dragChannelId) {
+      setDragChannelId(null);
+      return;
+    }
+    const dragged = server.channels.find((c) => c.id === dragChannelId);
+    setDragChannelId(null);
+    if (!dragged || dragged.categoryId === categoryId) return;
+
+    const existingInCat = server.channels
+      .filter((c) => c.categoryId === categoryId)
+      .sort((a, b) => a.position - b.position);
+    const channelOrders = [
+      ...existingInCat.map((c, idx) => ({ id: c.id, categoryId, position: idx })),
+      { id: dragged.id, categoryId, position: existingInCat.length }
+    ];
+
+    try {
+      const res = await api.reorderChannels(server.id, { channelOrders });
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to move channel to category:', err);
+    }
+  };
+
   const renderChannel = (ch: ServerChannel) => {
     const msgs = ch.type === 'text' ? (useAppStore.getState().messagesByChannel[ch.id] || []) : [];
     const lastRead = useAppStore.getState().readStates[ch.id] || 0;
     const isCurrent = activeChannelId === ch.id;
+    const isMutedCh = Boolean(mutedChannels[ch.id]);
     let hasUnread = false;
     let mentions = 0;
     if (!isCurrent && ch.type === 'text') {
@@ -448,12 +556,41 @@ export function ChannelsSidebar() {
       }
     }
     return (
-      <div key={ch.id}>
+      <div
+        key={ch.id}
+        draggable={canManageChannels}
+        onDragStart={(e) => {
+          if (!canManageChannels) return;
+          setDragChannelId(ch.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          setDragChannelId(null);
+          setDragOverTarget(null);
+        }}
+        onDragOver={(e) => {
+          if (!canManageChannels || !dragChannelId || dragChannelId === ch.id) return;
+          e.preventDefault();
+          setDragOverTarget(`ch:${ch.id}`);
+        }}
+        onDragLeave={() => {
+          if (dragOverTarget === `ch:${ch.id}`) setDragOverTarget(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          handleDropOnChannel(ch);
+        }}
+        className={cn(
+          dragOverTarget === `ch:${ch.id}` && 'border-t-2 border-discord-blue'
+        )}
+      >
         <ChannelItem
           name={ch.name}
           type={ch.type}
+          isPrivate={Boolean(ch.isPrivate)}
+          isMuted={isMutedCh}
           isActive={isCurrent}
-          hasUnread={hasUnread}
+          hasUnread={hasUnread && !isMutedCh}
           mentions={mentions}
           canManage={canManageChannels}
           onClick={() => {
@@ -462,6 +599,7 @@ export function ChannelsSidebar() {
               voiceManager.joinChannel(ch.id);
             }
           }}
+          onEdit={(e) => openEditChannel(e, ch)}
           onDelete={(e) => handleDeleteChannel(e, ch.id)}
         />
         {ch.type === 'voice' && (voiceStates[ch.id] || []).length > 0 && (
@@ -557,6 +695,17 @@ export function ChannelsSidebar() {
                 <Settings className="w-4 h-4" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                toggleMuteServer(server.id);
+                setMenuOpen(false);
+              }}
+              className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+            >
+              <span>{mutedServers[server.id] ? 'Включить уведомления' : 'Отключить уведомления'}</span>
+              {mutedServers[server.id] ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+            </button>
             {canManageChannels && (
               <>
                 <button
@@ -610,7 +759,22 @@ export function ChannelsSidebar() {
           const catChannels = server.channels.filter((ch) => ch.categoryId === cat.id);
           const isCollapsed = Boolean(collapsedCats[cat.id]);
           return (
-            <div key={cat.id} className="mt-3">
+            <div
+              key={cat.id}
+              className={cn('mt-3 rounded', dragOverTarget === `cat:${cat.id}` && 'bg-discord-blue/15 ring-1 ring-discord-blue/50')}
+              onDragOver={(e) => {
+                if (!canManageChannels || !dragChannelId) return;
+                e.preventDefault();
+                setDragOverTarget(`cat:${cat.id}`);
+              }}
+              onDragLeave={() => {
+                if (dragOverTarget === `cat:${cat.id}`) setDragOverTarget(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleDropOnCategory(cat.id);
+              }}
+            >
               <div className="flex items-center justify-between px-1 mb-1 group">
                 <button
                   type="button"
@@ -625,7 +789,18 @@ export function ChannelsSidebar() {
                   />
                   <span className="truncate">{cat.name}</span>
                 </button>
-                {canManageChannels && (
+                <button
+              type="button"
+              onClick={() => {
+                toggleMuteServer(server.id);
+                setMenuOpen(false);
+              }}
+              className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+            >
+              <span>{mutedServers[server.id] ? 'Включить уведомления' : 'Отключить уведомления'}</span>
+              {mutedServers[server.id] ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+            </button>
+            {canManageChannels && (
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                       type="button"
@@ -790,6 +965,124 @@ export function ChannelsSidebar() {
         </div>
       )}
 
+      {/* Inline Edit Channel Modal */}
+      {editingChannel && (
+        <div
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
+          onClick={() => setEditingChannel(null)}
+        >
+          <form
+            onSubmit={handleSaveChannelEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[460px] bg-[#222328] rounded-xl p-6 shadow-[0_20px_60px_rgba(0,0,0,0.65)] border border-white/[0.08] animate-modal-in"
+          >
+            <h3 className="text-lg font-bold text-white mb-4">Настройки канала</h3>
+            {modalError && (
+              <div className="mb-3 px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                {modalError}
+              </div>
+            )}
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                Название канала
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={40}
+                value={editChName}
+                onChange={(e) => setEditChName(e.target.value)}
+                className="w-full h-10 px-3 rounded bg-[#121317] border border-white/[0.06] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+              />
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                Тема канала
+              </label>
+              <textarea
+                rows={2}
+                maxLength={200}
+                value={editChTopic}
+                onChange={(e) => setEditChTopic(e.target.value)}
+                placeholder="О чём этот канал..."
+                className="w-full px-3 py-2 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60 resize-none"
+              />
+            </div>
+
+            <div className="mb-4 p-3 rounded-lg bg-[#1a1b1f] border border-white/[0.06]">
+              <label className="flex items-center justify-between cursor-pointer gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white flex items-center gap-1.5">
+                    <Lock className="w-4 h-4 text-discord-gray-300" />
+                    Приватный канал
+                  </div>
+                  <div className="text-xs text-discord-gray-400 mt-0.5">
+                    Видят только владелец, администраторы и выбранные роли
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={editChPrivate}
+                  onChange={(e) => setEditChPrivate(e.target.checked)}
+                  className="w-4 h-4 accent-discord-blue cursor-pointer flex-shrink-0"
+                />
+              </label>
+
+              {editChPrivate && (
+                <div className="mt-3 pt-3 border-t border-white/[0.06] flex flex-col gap-1.5 max-h-[160px] overflow-y-auto scrollbar-thin">
+                  {server.roles.length === 0 ? (
+                    <div className="text-xs text-discord-gray-400">
+                      На сервере пока нет ролей — канал будет виден только владельцу.
+                    </div>
+                  ) : (
+                    server.roles.map((r) => {
+                      const checked = editChRoleIds.includes(r.id);
+                      return (
+                        <label
+                          key={r.id}
+                          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/[0.05] cursor-pointer text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setEditChRoleIds((prev) =>
+                                prev.includes(r.id) ? prev.filter((id) => id !== r.id) : [...prev, r.id]
+                              )
+                            }
+                            className="accent-discord-blue cursor-pointer"
+                          />
+                          <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: r.color }} />
+                          <span className="text-gray-200 truncate">{r.name}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingChannel(null)}
+                className="px-4 py-2 text-sm text-gray-300 hover:underline cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                disabled={savingChannel}
+                className="px-4 py-2 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer disabled:opacity-60"
+              >
+                {savingChannel ? 'Сохранение...' : 'Сохранить'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Voice user volume context menu */}
       {voiceCtx && (
         <div
@@ -823,57 +1116,80 @@ export function ChannelsSidebar() {
 function ChannelItem({
   name,
   type,
+  isPrivate,
+  isMuted,
   isActive,
   hasUnread,
   mentions = 0,
   canManage,
   onClick,
+  onEdit,
   onDelete
 }: {
   name: string;
   type: 'text' | 'voice';
+  isPrivate?: boolean;
+  isMuted?: boolean;
   isActive: boolean;
   hasUnread?: boolean;
   mentions?: number;
   canManage: boolean;
   onClick: () => void;
+  onEdit: (e: React.MouseEvent) => void;
   onDelete: (e: React.MouseEvent) => void;
 }) {
   return (
     <div
       onClick={onClick}
       className={cn(
-        'relative px-2 py-1.5 rounded-md cursor-pointer flex items-center gap-1.5 mb-0.5 group transition-colors',
+        'relative px-2 py-1.5 rounded-md cursor-pointer flex items-center gap-1.5 mb-0.5 group transition-colors min-w-0',
         isActive
-          ? 'bg-discord-gray-500/60 text-gray-100'
+          ? 'bg-discord-gray-500/75 text-gray-100'
           : hasUnread
-            ? 'text-white font-semibold hover:bg-discord-gray-600/50'
-            : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-300'
+            ? 'text-white font-semibold hover:bg-white/[0.06]'
+            : isMuted
+              ? 'text-discord-gray-400/60 hover:bg-white/[0.05] hover:text-gray-300'
+              : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-300'
       )}
     >
       {hasUnread && !isActive && (
         <span className="absolute -left-2 top-1/2 -translate-y-1/2 w-1 h-2 bg-white rounded-r" />
       )}
-      {type === 'text' ? (
+      {isPrivate ? (
+        <Lock className={cn('w-4 h-4 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
+      ) : type === 'text' ? (
         <Hash className={cn('w-5 h-5 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
       ) : (
         <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
       )}
-      <span className="font-medium truncate flex-1">{name}</span>
+      <span className="font-medium truncate flex-1 min-w-0">{name}</span>
+      {isMuted && !mentions && (
+        <BellOff className="w-3.5 h-3.5 text-discord-gray-400/70 flex-shrink-0 group-hover:hidden" />
+      )}
       {mentions > 0 && (
-        <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0">
+        <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0 tabular-nums">
           {mentions}
         </span>
       )}
       {canManage && (
-        <button
-          type="button"
-          onClick={onDelete}
-          title="Удалить канал"
-          className="opacity-0 group-hover:opacity-100 p-0.5 text-discord-gray-400 hover:text-red-400 transition-opacity cursor-pointer flex-shrink-0"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+        <div className="hidden group-hover:flex items-center gap-0.5 flex-shrink-0">
+          <button
+            type="button"
+            onClick={onEdit}
+            title="Настройки канала"
+            className="p-0.5 text-discord-gray-400 hover:text-white transition-colors cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            title="Удалить канал"
+            className="p-0.5 text-discord-gray-400 hover:text-red-400 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
     </div>
   );

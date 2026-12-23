@@ -139,6 +139,19 @@ db.exec(`
   );
 `);
 
+// Migrate existing channels table for Stage 10 (topic, privacy, allowed roles)
+const chColumns = db.prepare('PRAGMA table_info(channels)').all() as Array<{ name: string }>;
+const chColSet = new Set(chColumns.map((c) => c.name));
+if (!chColSet.has('topic')) {
+  db.exec("ALTER TABLE channels ADD COLUMN topic TEXT DEFAULT '';");
+}
+if (!chColSet.has('is_private')) {
+  db.exec('ALTER TABLE channels ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0;');
+}
+if (!chColSet.has('allowed_role_ids')) {
+  db.exec("ALTER TABLE channels ADD COLUMN allowed_role_ids TEXT NOT NULL DEFAULT '[]';");
+}
+
 // Create messages table
 db.exec(`
   CREATE TABLE IF NOT EXISTS messages (
@@ -299,6 +312,9 @@ export function getServerFull(serverId: string): ServerFull | null {
       name: string;
       type: 'text' | 'voice';
       position: number;
+      topic: string | null;
+      is_private: number | null;
+      allowed_role_ids: string | null;
       created_at: number;
     }>
   ).map<ServerChannel>((ch) => ({
@@ -308,6 +324,9 @@ export function getServerFull(serverId: string): ServerFull | null {
     name: ch.name,
     type: ch.type,
     position: Number(ch.position),
+    topic: ch.topic || '',
+    isPrivate: Boolean(ch.is_private),
+    allowedRoleIds: safeParseJsonArray<string>(ch.allowed_role_ids),
     createdAt: Number(ch.created_at)
   }));
 
@@ -405,6 +424,28 @@ export function getServerFull(serverId: string): ServerFull | null {
   };
 }
 
+export function canUserAccessChannel(server: ServerFull, userId: string, channel: ServerChannel): boolean {
+  if (!channel.isPrivate) return true;
+  if (server.ownerId === userId) return true;
+  const member = server.members.find((m) => m.userId === userId);
+  if (!member) return false;
+  const memberRoleSet = new Set(member.roleIds);
+  for (const role of server.roles) {
+    if (memberRoleSet.has(role.id) && role.permissions.includes('ADMINISTRATOR')) {
+      return true;
+    }
+  }
+  const allowed = channel.allowedRoleIds || [];
+  return allowed.some((rid) => memberRoleSet.has(rid));
+}
+
+export function filterServerForUser(server: ServerFull, userId: string): ServerFull {
+  return {
+    ...server,
+    channels: server.channels.filter((ch) => canUserAccessChannel(server, userId, ch))
+  };
+}
+
 export function getServersForUser(userId: string): ServerFull[] {
   const rows = db.prepare(`
     SELECT s.id
@@ -417,7 +458,7 @@ export function getServersForUser(userId: string): ServerFull[] {
   const result: ServerFull[] = [];
   for (const r of rows) {
     const full = getServerFull(r.id);
-    if (full) result.push(full);
+    if (full) result.push(filterServerForUser(full, userId));
   }
   return result;
 }

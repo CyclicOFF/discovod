@@ -1,7 +1,7 @@
 import { useAppStore } from '../store/useAppStore';
 import type { Message, VoiceParticipant } from '../store/useAppStore';
 import type { DmChannel, MessageAttachment, ServerFull, UserPublic, UserStatus } from './api';
-import { playNotificationSound } from './sound';
+import { playNotificationSound, showDesktopNotification } from './sound';
 
 export interface WebRtcSignalPayload {
   type: 'offer' | 'answer' | 'ice';
@@ -216,7 +216,31 @@ class SocketClient {
         if (isCurrentVisible) {
           store.markChannelAsRead(channelId);
         } else if (isOther && store.currentUser?.status !== 'dnd' && !store.isDeafened) {
-          playNotificationSound();
+          const parentServer = store.servers.find((s) => s.channels.some((c) => c.id === channelId));
+          const isMuted = Boolean(
+            store.mutedChannels[channelId] || (parentServer && store.mutedServers[parentServer.id])
+          );
+          if (!isMuted) {
+            playNotificationSound();
+            const ch = parentServer?.channels.find((c) => c.id === channelId);
+            const dm = store.dms.find((d) => d.id === channelId);
+            const authorLabel = message.author?.name || 'Новое сообщение';
+            const title = ch
+              ? `${authorLabel} (#${ch.name})`
+              : dm
+                ? `${authorLabel} (Личные сообщения)`
+                : authorLabel;
+            const body = message.content || 'Отправил(а) вложение';
+            showDesktopNotification(title, body, () => {
+              const s = useAppStore.getState();
+              if (dm) {
+                s.setActiveDm(dm.id);
+              } else if (parentServer) {
+                s.setActiveServer(parentServer.id);
+                s.setActiveChannel(channelId);
+              }
+            });
+          }
         }
         break;
       }

@@ -16,6 +16,34 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
+function playTone(freqStart: number, freqEnd: number, duration = 0.12, type: OscillatorType = 'sine', volume = 0.09) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    if (freqEnd !== freqStart) {
+      osc.frequency.setValueAtTime(freqEnd, now + duration * 0.45);
+    }
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  } catch {
+    // ignore autoplay / audio errors
+  }
+}
+
 export function playNotificationSound() {
   const ctx = getAudioContext();
   if (!ctx) return;
@@ -44,44 +72,60 @@ export function playNotificationSound() {
 }
 
 export function playVoiceJoinSound() {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  try {
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(440, now);
-    osc.frequency.setValueAtTime(587.33, now + 0.08);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.1, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.24);
-  } catch {
-    // ignore
-  }
+  playTone(440, 587.33, 0.22, 'triangle', 0.1);
 }
 
 export function playVoiceLeaveSound() {
-  const ctx = getAudioContext();
-  if (!ctx) return;
+  playTone(523.25, 349.23, 0.22, 'triangle', 0.1);
+}
+
+export function playMuteSound(muted: boolean) {
+  if (muted) {
+    playTone(392, 293.66, 0.12, 'triangle', 0.07);
+  } else {
+    playTone(329.63, 440, 0.12, 'triangle', 0.07);
+  }
+}
+
+export function playDeafenSound(deafened: boolean) {
+  if (deafened) {
+    playTone(349.23, 220, 0.16, 'triangle', 0.08);
+  } else {
+    playTone(261.63, 392, 0.16, 'triangle', 0.08);
+  }
+}
+
+export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
   try {
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(523.25, now);
-    osc.frequency.setValueAtTime(349.23, now + 0.08);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.1, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.24);
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
+}
+
+export function showDesktopNotification(title: string, body: string, onClick?: () => void) {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (!document.hidden) return;
+  if (Notification.permission !== 'granted') return;
+
+  try {
+    const n = new Notification(title, {
+      body: body.slice(0, 180),
+      tag: title,
+      silent: true
+    });
+    n.onclick = () => {
+      try {
+        window.focus();
+        onClick?.();
+        n.close();
+      } catch {
+        // ignore
+      }
+    };
   } catch {
     // ignore
   }

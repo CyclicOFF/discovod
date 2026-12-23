@@ -269,6 +269,42 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(srvInvRes.status, 201);
     const srvInvBody = await srvInvRes.json();
     assert.ok(srvInvBody.invite?.code);
+
+    // Stage 10: channel topic, privacy & reorder
+    const patchChRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels/${createdChannelId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        topic: 'Канал для автотестов',
+        isPrivate: true,
+        allowedRoleIds: [roleBody.roleId]
+      })
+    });
+    assert.equal(patchChRes.status, 200);
+    const patchChBody = await patchChRes.json();
+    const updatedCh = patchChBody.server.channels.find((c) => c.id === createdChannelId);
+    assert.equal(updatedCh.topic, 'Канал для автотестов');
+    assert.equal(updatedCh.isPrivate, true);
+    assert.deepEqual(updatedCh.allowedRoleIds, [roleBody.roleId]);
+
+    const reorderRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels/reorder`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        channelOrders: [{ id: createdChannelId, categoryId: null, position: 0 }]
+      })
+    });
+    assert.equal(reorderRes.status, 200);
+    const reorderBody = await reorderRes.json();
+    const reorderedCh = reorderBody.server.channels.find((c) => c.id === createdChannelId);
+    assert.equal(reorderedCh.categoryId, null);
+    assert.equal(reorderedCh.position, 0);
   });
 
   test('Direct messages can be created and listed', async () => {

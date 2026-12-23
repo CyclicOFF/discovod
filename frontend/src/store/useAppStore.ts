@@ -1,9 +1,40 @@
 import { create } from 'zustand';
 import { api, clearStoredToken, getStoredToken, setStoredToken } from '../lib/api';
 import type { DmChannel, MessageAttachment, MessageEmbed, Permission, ServerFull, UserPublic, UserStatus } from '../lib/api';
+import { playDeafenSound, playMuteSound } from '../lib/sound';
 
 const APPEARANCE_KEY = 'discovod_appearance';
 const AUDIO_KEY = 'discovod_audio';
+const UX_KEY = 'discovod_ux';
+
+interface UxPrefs {
+  showMembersSidebar: boolean;
+  mutedChannels: Record<string, boolean>;
+  mutedServers: Record<string, boolean>;
+}
+
+function loadUxPrefs(): UxPrefs {
+  try {
+    const raw = localStorage.getItem(UX_KEY);
+    if (!raw) return { showMembersSidebar: true, mutedChannels: {}, mutedServers: {} };
+    const parsed = JSON.parse(raw);
+    return {
+      showMembersSidebar: parsed?.showMembersSidebar !== false,
+      mutedChannels: parsed?.mutedChannels && typeof parsed.mutedChannels === 'object' ? parsed.mutedChannels : {},
+      mutedServers: parsed?.mutedServers && typeof parsed.mutedServers === 'object' ? parsed.mutedServers : {}
+    };
+  } catch {
+    return { showMembersSidebar: true, mutedChannels: {}, mutedServers: {} };
+  }
+}
+
+function saveUxPrefs(prefs: UxPrefs) {
+  try {
+    localStorage.setItem(UX_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
 
 export interface VoiceParticipant {
   userId: string;
@@ -184,6 +215,20 @@ interface AppState {
   isCreateServerOpen: boolean;
   setCreateServerOpen: (open: boolean) => void;
 
+  isQuickSwitcherOpen: boolean;
+  setQuickSwitcherOpen: (open: boolean) => void;
+
+  isHelpModalOpen: boolean;
+  setHelpModalOpen: (open: boolean) => void;
+
+  showMembersSidebar: boolean;
+  toggleMembersSidebar: () => void;
+
+  mutedChannels: Record<string, boolean>;
+  mutedServers: Record<string, boolean>;
+  toggleMuteChannel: (channelId: string) => void;
+  toggleMuteServer: (serverId: string) => void;
+
   serverSettings: ServerSettingsState | null;
   setServerSettings: (settings: ServerSettingsState | null) => void;
 
@@ -235,6 +280,7 @@ interface AppState {
 
 const initialAppearance = loadAppearance();
 const initialAudio = loadAudioSettings();
+const initialUx = loadUxPrefs();
 
 export const useAppStore = create<AppState>((set) => ({
   token: getStoredToken(),
@@ -459,6 +505,51 @@ export const useAppStore = create<AppState>((set) => ({
   isCreateServerOpen: false,
   setCreateServerOpen: (open) => set({ isCreateServerOpen: open }),
 
+  isQuickSwitcherOpen: false,
+  setQuickSwitcherOpen: (open) => set({ isQuickSwitcherOpen: open }),
+
+  isHelpModalOpen: false,
+  setHelpModalOpen: (open) => set({ isHelpModalOpen: open }),
+
+  showMembersSidebar: initialUx.showMembersSidebar,
+  toggleMembersSidebar: () =>
+    set((state) => {
+      const next = !state.showMembersSidebar;
+      saveUxPrefs({
+        showMembersSidebar: next,
+        mutedChannels: state.mutedChannels,
+        mutedServers: state.mutedServers
+      });
+      return { showMembersSidebar: next };
+    }),
+
+  mutedChannels: initialUx.mutedChannels,
+  mutedServers: initialUx.mutedServers,
+  toggleMuteChannel: (channelId) =>
+    set((state) => {
+      const next = { ...state.mutedChannels };
+      if (next[channelId]) delete next[channelId];
+      else next[channelId] = true;
+      saveUxPrefs({
+        showMembersSidebar: state.showMembersSidebar,
+        mutedChannels: next,
+        mutedServers: state.mutedServers
+      });
+      return { mutedChannels: next };
+    }),
+  toggleMuteServer: (serverId) =>
+    set((state) => {
+      const next = { ...state.mutedServers };
+      if (next[serverId]) delete next[serverId];
+      else next[serverId] = true;
+      saveUxPrefs({
+        showMembersSidebar: state.showMembersSidebar,
+        mutedChannels: state.mutedChannels,
+        mutedServers: next
+      });
+      return { mutedServers: next };
+    }),
+
   serverSettings: null,
   setServerSettings: (settings) => set({ serverSettings: settings }),
 
@@ -467,16 +558,22 @@ export const useAppStore = create<AppState>((set) => ({
 
   isMuted: false,
   isDeafened: false,
-  toggleMute: () => set((state) => {
-    if (state.isDeafened) {
-      return { isDeafened: false, isMuted: false };
-    }
-    return { isMuted: !state.isMuted };
-  }),
-  toggleDeafen: () => set((state) => {
-    const newDeaf = !state.isDeafened;
-    return { isDeafened: newDeaf, isMuted: newDeaf ? true : state.isMuted };
-  }),
+  toggleMute: () =>
+    set((state) => {
+      if (state.isDeafened) {
+        playMuteSound(false);
+        return { isDeafened: false, isMuted: false };
+      }
+      const nextMuted = !state.isMuted;
+      playMuteSound(nextMuted);
+      return { isMuted: nextMuted };
+    }),
+  toggleDeafen: () =>
+    set((state) => {
+      const newDeaf = !state.isDeafened;
+      playDeafenSound(newDeaf);
+      return { isDeafened: newDeaf, isMuted: newDeaf ? true : state.isMuted };
+    }),
 
   isConnected: false,
   setIsConnected: (connected) => set({ isConnected: connected }),

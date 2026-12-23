@@ -7,6 +7,8 @@ import { UserSettingsModal } from './components/modals/UserSettingsModal';
 import { UserProfilePopout } from './components/modals/UserProfilePopout';
 import { CreateServerModal } from './components/modals/CreateServerModal';
 import { ServerSettingsModal } from './components/modals/ServerSettingsModal';
+import { QuickSwitcherModal } from './components/modals/QuickSwitcherModal';
+import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { socketClient } from './lib/socket';
@@ -14,7 +16,16 @@ import { voiceManager } from './lib/webrtc';
 import { useAppStore } from './store/useAppStore';
 
 function App() {
-  const { token, currentUser, authLoading, initAuth, toggleMute, toggleDeafen } = useAppStore();
+  const {
+    token,
+    currentUser,
+    authLoading,
+    initAuth,
+    toggleMute,
+    toggleDeafen,
+    isQuickSwitcherOpen,
+    setQuickSwitcherOpen
+  } = useAppStore();
 
   useEffect(() => {
     initAuth();
@@ -23,7 +34,10 @@ function App() {
   useEffect(() => {
     if (!currentUser) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+        e.preventDefault();
+        setQuickSwitcherOpen(!isQuickSwitcherOpen);
+      } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') {
         e.preventDefault();
         toggleMute();
         setTimeout(() => voiceManager.syncMuteDeafen(), 0);
@@ -35,7 +49,7 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentUser, toggleMute, toggleDeafen]);
+  }, [currentUser, toggleMute, toggleDeafen, isQuickSwitcherOpen, setQuickSwitcherOpen]);
 
   useEffect(() => {
     if (token && currentUser) {
@@ -74,6 +88,8 @@ function App() {
       <UserProfilePopout />
       <CreateServerModal />
       <ServerSettingsModal />
+      <QuickSwitcherModal />
+      <ShortcutsModal />
       <VoicePipOverlay />
     </div>
   );

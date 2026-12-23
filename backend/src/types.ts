@@ -80,6 +80,9 @@ export interface ServerChannel {
   name: string;
   type: 'text' | 'voice';
   position: number;
+  topic?: string;
+  isPrivate?: boolean;
+  allowedRoleIds?: string[];
   createdAt: number;
 }
 

@@ -2,6 +2,7 @@ import type http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   db,
+  filterServerForUser,
   getAllMessagesGrouped,
   getDmChannel,
   getDmsForUser,
@@ -144,13 +145,17 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     const full = getServerFull(serverId);
     if (!full) return;
     const memberIds = new Set(full.members.map((m) => m.userId));
-    broadcastToUsers(
-      {
-        type: 'SERVER_UPDATE',
-        payload: { server: full }
-      },
-      memberIds
-    );
+    for (const [client, meta] of clientMap.entries()) {
+      if (client.readyState === WebSocket.OPEN && memberIds.has(meta.userId)) {
+        const filtered = filterServerForUser(full, meta.userId);
+        client.send(
+          JSON.stringify({
+            type: 'SERVER_UPDATE',
+            payload: { server: filtered }
+          })
+        );
+      }
+    }
   }
 
   function broadcastServerDelete(serverId: string, userIds: string[]) {

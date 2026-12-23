@@ -69,7 +69,7 @@ function MemberRow({
 }
 
 export function MembersSidebar() {
-  const { activeServerId, servers, setUserPopout, users, currentUser, upsertServer } = useAppStore();
+  const { activeServerId, servers, setUserPopout, users, currentUser, upsertServer, showMembersSidebar } = useAppStore();
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; userId: string; rect: DOMRect } | null>(null);
 
   useEffect(() => {
@@ -86,7 +86,7 @@ export function MembersSidebar() {
     };
   }, [contextMenu]);
 
-  if (activeServerId === 'home') return null;
+  if (activeServerId === 'home' || !showMembersSidebar) return null;
 
   const activeServer = servers.find((s) => s.id === activeServerId);
   if (!activeServer) return null;

@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  BellOff,
   Copy,
   FileText,
   Hash,
   HelpCircle,
   Loader2,
+  Lock,
   MessageSquareReply,
   Pencil,
   Pin,
@@ -48,7 +50,12 @@ export function ChatArea() {
     deleteMessage,
     setActiveChannel,
     typingByChannel,
-    pruneTypingUsers
+    pruneTypingUsers,
+    showMembersSidebar,
+    toggleMembersSidebar,
+    mutedChannels,
+    toggleMuteChannel,
+    setHelpModalOpen
   } = useAppStore();
 
   const [inputValue, setInputValue] = useState('');
@@ -312,6 +319,14 @@ export function ChatArea() {
       insertMention(mentionCandidates[0].username);
       return;
     }
+    if (e.key === 'ArrowUp' && !inputValue.trim() && currentUser) {
+      const lastOwn = [...messages].reverse().find((m) => m.type !== 'divider' && m.authorId === currentUser.id);
+      if (lastOwn) {
+        e.preventDefault();
+        setEditingMessageId(lastOwn.id);
+      }
+      return;
+    }
     if (e.key === 'Escape' && replyTo) {
       setReplyTo(null);
       return;
@@ -469,12 +484,41 @@ export function ChatArea() {
         {/* Header */}
         <div className="h-12 border-b border-white/[0.06] flex items-center justify-between px-4 flex-shrink-0 z-10 bg-discord-gray-600 relative gap-3 min-w-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
-            <span className="font-bold text-gray-100 truncate">{channelName}</span>
+            {currentChannel?.isPrivate ? (
+              <Lock className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+            ) : (
+              <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+            )}
+            <span className="font-bold text-gray-100 truncate flex-shrink-0 max-w-[260px]">{channelName}</span>
+            {!isDm && currentChannel?.topic && (
+              <>
+                <span className="w-[1px] h-5 bg-white/[0.1] flex-shrink-0 hidden sm:block" />
+                <span
+                  className="text-xs text-discord-gray-400 truncate min-w-0 hidden sm:block"
+                  title={currentChannel.topic}
+                >
+                  {currentChannel.topic}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 text-discord-gray-400 flex-shrink-0">
-            <Bell className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
+            <button
+              type="button"
+              onClick={() => activeChannelId && toggleMuteChannel(activeChannelId)}
+              title={activeChannelId && mutedChannels[activeChannelId] ? 'Включить уведомления канала' : 'Отключить уведомления канала'}
+              className={cn(
+                'flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
+                activeChannelId && mutedChannels[activeChannelId] && 'text-red-400 hover:text-red-300'
+              )}
+            >
+              {activeChannelId && mutedChannels[activeChannelId] ? (
+                <BellOff className="w-5 h-5" />
+              ) : (
+                <Bell className="w-5 h-5" />
+              )}
+            </button>
             <div className="relative">
               <button
                 type="button"
@@ -528,7 +572,19 @@ export function ChatArea() {
                 </div>
               )}
             </div>
-            <Users className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
+            {!isDm && (
+              <button
+                type="button"
+                onClick={toggleMembersSidebar}
+                title={showMembersSidebar ? 'Скрыть список участников' : 'Показать список участников'}
+                className={cn(
+                  'hidden lg:flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
+                  showMembersSidebar && 'text-white'
+                )}
+              >
+                <Users className="w-5 h-5" />
+              </button>
+            )}
 
             <form onSubmit={handleSearchSubmit} className="relative">
               {!isDm && (
@@ -583,7 +639,14 @@ export function ChatArea() {
               </button>
             )}
 
-            <HelpCircle className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
+            <button
+              type="button"
+              onClick={() => setHelpModalOpen(true)}
+              title="Горячие клавиши и уведомления"
+              className="flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95"
+            >
+              <HelpCircle className="w-5 h-5" />
+            </button>
           </div>
         </div>
 
