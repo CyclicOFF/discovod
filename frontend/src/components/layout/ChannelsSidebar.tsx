@@ -789,18 +789,7 @@ export function ChannelsSidebar() {
                   />
                   <span className="truncate">{cat.name}</span>
                 </button>
-                <button
-              type="button"
-              onClick={() => {
-                toggleMuteServer(server.id);
-                setMenuOpen(false);
-              }}
-              className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
-            >
-              <span>{mutedServers[server.id] ? 'Включить уведомления' : 'Отключить уведомления'}</span>
-              {mutedServers[server.id] ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
-            </button>
-            {canManageChannels && (
+                {canManageChannels && (
                   <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                       type="button"
