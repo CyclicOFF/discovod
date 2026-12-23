@@ -126,6 +126,18 @@ export interface MessageEmbed {
   siteName?: string;
 }
 
+export interface PollOption {
+  id: string;
+  text: string;
+  voterIds: string[];
+}
+
+export interface MessagePoll {
+  question: string;
+  options: PollOption[];
+  allowMultiple?: boolean;
+}
+
 export interface ServerFull {
   id: string;
   name: string;

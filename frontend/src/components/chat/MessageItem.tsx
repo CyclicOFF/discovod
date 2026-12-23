@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CornerUpLeft, Download, FileText, Pencil, Pin, SmilePlus, Trash2, X } from 'lucide-react';
+import { BarChart2, Check, CornerUpLeft, Download, FileText, MessageSquare, Pencil, Pin, SmilePlus, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
@@ -8,6 +8,7 @@ import { useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
 import { MarkdownContent } from './MarkdownContent';
 import { EmojiPicker } from './EmojiPicker';
+import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
@@ -27,6 +28,9 @@ export interface MessageProps {
   onReply: (message: Message) => void;
   onTogglePin: (message: Message) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
+  onVotePoll?: (messageId: string, optionId: string) => void;
+  onOpenThread?: (message: Message) => void;
+  threadCount?: number;
   onDelete: (messageId: string) => void;
   onJumpToMessage: (messageId: string) => void;
   onContextMenu?: (e: React.MouseEvent, id: string) => void;
@@ -46,6 +50,9 @@ export function MessageItem({
   onReply,
   onTogglePin,
   onToggleReaction,
+  onVotePoll,
+  onOpenThread,
+  threadCount = 0,
   onDelete,
   onJumpToMessage,
   onContextMenu
@@ -216,6 +223,16 @@ export function MessageItem({
           >
             <CornerUpLeft className="w-4 h-4" />
           </button>
+          {onOpenThread && (
+            <button
+              type="button"
+              onClick={() => onOpenThread(message)}
+              title="Открыть ветку"
+              className="w-7 h-7 rounded hover:bg-white/10 active:scale-95 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-all"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+            </button>
+          )}
           {isOwn && (
             <button
               type="button"
@@ -418,12 +435,7 @@ export function MessageItem({
               );
             }
             if (att.mimeType?.startsWith('audio/')) {
-              return (
-                <div key={att.id} className="max-w-[380px] bg-[#2b2d31] border border-[#1e1f22] rounded-md p-2.5">
-                  <div className="text-xs text-gray-300 truncate mb-1.5">{att.name}</div>
-                  <audio src={url} controls className="w-full h-8" />
-                </div>
-              );
+              return <VoiceMessagePlayer key={att.id} url={url} name={att.name} />;
             }
             return (
               <a
@@ -480,6 +492,77 @@ export function MessageItem({
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Poll */}
+      {message.poll && (() => {
+        const poll = message.poll;
+        const totalVotes = poll.options.reduce((sum, o) => sum + (o.voterIds?.length || 0), 0);
+        return (
+          <div className={cn('mt-1.5 mb-1', compactMode ? 'pl-14' : 'pl-[52px]')}>
+            <div className="max-w-[420px] bg-[#1a1b1f] border border-white/[0.08] rounded-xl p-3.5">
+              <div className="flex items-center gap-2 text-sm font-bold text-white mb-2.5">
+                <BarChart2 className="w-4 h-4 text-discord-blue flex-shrink-0" />
+                <span className="break-words">{poll.question}</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {poll.options.map((opt) => {
+                  const count = opt.voterIds?.length || 0;
+                  const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                  const voted = Boolean(currentUser?.id && opt.voterIds?.includes(currentUser.id));
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onVotePoll?.(message.id, opt.id)}
+                      className={cn(
+                        'relative w-full text-left px-3 py-2 rounded-lg border overflow-hidden cursor-pointer transition-all active:scale-[0.99]',
+                        voted
+                          ? 'border-discord-blue/80 bg-discord-blue/15'
+                          : 'border-white/[0.06] bg-[#222328] hover:border-white/[0.15]'
+                      )}
+                    >
+                      <div
+                        className={cn(
+                          'absolute inset-y-0 left-0 transition-all duration-300',
+                          voted ? 'bg-discord-blue/30' : 'bg-white/[0.07]'
+                        )}
+                        style={{ width: `${pct}%` }}
+                      />
+                      <div className="relative flex items-center justify-between gap-2 text-sm">
+                        <span className="flex items-center gap-1.5 text-gray-100 min-w-0">
+                          {voted && <Check className="w-3.5 h-3.5 text-discord-blue flex-shrink-0" />}
+                          <span className="truncate">{opt.text}</span>
+                        </span>
+                        <span className="text-xs text-discord-gray-300 flex-shrink-0 tabular-nums">
+                          {pct}% ({count})
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="text-[11px] text-discord-gray-400 mt-2 flex items-center justify-between">
+                <span>Всего голосов: {totalVotes}</span>
+                {poll.allowMultiple && <span>Можно выбрать несколько</span>}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Thread badge */}
+      {threadCount > 0 && onOpenThread && (
+        <div className={cn('mt-1 mb-0.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
+          <button
+            type="button"
+            onClick={() => onOpenThread(message)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1a1b1f] hover:bg-[#2a2c34] border border-white/[0.08] text-xs font-medium text-[#7aa2f7] cursor-pointer transition-colors"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>{threadCount} ответов в ветке →</span>
+          </button>
         </div>
       )}
 

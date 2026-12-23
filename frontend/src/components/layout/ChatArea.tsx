@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart2,
   Bell,
   BellOff,
   Copy,
@@ -8,7 +9,9 @@ import {
   HelpCircle,
   Loader2,
   Lock,
+  MessageSquare,
   MessageSquareReply,
+  Mic,
   MonitorOff,
   MonitorUp,
   Pencil,
@@ -17,6 +20,7 @@ import {
   Pin,
   Plus,
   Search,
+  Send,
   Smile,
   Sticker,
   Trash2,
@@ -102,6 +106,24 @@ export function ChatArea() {
   // Mentions autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
 
+  // Voice message recording
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordCanceledRef = useRef(false);
+
+  // Poll modal
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [pollAllowMultiple, setPollAllowMultiple] = useState(false);
+
+  // Threads drawer
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threadInput, setThreadInput] = useState('');
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastTypingSentRef = useRef<number>(0);
@@ -129,6 +151,8 @@ export function ChatArea() {
       setEditingMessageId(null);
       setPinsOpen(false);
       setMentionQuery(null);
+      setActiveThreadId(null);
+      setThreadInput('');
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'auto' }), 0);
     }
   }, [activeChannelId]);
@@ -390,6 +414,104 @@ export function ChatArea() {
   const handleToggleReaction = (messageId: string, emoji: string) => {
     if (!activeChannelId) return;
     socketClient.toggleReaction(activeChannelId, messageId, emoji);
+  };
+
+  const handleVotePoll = (messageId: string, optionId: string) => {
+    if (!activeChannelId) return;
+    socketClient.votePoll(activeChannelId, messageId, optionId);
+  };
+
+  const startVoiceRecording = async () => {
+    if (!activeChannelId || isRecording) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+      const mimeType = candidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m));
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      recordCanceledRef.current = false;
+      recordChunksRef.current = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current) {
+          clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setIsRecording(false);
+        setRecordSeconds(0);
+
+        if (recordCanceledRef.current || recordChunksRef.current.length === 0) {
+          recordChunksRef.current = [];
+          return;
+        }
+
+        const type = recorder.mimeType || 'audio/webm';
+        const ext = type.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(recordChunksRef.current, { type });
+        recordChunksRef.current = [];
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type });
+
+        setUploadingFiles(true);
+        try {
+          const res = await api.uploadAttachments(activeChannelId, [file]);
+          addMessage(activeChannelId, '', null, res.attachments);
+          socketClient.sendMessage(activeChannelId, '', null, res.attachments);
+        } catch (err) {
+          console.error('Failed to upload voice message:', err);
+        } finally {
+          setUploadingFiles(false);
+        }
+      };
+
+      recorder.start();
+      setIsRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err) {
+      console.warn('Microphone unavailable for voice message:', err);
+    }
+  };
+
+  const stopVoiceRecording = (cancel: boolean) => {
+    recordCanceledRef.current = cancel;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  const handleCreatePoll = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeChannelId) return;
+    const question = pollQuestion.trim();
+    const opts = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!question || opts.length < 2) return;
+    socketClient.sendMessage(activeChannelId, '', null, [], {
+      question,
+      options: opts,
+      allowMultiple: pollAllowMultiple
+    });
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setPollAllowMultiple(false);
+    setPollOpen(false);
+  };
+
+  const handleSendThreadMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeThreadId || !threadInput.trim()) return;
+    const threadChannelId = `thread:${activeThreadId}`;
+    const text = threadInput.trim();
+    addMessage(threadChannelId, text);
+    socketClient.sendMessage(threadChannelId, text);
+    setThreadInput('');
   };
 
   const jumpToMessage = (messageId: string, targetChannelId?: string) => {
@@ -815,6 +937,7 @@ export function ChatArea() {
             if (msg.type === 'divider') {
               return <DateDivider key={msg.id} date={msg.date!} />;
             }
+            const threadMsgs = messagesByChannel[`thread:${msg.id}`] || [];
             return (
               <MessageItem
                 key={msg.id}
@@ -832,6 +955,12 @@ export function ChatArea() {
                 }}
                 onTogglePin={handleTogglePin}
                 onToggleReaction={handleToggleReaction}
+                onVotePoll={handleVotePoll}
+                onOpenThread={(m) => {
+                  setSearchOpen(false);
+                  setActiveThreadId(m.id);
+                }}
+                threadCount={threadMsgs.length}
                 onDelete={handleDeleteMessage}
                 onJumpToMessage={(id) => jumpToMessage(id)}
                 onContextMenu={handleContextMenu}
@@ -926,17 +1055,66 @@ export function ChatArea() {
             >
               <Plus className="w-4 h-4" />
             </button>
-            <input
-              ref={inputRef}
-              type="text"
-              value={inputValue}
-              onChange={handleInputChange}
-              onPaste={handlePaste}
-              onKeyDown={handleKeyDown}
-              disabled={uploadingFiles}
-              placeholder={uploadingFiles ? 'Загрузка файлов...' : `Написать в #${channelName}`}
-              className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400"
-            />
+            {isRecording ? (
+              <div className="flex-1 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm text-red-400 font-medium">
+                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+                  <span>Запись голосового...</span>
+                  <span className="tabular-nums text-gray-200">
+                    {Math.floor(recordSeconds / 60)}:{(recordSeconds % 60).toString().padStart(2, '0')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => stopVoiceRecording(true)}
+                    title="Отменить запись"
+                    className="p-1.5 rounded-md hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stopVoiceRecording(false)}
+                    title="Отправить голосовое"
+                    className="px-2.5 py-1 rounded-md bg-discord-blue hover:bg-discord-blue-hover text-white text-xs font-semibold flex items-center gap-1 cursor-pointer active:scale-95"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Отправить
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={inputValue}
+                  onChange={handleInputChange}
+                  onPaste={handlePaste}
+                  onKeyDown={handleKeyDown}
+                  disabled={uploadingFiles}
+                  placeholder={uploadingFiles ? 'Загрузка файлов...' : `Написать в #${channelName}`}
+                  className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPollOpen(true)}
+                  className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center flex-shrink-0"
+                  title="Создать опрос"
+                >
+                  <BarChart2 className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={startVoiceRecording}
+                  className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center flex-shrink-0"
+                  title="Записать голосовое сообщение"
+                >
+                  <Mic className="w-5 h-5" />
+                </button>
+              </>
+            )}
             {/* Sticker picker */}
             {activeServer?.stickers && activeServer.stickers.length > 0 && (
               <div className="relative flex-shrink-0">
@@ -1062,6 +1240,173 @@ export function ChatArea() {
         </div>
       )}
 
+      {/* Thread Drawer */}
+      {activeThreadId && (() => {
+        const rootMsg = messagesById.get(activeThreadId);
+        const threadMsgs = messagesByChannel[`thread:${activeThreadId}`] || [];
+        return (
+          <div className="w-[340px] max-w-[90vw] bg-[#1a1b1f] border-l border-white/[0.06] flex flex-col flex-shrink-0 animate-backdrop-in">
+            <div className="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center gap-2 text-sm font-bold text-white min-w-0">
+                <MessageSquare className="w-4 h-4 text-discord-blue flex-shrink-0" />
+                <span className="truncate">Ветка</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveThreadId(null)}
+                className="text-discord-gray-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-3 scrollbar-thin">
+              {rootMsg && (
+                <div className="p-3 rounded-lg bg-[#222328] border border-white/[0.06]">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-xs font-bold text-white truncate">{rootMsg.author?.name}</span>
+                    <span className="text-[10px] text-discord-gray-400 flex-shrink-0">{rootMsg.timestamp}</span>
+                  </div>
+                  <div className="text-xs text-gray-200 break-words whitespace-pre-wrap">
+                    {rootMsg.content || (rootMsg.poll ? `Опрос: ${rootMsg.poll.question}` : 'Вложение')}
+                  </div>
+                </div>
+              )}
+
+              {threadMsgs.length === 0 ? (
+                <div className="text-xs text-discord-gray-400 text-center py-6">
+                  В этой ветке пока нет ответов. Напишите первым!
+                </div>
+              ) : (
+                threadMsgs.map((tm) => (
+                  <div key={tm.id} className="flex flex-col gap-0.5 px-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-xs font-bold text-white truncate">{tm.author?.name}</span>
+                      <span className="text-[10px] text-discord-gray-400 flex-shrink-0">{tm.timestamp}</span>
+                    </div>
+                    <div className="text-sm text-gray-200 break-words whitespace-pre-wrap">{tm.content}</div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form onSubmit={handleSendThreadMessage} className="p-3 border-t border-white/[0.06] flex items-center gap-2 flex-shrink-0">
+              <input
+                type="text"
+                value={threadInput}
+                onChange={(e) => setThreadInput(e.target.value)}
+                placeholder="Ответить в ветке..."
+                className="flex-1 h-9 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-gray-100 placeholder-discord-gray-400 outline-none focus:ring-2 focus:ring-discord-blue/60"
+              />
+              <button
+                type="submit"
+                disabled={!threadInput.trim()}
+                className="w-9 h-9 rounded-lg bg-discord-blue hover:bg-discord-blue-hover disabled:opacity-40 text-white flex items-center justify-center cursor-pointer flex-shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* Poll Create Modal */}
+      {pollOpen && (
+        <div
+          className="fixed inset-0 z-[270] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
+          onClick={() => setPollOpen(false)}
+        >
+          <form
+            onSubmit={handleCreatePoll}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] bg-[#222328] rounded-xl p-6 shadow-[0_24px_64px_rgba(0,0,0,0.75)] border border-white/[0.08] animate-modal-in"
+          >
+            <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
+              <BarChart2 className="w-5 h-5 text-discord-blue" />
+              Создать опрос
+            </h3>
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Вопрос</label>
+              <input
+                type="text"
+                required
+                maxLength={200}
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="Например: Во что играем сегодня?"
+                className="w-full h-10 px-3 rounded bg-[#121317] border border-white/[0.06] text-gray-100 text-sm outline-none focus:ring-2 focus:ring-discord-blue/60"
+              />
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Варианты ответа</label>
+              <div className="flex flex-col gap-2">
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      required={idx < 2}
+                      maxLength={80}
+                      value={opt}
+                      onChange={(e) =>
+                        setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                      }
+                      placeholder={`Вариант ${idx + 1}`}
+                      className="flex-1 h-9 px-3 rounded bg-[#121317] border border-white/[0.06] text-gray-100 text-sm outline-none focus:ring-2 focus:ring-discord-blue/60"
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setPollOptions((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-discord-gray-400 hover:text-red-400 cursor-pointer p-1"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {pollOptions.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() => setPollOptions((prev) => [...prev, ''])}
+                  className="mt-2 text-xs text-discord-blue hover:underline font-medium cursor-pointer flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Добавить вариант
+                </button>
+              )}
+            </div>
+
+            <label className="flex items-center gap-2 text-sm text-gray-200 mb-5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pollAllowMultiple}
+                onChange={(e) => setPollAllowMultiple(e.target.checked)}
+                className="accent-discord-blue cursor-pointer"
+              />
+              <span>Разрешить несколько вариантов</span>
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPollOpen(false)}
+                className="px-4 py-2 text-sm text-gray-300 hover:underline cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer"
+              >
+                Опубликовать
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Context Menu Overlay */}
       {contextMenu && ctxMessage && (
         <div
@@ -1079,6 +1424,17 @@ export function ChatArea() {
           >
             <span className="font-medium">Ответить</span>
             <MessageSquareReply className="w-4 h-4" />
+          </div>
+          <div
+            className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+            onClick={() => {
+              setSearchOpen(false);
+              setActiveThreadId(ctxMessage.id);
+              setContextMenu(null);
+            }}
+          >
+            <span className="font-medium">Открыть ветку</span>
+            <MessageSquare className="w-4 h-4" />
           </div>
           <div
             className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"

@@ -403,4 +403,63 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.ok(Array.isArray(grouped[createdChannelId]));
     assert.ok(grouped[createdChannelId].some((m) => m.content === testContent));
   });
+
+  test('WebSocket creates a poll and updates votes in DB', async () => {
+    const updatedPollMsg = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(adminToken)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('Timed out waiting for poll vote update'));
+      }, 5000);
+
+      let pollMsgId = null;
+      let firstOptionId = null;
+
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+
+      ws.on('message', (raw) => {
+        const event = JSON.parse(raw.toString());
+        if (event.type === 'INIT_STATE') {
+          ws.send(
+            JSON.stringify({
+              action: 'SEND_MESSAGE',
+              payload: {
+                channelId: createdChannelId,
+                content: '',
+                poll: {
+                  question: 'Во что играем сегодня?',
+                  options: ['Minecraft', 'CS2'],
+                  allowMultiple: false
+                }
+              }
+            })
+          );
+        } else if (event.type === 'MESSAGE_CREATE' && event.payload?.message?.poll) {
+          pollMsgId = event.payload.message.id;
+          firstOptionId = event.payload.message.poll.options[0].id;
+          ws.send(
+            JSON.stringify({
+              action: 'POLL_VOTE',
+              payload: {
+                channelId: createdChannelId,
+                messageId: pollMsgId,
+                optionId: firstOptionId
+              }
+            })
+          );
+        } else if (event.type === 'MESSAGE_UPDATE' && event.payload?.message?.id === pollMsgId) {
+          clearTimeout(timer);
+          ws.close();
+          resolve(event.payload.message);
+        }
+      });
+    });
+
+    assert.equal(updatedPollMsg.poll.question, 'Во что играем сегодня?');
+    assert.deepEqual(updatedPollMsg.poll.options[0].voterIds, [adminUser.id]);
+    assert.deepEqual(updatedPollMsg.poll.options[1].voterIds, []);
+  });
 });

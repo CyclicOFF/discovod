@@ -298,11 +298,32 @@ class SocketClient {
     }
   }
 
-  sendMessage(channelId: string, content: string, replyToId?: string | null, attachments?: MessageAttachment[]) {
+  sendMessage(
+    channelId: string,
+    content: string,
+    replyToId?: string | null,
+    attachments?: MessageAttachment[],
+    poll?: { question: string; options: string[]; allowMultiple?: boolean } | null
+  ) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({
         action: 'SEND_MESSAGE',
-        payload: { channelId, content, replyToId: replyToId || null, attachments: attachments || [] }
+        payload: {
+          channelId,
+          content,
+          replyToId: replyToId || null,
+          attachments: attachments || [],
+          poll: poll || null
+        }
+      }));
+    }
+  }
+
+  votePoll(channelId: string, messageId: string, optionId: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'POLL_VOTE',
+        payload: { channelId, messageId, optionId }
       }));
     }
   }

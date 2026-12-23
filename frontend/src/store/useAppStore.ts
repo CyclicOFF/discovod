@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { api, clearStoredToken, getStoredToken, setStoredToken } from '../lib/api';
-import type { DmChannel, MessageAttachment, MessageEmbed, Permission, ServerFull, UserPublic, UserStatus } from '../lib/api';
+import type { DmChannel, MessageAttachment, MessageEmbed, MessagePoll, Permission, ServerFull, UserPublic, UserStatus } from '../lib/api';
 import { playDeafenSound, playMuteSound } from '../lib/sound';
 
 const APPEARANCE_KEY = 'discovod_appearance';
@@ -171,6 +171,7 @@ export interface Message {
   reactions?: MessageReaction[];
   attachments?: MessageAttachment[];
   embeds?: MessageEmbed[];
+  poll?: MessagePoll | null;
 }
 
 export interface TypingEntry {

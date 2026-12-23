@@ -183,6 +183,18 @@ export interface MessageReaction {
   userIds: string[];
 }
 
+export interface PollOption {
+  id: string;
+  text: string;
+  voterIds: string[];
+}
+
+export interface MessagePoll {
+  question: string;
+  options: PollOption[];
+  allowMultiple?: boolean;
+}
+
 export interface MessageRow {
   id: string;
   channel_id: string;
@@ -199,6 +211,7 @@ export interface MessageRow {
   pinned: number;
   attachments: string | null;
   embeds: string | null;
+  poll?: string | null;
 }
 
 export interface Message {
@@ -223,6 +236,7 @@ export interface Message {
   reactions?: MessageReaction[];
   attachments?: MessageAttachment[];
   embeds?: MessageEmbed[];
+  poll?: MessagePoll | null;
 }
 
 export interface VoiceParticipant {
@@ -248,6 +262,19 @@ export type ClientAction =
         content: string;
         replyToId?: string | null;
         attachments?: MessageAttachment[];
+        poll?: {
+          question: string;
+          options: string[];
+          allowMultiple?: boolean;
+        } | null;
+      };
+    }
+  | {
+      action: 'POLL_VOTE';
+      payload: {
+        channelId: string;
+        messageId: string;
+        optionId: string;
       };
     }
   | {

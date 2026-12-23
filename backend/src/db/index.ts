@@ -196,6 +196,10 @@ if (!colSet.has('embeds')) {
   db.exec('ALTER TABLE messages ADD COLUMN embeds TEXT;');
   console.log('[Database] Migrated messages table: added embeds column');
 }
+if (!colSet.has('poll')) {
+  db.exec('ALTER TABLE messages ADD COLUMN poll TEXT;');
+  console.log('[Database] Migrated messages table: added poll column');
+}
 
 // Custom emojis & stickers tables
 db.exec(`
@@ -524,7 +528,8 @@ export function rowToMessage(row: MessageRow, reactions: MessageReaction[] = [])
     pinned: Boolean(row.pinned),
     reactions,
     attachments: safeParseJsonArray<MessageAttachment>(row.attachments),
-    embeds: safeParseJsonArray<MessageEmbed>(row.embeds)
+    embeds: safeParseJsonArray<MessageEmbed>(row.embeds),
+    poll: row.poll ? (() => { try { return JSON.parse(row.poll); } catch { return null; } })() : null
   };
 }
 
@@ -764,14 +769,43 @@ export function updateMessageEmbeds(messageId: string, embeds: MessageEmbed[]): 
   return getMessageFull(messageId);
 }
 
+export function togglePollVote(messageId: string, userId: string, optionId: string): Message | null {
+  const row = db.prepare('SELECT poll FROM messages WHERE id = ?').get(messageId) as { poll: string | null } | undefined;
+  if (!row?.poll) return null;
+  let poll: any;
+  try {
+    poll = JSON.parse(row.poll);
+  } catch {
+    return null;
+  }
+  if (!poll || !Array.isArray(poll.options)) return null;
+  const target = poll.options.find((o: any) => o.id === optionId);
+  if (!target) return null;
+
+  const alreadyVoted = Array.isArray(target.voterIds) && target.voterIds.includes(userId);
+  for (const opt of poll.options) {
+    const voters: string[] = Array.isArray(opt.voterIds) ? opt.voterIds : [];
+    if (opt.id === optionId) {
+      opt.voterIds = alreadyVoted ? voters.filter((id) => id !== userId) : [...voters, userId];
+    } else if (!poll.allowMultiple) {
+      opt.voterIds = voters.filter((id) => id !== userId);
+    } else {
+      opt.voterIds = voters;
+    }
+  }
+
+  db.prepare('UPDATE messages SET poll = ? WHERE id = ?').run(JSON.stringify(poll), messageId);
+  return getMessageFull(messageId);
+}
+
 export function saveMessage(msg: Message): void {
   db.prepare(`
     INSERT INTO messages (
       id, channel_id, author_id, author_name, author_color, author_avatar,
       content, timestamp, created_at, is_group_start, edited_at, reply_to_id, pinned,
-      attachments, embeds
+      attachments, embeds, poll
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     msg.id,
     msg.channelId,
@@ -787,7 +821,8 @@ export function saveMessage(msg: Message): void {
     msg.replyToId || null,
     msg.pinned ? 1 : 0,
     msg.attachments && msg.attachments.length > 0 ? JSON.stringify(msg.attachments) : null,
-    msg.embeds && msg.embeds.length > 0 ? JSON.stringify(msg.embeds) : null
+    msg.embeds && msg.embeds.length > 0 ? JSON.stringify(msg.embeds) : null,
+    msg.poll ? JSON.stringify(msg.poll) : null
   );
 }
 

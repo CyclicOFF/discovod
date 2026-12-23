@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
@@ -15,10 +16,11 @@ import {
   saveMessage,
   setMessagePinned,
   toggleMessageReaction,
+  togglePollVote,
   updateMessageContent,
   updateMessageEmbeds
 } from '../db/index.js';
-import type { ClientAction, Message, MessageAttachment, ServerEvent, UserRow, UserStatus, VoiceParticipant } from '../types.js';
+import type { ClientAction, Message, MessageAttachment, MessagePoll, ServerEvent, UserRow, UserStatus, VoiceParticipant } from '../types.js';
 import { toPublicUser, verifyToken } from '../utils/auth.js';
 import { fetchEmbedsForText } from '../utils/embeds.js';
 import { hasPermission } from '../utils/permissions.js';
@@ -298,7 +300,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   function handleClientAction(ws: WebSocket, client: ClientMetadata, action: ClientAction) {
     switch (action.action) {
       case 'SEND_MESSAGE': {
-        const { channelId, content, replyToId, attachments } = action.payload ?? {};
+        const { channelId, content, replyToId, attachments, poll } = action.payload ?? {};
         const cleanContent = typeof content === 'string' ? content.trim() : '';
         const cleanAttachments: MessageAttachment[] = Array.isArray(attachments)
           ? attachments
@@ -309,7 +311,27 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
               .slice(0, 5)
           : [];
 
-        if (!channelId || (!cleanContent && cleanAttachments.length === 0)) return;
+        let cleanPoll: MessagePoll | null = null;
+        if (poll && typeof poll.question === 'string' && Array.isArray(poll.options)) {
+          const q = poll.question.trim().slice(0, 200);
+          const opts = poll.options
+            .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
+            .map((o) => o.trim().slice(0, 80))
+            .slice(0, 6);
+          if (q && opts.length >= 2) {
+            cleanPoll = {
+              question: q,
+              allowMultiple: Boolean(poll.allowMultiple),
+              options: opts.map((text) => ({
+                id: crypto.randomUUID().slice(0, 8),
+                text,
+                voterIds: []
+              }))
+            };
+          }
+        }
+
+        if (!channelId || (!cleanContent && cleanAttachments.length === 0 && !cleanPoll)) return;
 
         const nowDate = new Date();
         const nowTs = nowDate.getTime();
@@ -341,7 +363,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           pinned: false,
           reactions: [],
           attachments: cleanAttachments,
-          embeds: []
+          embeds: [],
+          poll: cleanPoll
         };
 
         saveMessage(newMsg);
@@ -566,6 +589,21 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           },
           new Set([targetUserId])
         );
+        break;
+      }
+
+      case 'POLL_VOTE': {
+        const { channelId, messageId, optionId } = action.payload ?? {};
+        if (!channelId || !messageId || !optionId) return;
+        const updated = togglePollVote(messageId, client.userId, optionId);
+        if (!updated) return;
+        broadcast({
+          type: 'MESSAGE_UPDATE',
+          payload: {
+            channelId,
+            message: updated
+          }
+        });
         break;
       }
 
