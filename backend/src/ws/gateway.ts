@@ -17,6 +17,7 @@ import {
   setMessagePinned,
   toggleMessageReaction,
   togglePollVote,
+  updateMessageCallInfo,
   updateMessageContent,
   updateMessageEmbeds
 } from '../db/index.js';
@@ -53,6 +54,10 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   const voiceByChannel = new Map<string, Map<string, VoiceParticipant>>();
   const userVoiceChannel = new Map<string, string>();
   const soundboardCooldown = new Map<string, number>();
+  const activeDmCalls = new Map<
+    string,
+    { messageId: string; callerId: string; callerName: string; startedAt: number; everAnswered: boolean }
+  >();
 
   function serializeVoiceStates(): Record<string, VoiceParticipant[]> {
     const out: Record<string, VoiceParticipant[]> = {};
@@ -62,13 +67,37 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     return out;
   }
 
+  function finalizeDmCall(dmId: string) {
+    const call = activeDmCalls.get(dmId);
+    if (!call) return;
+    activeDmCalls.delete(dmId);
+    const updated = updateMessageCallInfo(call.messageId, {
+      status: call.everAnswered ? 'ended' : 'missed',
+      startedAt: call.startedAt,
+      endedAt: Date.now(),
+      callerId: call.callerId,
+      callerName: call.callerName
+    });
+    if (updated) {
+      broadcast({
+        type: 'MESSAGE_UPDATE',
+        payload: { channelId: dmId, message: updated }
+      });
+    }
+  }
+
   function removeFromVoice(userId: string): boolean {
     const prevChannel = userVoiceChannel.get(userId);
     if (!prevChannel) return false;
     const chMap = voiceByChannel.get(prevChannel);
     if (chMap) {
       chMap.delete(userId);
-      if (chMap.size === 0) voiceByChannel.delete(prevChannel);
+      if (chMap.size === 0) {
+        voiceByChannel.delete(prevChannel);
+        if (activeDmCalls.has(prevChannel)) {
+          finalizeDmCall(prevChannel);
+        }
+      }
     }
     userVoiceChannel.delete(userId);
     return true;
@@ -552,6 +581,10 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           screen: false
         });
         userVoiceChannel.set(client.userId, channelId);
+        const existingCall = activeDmCalls.get(channelId);
+        if (existingCall && client.userId !== existingCall.callerId) {
+          existingCall.everAnswered = true;
+        }
         broadcastVoiceStates();
         break;
       }
@@ -616,6 +649,57 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
 
         const targets = new Set(dm.memberIds.filter((id) => id !== client.userId));
         if (targets.size === 0) return;
+
+        if (!activeDmCalls.has(dmId)) {
+          const nowDate = new Date();
+          const nowTs = nowDate.getTime();
+          const dd = nowDate.getDate().toString().padStart(2, '0');
+          const mm = (nowDate.getMonth() + 1).toString().padStart(2, '0');
+          const yyyy = nowDate.getFullYear();
+          const hh = nowDate.getHours().toString().padStart(2, '0');
+          const min = nowDate.getMinutes().toString().padStart(2, '0');
+          const msgId = `call-${nowTs}-${Math.random().toString(36).slice(2, 6)}`;
+          const callMsg: Message = {
+            id: msgId,
+            channelId: dmId,
+            authorId: client.userId,
+            content: '',
+            author: {
+              id: client.userId,
+              name: client.displayName,
+              color: '#4ade80',
+              avatarUrl: client.avatarUrl || undefined
+            },
+            timestamp: `${dd}.${mm}.${yyyy} ${hh}:${min}`,
+            createdAt: nowTs,
+            isGroupStart: true,
+            editedAt: null,
+            replyToId: null,
+            pinned: false,
+            reactions: [],
+            attachments: [],
+            embeds: [],
+            callInfo: {
+              status: 'active',
+              startedAt: nowTs,
+              endedAt: null,
+              callerId: client.userId,
+              callerName: client.displayName
+            }
+          };
+          saveMessage(callMsg);
+          activeDmCalls.set(dmId, {
+            messageId: msgId,
+            callerId: client.userId,
+            callerName: client.displayName,
+            startedAt: nowTs,
+            everAnswered: false
+          });
+          broadcast({
+            type: 'MESSAGE_CREATE',
+            payload: { channelId: dmId, message: callMsg }
+          });
+        }
 
         broadcastToUsers(
           {

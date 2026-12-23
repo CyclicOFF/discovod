@@ -206,6 +206,14 @@ export interface MessagePoll {
   allowMultiple?: boolean;
 }
 
+export interface MessageCallInfo {
+  status: 'active' | 'ended' | 'missed';
+  startedAt: number;
+  endedAt?: number | null;
+  callerId: string;
+  callerName: string;
+}
+
 export interface MessageRow {
   id: string;
   channel_id: string;
@@ -223,6 +231,7 @@ export interface MessageRow {
   attachments: string | null;
   embeds: string | null;
   poll?: string | null;
+  call_info?: string | null;
 }
 
 export interface Message {
@@ -248,6 +257,7 @@ export interface Message {
   attachments?: MessageAttachment[];
   embeds?: MessageEmbed[];
   poll?: MessagePoll | null;
+  callInfo?: MessageCallInfo | null;
 }
 
 export interface VoiceParticipant {

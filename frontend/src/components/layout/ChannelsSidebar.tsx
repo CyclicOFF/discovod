@@ -1200,7 +1200,10 @@ function UserPanel() {
     voicePingMs,
     servers,
     dms,
-    users
+    users,
+    setActiveServer,
+    setActiveChannel,
+    setActiveDm
   } = useAppStore();
   const displayName = currentUser?.displayName || currentUser?.username || 'User';
   const avatarLetter = displayName.charAt(0).toUpperCase();
@@ -1210,18 +1213,31 @@ function UserPanel() {
     ? 'Подключение...'
     : (currentUser?.customStatus || STATUS_LABELS[status] || 'В сети');
 
-  const voiceChannelName = (() => {
+  const voiceTarget = (() => {
     if (!activeVoiceChannelId) return null;
-    const ch = servers.flatMap((s) => s.channels).find((c) => c.id === activeVoiceChannelId);
-    if (ch) return ch.name;
+    for (const s of servers) {
+      const ch = s.channels.find((c) => c.id === activeVoiceChannelId);
+      if (ch) {
+        return {
+          label: `${ch.name} / ${s.name}`,
+          go: () => {
+            setActiveServer(s.id);
+            setActiveChannel(ch.id);
+          }
+        };
+      }
+    }
     const dm = dms.find((d) => d.id === activeVoiceChannelId);
     if (dm) {
-      if (dm.type === 'group') return dm.name || 'Групповой звонок';
       const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
       const other = users.find((u) => u.id === otherId) || dm.members?.find((m) => m.id === otherId);
-      return other?.displayName || 'Личный звонок';
+      const label = dm.type === 'group' ? (dm.name || 'Групповой звонок') : (other?.displayName || 'Личный звонок');
+      return {
+        label,
+        go: () => setActiveDm(dm.id)
+      };
     }
-    return 'Голосовой канал';
+    return { label: 'Голосовой канал', go: () => {} };
   })();
 
   const pingColor =
@@ -1237,7 +1253,12 @@ function UserPanel() {
     <div className="flex flex-col flex-shrink-0 bg-[#15161a] border-t border-white/[0.06]">
       {activeVoiceChannelId && (
         <div className="border-b border-white/[0.06] px-2.5 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => voiceTarget?.go()}
+            title="Перейти в окно звонка"
+            className="min-w-0 text-left flex-1 cursor-pointer group/voice"
+          >
             <div className={cn('text-xs font-bold leading-tight truncate flex items-center gap-1', pingColor)}>
               <Signal className="w-3.5 h-3.5 flex-shrink-0" />
               <span>Голосовая связь</span>
@@ -1245,8 +1266,10 @@ function UserPanel() {
                 <span className="text-[10px] font-medium opacity-90 tabular-nums">{voicePingMs} мс</span>
               )}
             </div>
-            <div className="text-[11px] text-discord-gray-400 truncate leading-tight">{voiceChannelName}</div>
-          </div>
+            <div className="text-[11px] text-discord-gray-400 group-hover/voice:text-gray-200 group-hover/voice:underline truncate leading-tight transition-colors">
+              {voiceTarget?.label}
+            </div>
+          </button>
           <div className="flex items-center gap-0.5 flex-shrink-0">
             <SoundboardPopover size="sm" align="up" />
             <button

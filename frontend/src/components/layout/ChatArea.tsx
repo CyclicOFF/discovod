@@ -9,10 +9,12 @@ import {
   HelpCircle,
   Loader2,
   Lock,
+  Maximize2,
   Menu,
   MessageSquare,
   MessageSquareReply,
   Mic,
+  Minimize2,
   MonitorOff,
   MonitorUp,
   Pencil,
@@ -127,6 +129,9 @@ export function ChatArea() {
   // Threads drawer
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [threadInput, setThreadInput] = useState('');
+
+  // Focused DM call video/screen share
+  const [focusedCallUserId, setFocusedCallUserId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -656,10 +661,13 @@ export function ChatArea() {
                 <button
                   type="button"
                   onClick={async () => {
+                    const ongoing = (voiceStates[activeDm.id] || []).length > 0;
                     await voiceManager.joinChannel(activeDm.id);
-                    socketClient.ringCall(activeDm.id, false);
+                    if (!ongoing) {
+                      socketClient.ringCall(activeDm.id, false);
+                    }
                   }}
-                  title="Начать голосовой звонок"
+                  title={(voiceStates[activeDm.id] || []).length > 0 ? 'Присоединиться к звонку' : 'Начать голосовой звонок'}
                   className="flex items-center hover:text-emerald-400 cursor-pointer transition-colors active:scale-95"
                 >
                   <PhoneCall className="w-5 h-5" />
@@ -667,8 +675,11 @@ export function ChatArea() {
                 <button
                   type="button"
                   onClick={async () => {
+                    const ongoing = (voiceStates[activeDm.id] || []).length > 0;
                     await voiceManager.joinChannel(activeDm.id);
-                    socketClient.ringCall(activeDm.id, true);
+                    if (!ongoing) {
+                      socketClient.ringCall(activeDm.id, true);
+                    }
                     if (!useAppStore.getState().isCameraOn) {
                       await voiceManager.toggleCamera();
                     }
@@ -836,8 +847,61 @@ export function ChatArea() {
         {isDm && activeDm && (voiceStates[activeDm.id] || []).length > 0 && (() => {
           const callParticipants = voiceStates[activeDm.id] || [];
           const inThisCall = activeVoiceChannelId === activeDm.id;
+          const focusedCallP = focusedCallUserId
+            ? callParticipants.find((p) => p.userId === focusedCallUserId)
+            : undefined;
+          const focusedStream =
+            focusedCallP && mediaVersion >= 0
+              ? voiceManager.getVideoStreamForUser(focusedCallP.userId)
+              : null;
+
+          const toggleFullscreen = (container: HTMLElement | null) => {
+            if (!container) return;
+            if (document.fullscreenElement) {
+              document.exitFullscreen().catch(() => {});
+            } else {
+              container.requestFullscreen?.().catch(() => {});
+            }
+          };
+
           return (
             <div className="bg-[#121317] border-b border-white/[0.06] px-4 py-3 flex flex-col gap-3 flex-shrink-0">
+              {focusedCallP && focusedStream && (
+                <div
+                  onDoubleClick={(e) => toggleFullscreen(e.currentTarget)}
+                  className="relative w-full max-w-4xl mx-auto h-[46vh] min-h-[220px] rounded-xl overflow-hidden bg-black border border-white/[0.1] group"
+                >
+                  <StreamVideo
+                    stream={focusedStream}
+                    muted={focusedCallP.userId === currentUser?.id}
+                    className={focusedCallP.screen ? 'object-contain' : 'object-cover'}
+                  />
+                  {focusedCallP.screen && (
+                    <span className="absolute top-2.5 left-2.5 px-1.5 py-0.5 rounded bg-red-600 text-[10px] font-bold uppercase text-white">
+                      LIVE
+                    </span>
+                  )}
+                  <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => toggleFullscreen(e.currentTarget.parentElement?.parentElement || null)}
+                      title="Во весь экран"
+                      className="p-1.5 rounded-md bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+                    >
+                      <Maximize2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFocusedCallUserId(null)}
+                      title="Свернуть"
+                      className="p-1.5 rounded-md bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+                    >
+                      <Minimize2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-center gap-3 flex-wrap">
                 {callParticipants.map((p) => {
                   const u = users.find((x) => x.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
@@ -845,15 +909,26 @@ export function ChatArea() {
                   const pAvatar = resolveAssetUrl(u?.avatarUrl);
                   const isSpeaking = Boolean(speakingUserIds[p.userId]);
                   const stream = mediaVersion >= 0 ? voiceManager.getVideoStreamForUser(p.userId) : null;
+                  const isFocused = focusedCallUserId === p.userId && Boolean(stream);
                   return (
                     <div
                       key={p.userId}
+                      onClick={() => {
+                        if (stream) setFocusedCallUserId((prev) => (prev === p.userId ? null : p.userId));
+                      }}
+                      onDoubleClick={(e) => {
+                        if (!stream) return;
+                        e.stopPropagation();
+                        toggleFullscreen(e.currentTarget);
+                      }}
                       className={cn(
-                        'relative rounded-xl overflow-hidden bg-[#1a1b1f] border-2 flex items-center justify-center transition-colors',
-                        stream ? 'w-56 aspect-video' : 'w-20 h-20 rounded-full',
+                        'relative overflow-hidden bg-[#1a1b1f] border-2 flex items-center justify-center transition-colors group',
+                        stream
+                          ? cn('w-56 aspect-video rounded-xl cursor-pointer', isFocused && 'ring-2 ring-discord-blue')
+                          : 'w-20 h-20 rounded-full',
                         isSpeaking ? 'border-emerald-500' : 'border-white/[0.08]'
                       )}
-                      title={pName}
+                      title={stream ? `${pName} (клик — развернуть, двойной клик — полный экран)` : pName}
                     >
                       {stream ? (
                         <StreamVideo stream={stream} muted={p.userId === currentUser?.id} />
@@ -862,10 +937,28 @@ export function ChatArea() {
                       ) : (
                         <span className="text-xl font-bold text-white">{pName.charAt(0).toUpperCase()}</span>
                       )}
+                      {stream && p.screen && (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
+                          LIVE
+                        </span>
+                      )}
                       {stream && (
-                        <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[90%]">
-                          {pName}
-                        </div>
+                        <>
+                          <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[70%]">
+                            {pName}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFullscreen(e.currentTarget.parentElement);
+                            }}
+                            title="Во весь экран"
+                            className="absolute bottom-1.5 right-1.5 p-1 rounded bg-black/65 hover:bg-black/85 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
                     </div>
                   );

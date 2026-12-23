@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BarChart2, Check, CornerUpLeft, Download, FileText, MessageSquare, Pencil, Pin, SmilePlus, Trash2, X } from 'lucide-react';
+import { BarChart2, Check, CornerUpLeft, Download, FileText, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, SmilePlus, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
+import { voiceManager } from '../../lib/webrtc';
 import { useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
 import { MarkdownContent } from './MarkdownContent';
@@ -57,7 +58,7 @@ export function MessageItem({
   onJumpToMessage,
   onContextMenu
 }: MessageProps) {
-  const { setUserPopout, users, servers, currentUser, fontSize, compactMode } = useAppStore();
+  const { setUserPopout, users, servers, currentUser, fontSize, compactMode, activeVoiceChannelId } = useAppStore();
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -142,6 +143,78 @@ export function MessageItem({
 
   const showHeader = Boolean(message.isGroupStart || message.replyToId);
   const reactions = message.reactions || [];
+
+  // System call log message (Discord style)
+  if (message.callInfo) {
+    const info = message.callInfo;
+    const isActive = info.status === 'active';
+    const isMissed = info.status === 'missed';
+    const inThisCall = Boolean(message.channelId && activeVoiceChannelId === message.channelId);
+
+    const formatDuration = (ms: number) => {
+      const totalSec = Math.max(1, Math.floor(ms / 1000));
+      const hours = Math.floor(totalSec / 3600);
+      const mins = Math.floor((totalSec % 3600) / 60);
+      const secs = totalSec % 60;
+      if (hours > 0) {
+        const word = hours === 1 ? 'час' : hours < 5 ? 'часа' : 'часов';
+        return `${hours} ${word}`;
+      }
+      if (mins > 0) {
+        const word = mins === 1 ? 'минуту' : mins < 5 ? 'минуты' : 'минут';
+        return `${mins} ${word}`;
+      }
+      return `${secs} сек.`;
+    };
+
+    const durationText = info.endedAt ? formatDuration(info.endedAt - info.startedAt) : '';
+
+    return (
+      <div
+        data-message-id={message.id}
+        className="flex items-center gap-3 px-4 py-2 my-1 hover:bg-black/10 transition-colors animate-message-in min-w-0"
+      >
+        <div className="w-[44px] flex justify-center flex-shrink-0">
+          {isMissed ? (
+            <PhoneMissed className="w-5 h-5 text-red-400" />
+          ) : (
+            <PhoneCall className={cn('w-5 h-5 text-emerald-400', isActive && 'animate-pulse')} />
+          )}
+        </div>
+        <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-sm min-w-0">
+          {isActive ? (
+            <>
+              <span className="font-semibold text-white">{info.callerName}</span>
+              <span className="text-discord-gray-300">начал(а) звонок.</span>
+              {!inThisCall && message.channelId && (
+                <button
+                  type="button"
+                  onClick={() => voiceManager.joinChannel(message.channelId!)}
+                  className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer transition-colors active:scale-95"
+                >
+                  Присоединиться
+                </button>
+              )}
+            </>
+          ) : isMissed ? (
+            <>
+              <span className="text-red-400 font-medium">Пропущенный звонок</span>
+              <span className="text-discord-gray-400">от</span>
+              <span className="font-semibold text-white">{info.callerName}</span>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-white">{info.callerName}</span>
+              <span className="text-discord-gray-300">
+                начал(а) звонок{durationText ? ` продолжительностью ${durationText}.` : '.'}
+              </span>
+            </>
+          )}
+          <span className="text-xs text-discord-gray-400">{message.timestamp}</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

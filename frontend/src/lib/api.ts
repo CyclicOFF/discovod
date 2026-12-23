@@ -148,6 +148,14 @@ export interface MessagePoll {
   allowMultiple?: boolean;
 }
 
+export interface MessageCallInfo {
+  status: 'active' | 'ended' | 'missed';
+  startedAt: number;
+  endedAt?: number | null;
+  callerId: string;
+  callerName: string;
+}
+
 export interface ServerFull {
   id: string;
   name: string;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Headphones,
+  Maximize2,
   Mic,
   MicOff,
   MonitorOff,
@@ -85,8 +86,18 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
       <div
         key={p.userId}
         onClick={() => setFocusedUserId((prev) => (prev === p.userId ? null : p.userId))}
+        onDoubleClick={(e) => {
+          if (!stream) return;
+          e.stopPropagation();
+          const el = e.currentTarget;
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          } else {
+            el.requestFullscreen?.().catch(() => {});
+          }
+        }}
         className={cn(
-          'rounded-xl relative flex flex-col items-center justify-center overflow-hidden border-2 transition-colors shadow-lg cursor-pointer select-none',
+          'rounded-xl relative flex flex-col items-center justify-center overflow-hidden border-2 transition-colors shadow-lg cursor-pointer select-none group',
           compact ? 'w-44 aspect-video flex-shrink-0' : 'aspect-video',
           isSpeaking ? 'border-green-500' : 'border-[#2b2d31]'
         )}
@@ -117,6 +128,26 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
           <span className="absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-red-600 text-[10px] font-bold uppercase text-white shadow">
             LIVE
           </span>
+        )}
+
+        {stream && (
+          <button
+            type="button"
+            title="Во весь экран"
+            onClick={(e) => {
+              e.stopPropagation();
+              const container = e.currentTarget.parentElement;
+              if (!container) return;
+              if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+              } else {
+                container.requestFullscreen?.().catch(() => {});
+              }
+            }}
+            className="absolute bottom-2 right-2 z-20 p-1.5 rounded-md bg-black/65 hover:bg-black/85 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
         )}
 
         <div className="absolute bottom-2 left-2 z-20 px-2 py-0.5 rounded bg-black/65 text-white text-xs font-medium flex items-center gap-1.5 max-w-[90%]">

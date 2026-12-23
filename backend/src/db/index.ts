@@ -4,6 +4,7 @@ import type {
   DmChannel,
   Message,
   MessageAttachment,
+  MessageCallInfo,
   MessageEmbed,
   MessageReaction,
   MessageRow,
@@ -200,6 +201,10 @@ if (!colSet.has('embeds')) {
 if (!colSet.has('poll')) {
   db.exec('ALTER TABLE messages ADD COLUMN poll TEXT;');
   console.log('[Database] Migrated messages table: added poll column');
+}
+if (!colSet.has('call_info')) {
+  db.exec('ALTER TABLE messages ADD COLUMN call_info TEXT;');
+  console.log('[Database] Migrated messages table: added call_info column');
 }
 
 // Custom emojis & stickers tables
@@ -562,7 +567,8 @@ export function rowToMessage(row: MessageRow, reactions: MessageReaction[] = [])
     reactions,
     attachments: safeParseJsonArray<MessageAttachment>(row.attachments),
     embeds: safeParseJsonArray<MessageEmbed>(row.embeds),
-    poll: row.poll ? (() => { try { return JSON.parse(row.poll); } catch { return null; } })() : null
+    poll: row.poll ? (() => { try { return JSON.parse(row.poll); } catch { return null; } })() : null,
+    callInfo: row.call_info ? (() => { try { return JSON.parse(row.call_info); } catch { return null; } })() : null
   };
 }
 
@@ -831,14 +837,19 @@ export function togglePollVote(messageId: string, userId: string, optionId: stri
   return getMessageFull(messageId);
 }
 
+export function updateMessageCallInfo(messageId: string, callInfo: MessageCallInfo): Message | null {
+  db.prepare('UPDATE messages SET call_info = ? WHERE id = ?').run(JSON.stringify(callInfo), messageId);
+  return getMessageFull(messageId);
+}
+
 export function saveMessage(msg: Message): void {
   db.prepare(`
     INSERT INTO messages (
       id, channel_id, author_id, author_name, author_color, author_avatar,
       content, timestamp, created_at, is_group_start, edited_at, reply_to_id, pinned,
-      attachments, embeds, poll
+      attachments, embeds, poll, call_info
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     msg.id,
     msg.channelId,
@@ -855,7 +866,8 @@ export function saveMessage(msg: Message): void {
     msg.pinned ? 1 : 0,
     msg.attachments && msg.attachments.length > 0 ? JSON.stringify(msg.attachments) : null,
     msg.embeds && msg.embeds.length > 0 ? JSON.stringify(msg.embeds) : null,
-    msg.poll ? JSON.stringify(msg.poll) : null
+    msg.poll ? JSON.stringify(msg.poll) : null,
+    msg.callInfo ? JSON.stringify(msg.callInfo) : null
   );
 }
 
