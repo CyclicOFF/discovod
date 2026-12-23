@@ -45,6 +45,16 @@ export interface VoiceParticipant {
   screen: boolean;
 }
 
+export interface IncomingCall {
+  dmId: string;
+  fromUserId: string;
+  fromName: string;
+  fromAvatarUrl: string | null;
+  withVideo: boolean;
+  dmName: string | null;
+  isGroup: boolean;
+}
+
 export interface AudioSettings {
   inputDeviceId: string;
   outputDeviceId: string;
@@ -264,6 +274,10 @@ interface AppState {
   setVoiceStates: (voiceStates: Record<string, VoiceParticipant[]>) => void;
   activeVoiceChannelId: string | null;
   setActiveVoiceChannelId: (channelId: string | null) => void;
+  voicePingMs: number | null;
+  setVoicePingMs: (ms: number | null) => void;
+  incomingCall: IncomingCall | null;
+  setIncomingCall: (call: IncomingCall | null) => void;
   speakingUserIds: Record<string, boolean>;
   setUserSpeaking: (userId: string, speaking: boolean) => void;
   userVolumes: Record<string, number>;
@@ -788,6 +802,10 @@ export const useAppStore = create<AppState>((set) => ({
   setVoiceStates: (voiceStates) => set({ voiceStates }),
   activeVoiceChannelId: null,
   setActiveVoiceChannelId: (channelId) => set({ activeVoiceChannelId: channelId }),
+  voicePingMs: null,
+  setVoicePingMs: (ms) => set({ voicePingMs: ms }),
+  incomingCall: null,
+  setIncomingCall: (call) => set({ incomingCall: call }),
   speakingUserIds: {},
   setUserSpeaking: (userId, speaking) =>
     set((state) => {

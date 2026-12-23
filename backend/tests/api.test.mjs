@@ -330,6 +330,16 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.ok(listBody.dms.some((d) => d.id === createBody.dm.id));
   });
 
+  test('GET /api/voice/ice-servers returns STUN configuration', async () => {
+    const res = await fetch(`${baseUrl}/api/voice/ice-servers`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(Array.isArray(body.iceServers));
+    assert.ok(body.iceServers.some((s) => String(s.urls).startsWith('stun:')));
+  });
+
   test('WebSocket rejects missing token with 4001', async () => {
     const closeCode = await new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);

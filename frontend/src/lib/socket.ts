@@ -1,7 +1,7 @@
 import { useAppStore } from '../store/useAppStore';
 import type { Message, VoiceParticipant } from '../store/useAppStore';
 import type { DmChannel, MessageAttachment, ServerFull, UserPublic, UserStatus } from './api';
-import { playNotificationSound, showDesktopNotification } from './sound';
+import { playNotificationSound, showDesktopNotification, startRingtone, stopRingtone } from './sound';
 
 export interface WebRtcSignalPayload {
   type: 'offer' | 'answer' | 'ice';
@@ -32,7 +32,20 @@ export type ServerEvent =
   | { type: 'MESSAGE_UPDATE'; payload: { channelId: string; message: Message } }
   | { type: 'MESSAGE_DELETE'; payload: { channelId: string; messageId: string } }
   | { type: 'TYPING_START'; payload: { channelId: string; userId: string; displayName: string } }
-  | { type: 'PRESENCE_UPDATE'; payload: { userId: string; status: UserStatus } };
+  | { type: 'PRESENCE_UPDATE'; payload: { userId: string; status: UserStatus } }
+  | {
+      type: 'CALL_INCOMING';
+      payload: {
+        dmId: string;
+        fromUserId: string;
+        fromName: string;
+        fromAvatarUrl: string | null;
+        withVideo: boolean;
+        dmName: string | null;
+        isGroup: boolean;
+      };
+    }
+  | { type: 'CALL_DECLINED'; payload: { dmId: string; userId: string } };
 
 type VoiceSyncHandler = (voiceStates: Record<string, VoiceParticipant[]>) => void;
 type SignalHandler = (fromUserId: string, channelId: string, signal: WebRtcSignalPayload) => void;
@@ -185,6 +198,23 @@ class SocketClient {
       case 'WEBRTC_SIGNAL':
         this.signalHandler?.(event.payload.fromUserId, event.payload.channelId, event.payload.signal);
         break;
+
+      case 'CALL_INCOMING': {
+        const call = event.payload;
+        if (store.activeVoiceChannelId !== call.dmId && store.currentUser?.status !== 'dnd') {
+          store.setIncomingCall(call);
+          startRingtone();
+        }
+        break;
+      }
+
+      case 'CALL_DECLINED': {
+        if (store.incomingCall?.dmId === event.payload.dmId) {
+          store.setIncomingCall(null);
+          stopRingtone();
+        }
+        break;
+      }
 
       case 'USER_UPDATE':
         store.upsertUser(event.payload.user);
@@ -354,6 +384,24 @@ class SocketClient {
       this.ws.send(JSON.stringify({
         action: 'WEBRTC_SIGNAL',
         payload: { targetUserId, channelId, signal }
+      }));
+    }
+  }
+
+  ringCall(dmId: string, withVideo = false) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'CALL_RING',
+        payload: { dmId, withVideo }
+      }));
+    }
+  }
+
+  declineCall(dmId: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'CALL_DECLINE',
+        payload: { dmId }
       }));
     }
   }

@@ -586,6 +586,10 @@ export const api = {
     return request<{ dms: DmChannel[] }>('/dms');
   },
 
+  getIceServers() {
+    return request<{ iceServers: RTCIceServer[] }>('/voice/ice-servers');
+  },
+
   openDirectDm(targetUserId: string) {
     return request<{ dm: DmChannel }>('/dms/direct', {
       method: 'POST',

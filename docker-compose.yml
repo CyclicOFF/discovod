@@ -8,6 +8,8 @@ services:
       PORT: 8080
       DB_PATH: /data/db/discovod.db
       UPLOADS_DIR: /data/uploads
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
       # Задай свой длинный секретный ключ перед выкладкой:
       # JWT_SECRET: "change-me-to-a-long-random-string"
     volumes:

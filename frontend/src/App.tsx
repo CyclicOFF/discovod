@@ -9,6 +9,7 @@ import { CreateServerModal } from './components/modals/CreateServerModal';
 import { ServerSettingsModal } from './components/modals/ServerSettingsModal';
 import { QuickSwitcherModal } from './components/modals/QuickSwitcherModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
+import { IncomingCallOverlay } from './components/voice/IncomingCallOverlay';
 import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { socketClient } from './lib/socket';
@@ -90,6 +91,7 @@ function App() {
       <ServerSettingsModal />
       <QuickSwitcherModal />
       <ShortcutsModal />
+      <IncomingCallOverlay />
       <VoicePipOverlay />
     </div>
   );

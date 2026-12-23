@@ -11,6 +11,7 @@ import { createDmsRouter } from './routes/dms.js';
 import { invitesRouter } from './routes/invites.js';
 import { createServersRouter } from './routes/servers.js';
 import { createUsersRouter } from './routes/users.js';
+import { voiceRouter } from './routes/voice.js';
 import { attachWebSocketGateway } from './ws/gateway.js';
 
 const app = express();
@@ -53,6 +54,7 @@ app.use('/api/users', createUsersRouter(gateway));
 app.use('/api/servers', createServersRouter(gateway));
 app.use('/api/dms', createDmsRouter(gateway));
 app.use('/api/channels', channelsRouter);
+app.use('/api/voice', voiceRouter);
 
 app.get('/api/messages', requireAuth, (_req, res) => {
   const messages = getAllMessagesGrouped();

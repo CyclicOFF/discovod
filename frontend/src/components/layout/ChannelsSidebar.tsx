@@ -13,6 +13,7 @@ import {
   PhoneOff,
   Plus,
   Settings,
+  Signal,
   Trash2,
   UserPlus,
   Users,
@@ -1195,7 +1196,10 @@ function UserPanel() {
     isConnected,
     currentUser,
     activeVoiceChannelId,
-    servers
+    voicePingMs,
+    servers,
+    dms,
+    users
   } = useAppStore();
   const displayName = currentUser?.displayName || currentUser?.username || 'User';
   const avatarLetter = displayName.charAt(0).toUpperCase();
@@ -1205,16 +1209,41 @@ function UserPanel() {
     ? 'Подключение...'
     : (currentUser?.customStatus || STATUS_LABELS[status] || 'В сети');
 
-  const voiceChannelName = activeVoiceChannelId
-    ? servers.flatMap((s) => s.channels).find((c) => c.id === activeVoiceChannelId)?.name || 'Голосовой канал'
-    : null;
+  const voiceChannelName = (() => {
+    if (!activeVoiceChannelId) return null;
+    const ch = servers.flatMap((s) => s.channels).find((c) => c.id === activeVoiceChannelId);
+    if (ch) return ch.name;
+    const dm = dms.find((d) => d.id === activeVoiceChannelId);
+    if (dm) {
+      if (dm.type === 'group') return dm.name || 'Групповой звонок';
+      const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
+      const other = users.find((u) => u.id === otherId) || dm.members?.find((m) => m.id === otherId);
+      return other?.displayName || 'Личный звонок';
+    }
+    return 'Голосовой канал';
+  })();
+
+  const pingColor =
+    voicePingMs === null
+      ? 'text-emerald-400'
+      : voicePingMs < 80
+        ? 'text-emerald-400'
+        : voicePingMs < 180
+          ? 'text-amber-400'
+          : 'text-red-400';
 
   return (
     <div className="flex flex-col flex-shrink-0 bg-[#15161a] border-t border-white/[0.06]">
       {activeVoiceChannelId && (
         <div className="border-b border-white/[0.06] px-2.5 py-2 flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-xs font-bold text-emerald-400 leading-tight truncate">Голосовая связь подключена</div>
+            <div className={cn('text-xs font-bold leading-tight truncate flex items-center gap-1', pingColor)}>
+              <Signal className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>Голосовая связь</span>
+              {voicePingMs !== null && (
+                <span className="text-[10px] font-medium opacity-90 tabular-nums">{voicePingMs} мс</span>
+              )}
+            </div>
             <div className="text-[11px] text-discord-gray-400 truncate leading-tight">{voiceChannelName}</div>
           </div>
           <button

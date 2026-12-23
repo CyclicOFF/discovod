@@ -130,3 +130,25 @@ export function showDesktopNotification(title: string, body: string, onClick?: (
     // ignore
   }
 }
+
+let ringtoneTimer: ReturnType<typeof setInterval> | null = null;
+
+function playRingBurst() {
+  playTone(523.25, 659.25, 0.35, 'sine', 0.11);
+  setTimeout(() => {
+    playTone(587.33, 783.99, 0.35, 'sine', 0.09);
+  }, 420);
+}
+
+export function startRingtone() {
+  if (ringtoneTimer) return;
+  playRingBurst();
+  ringtoneTimer = setInterval(playRingBurst, 2200);
+}
+
+export function stopRingtone() {
+  if (ringtoneTimer) {
+    clearInterval(ringtoneTimer);
+    ringtoneTimer = null;
+  }
+}

@@ -319,6 +319,19 @@ export type ClientAction =
         channelId: string;
         signal: WebRtcSignalPayload;
       };
+    }
+  | {
+      action: 'CALL_RING';
+      payload: {
+        dmId: string;
+        withVideo?: boolean;
+      };
+    }
+  | {
+      action: 'CALL_DECLINE';
+      payload: {
+        dmId: string;
+      };
     };
 
 export type ServerEvent =
@@ -411,5 +424,24 @@ export type ServerEvent =
       payload: {
         userId: string;
         status: UserStatus;
+      };
+    }
+  | {
+      type: 'CALL_INCOMING';
+      payload: {
+        dmId: string;
+        fromUserId: string;
+        fromName: string;
+        fromAvatarUrl: string | null;
+        withVideo: boolean;
+        dmName: string | null;
+        isGroup: boolean;
+      };
+    }
+  | {
+      type: 'CALL_DECLINED';
+      payload: {
+        dmId: string;
+        userId: string;
       };
     };

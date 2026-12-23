@@ -9,7 +9,11 @@ import {
   Loader2,
   Lock,
   MessageSquareReply,
+  MonitorOff,
+  MonitorUp,
   Pencil,
+  PhoneCall,
+  PhoneOff,
   Pin,
   Plus,
   Search,
@@ -18,19 +22,22 @@ import {
   Trash2,
   Upload,
   Users,
+  Video,
+  VideoOff,
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerSticker } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
 import { cn } from '../../lib/utils';
+import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
 import { DateDivider } from '../chat/DateDivider';
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { MessageItem } from '../chat/MessageItem';
 import { HomeUsersView } from '../home/HomeUsersView';
-import { VoiceRoomView } from '../voice/VoiceRoomView';
+import { StreamVideo, VoiceRoomView } from '../voice/VoiceRoomView';
 
 export function ChatArea() {
   const {
@@ -55,7 +62,13 @@ export function ChatArea() {
     toggleMembersSidebar,
     mutedChannels,
     toggleMuteChannel,
-    setHelpModalOpen
+    setHelpModalOpen,
+    voiceStates,
+    activeVoiceChannelId,
+    speakingUserIds,
+    isCameraOn,
+    isScreenSharing,
+    mediaVersion
   } = useAppStore();
 
   const [inputValue, setInputValue] = useState('');
@@ -504,6 +517,35 @@ export function ChatArea() {
           </div>
 
           <div className="flex items-center gap-2.5 text-discord-gray-400 flex-shrink-0">
+            {isDm && activeDm && (
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await voiceManager.joinChannel(activeDm.id);
+                    socketClient.ringCall(activeDm.id, false);
+                  }}
+                  title="Начать голосовой звонок"
+                  className="flex items-center hover:text-emerald-400 cursor-pointer transition-colors active:scale-95"
+                >
+                  <PhoneCall className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await voiceManager.joinChannel(activeDm.id);
+                    socketClient.ringCall(activeDm.id, true);
+                    if (!useAppStore.getState().isCameraOn) {
+                      await voiceManager.toggleCamera();
+                    }
+                  }}
+                  title="Начать видеозвонок"
+                  className="flex items-center hover:text-emerald-400 cursor-pointer transition-colors active:scale-95"
+                >
+                  <Video className="w-5 h-5" />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => activeChannelId && toggleMuteChannel(activeChannelId)}
@@ -649,6 +691,98 @@ export function ChatArea() {
             </button>
           </div>
         </div>
+
+        {/* Active DM Call Panel */}
+        {isDm && activeDm && (voiceStates[activeDm.id] || []).length > 0 && (() => {
+          const callParticipants = voiceStates[activeDm.id] || [];
+          const inThisCall = activeVoiceChannelId === activeDm.id;
+          return (
+            <div className="bg-[#121317] border-b border-white/[0.06] px-4 py-3 flex flex-col gap-3 flex-shrink-0">
+              <div className="flex items-center justify-center gap-3 flex-wrap">
+                {callParticipants.map((p) => {
+                  const u = users.find((x) => x.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
+                  const pName = u?.displayName || 'Участник';
+                  const pAvatar = resolveAssetUrl(u?.avatarUrl);
+                  const isSpeaking = Boolean(speakingUserIds[p.userId]);
+                  const stream = mediaVersion >= 0 ? voiceManager.getVideoStreamForUser(p.userId) : null;
+                  return (
+                    <div
+                      key={p.userId}
+                      className={cn(
+                        'relative rounded-xl overflow-hidden bg-[#1a1b1f] border-2 flex items-center justify-center transition-colors',
+                        stream ? 'w-56 aspect-video' : 'w-20 h-20 rounded-full',
+                        isSpeaking ? 'border-emerald-500' : 'border-white/[0.08]'
+                      )}
+                      title={pName}
+                    >
+                      {stream ? (
+                        <StreamVideo stream={stream} muted={p.userId === currentUser?.id} />
+                      ) : pAvatar ? (
+                        <img src={pAvatar} alt={pName} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-xl font-bold text-white">{pName.charAt(0).toUpperCase()}</span>
+                      )}
+                      {stream && (
+                        <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[90%]">
+                          {pName}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                {inThisCall ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => voiceManager.toggleCamera()}
+                      title={isCameraOn ? 'Выключить камеру' : 'Включить камеру'}
+                      className={cn(
+                        'w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-all active:scale-95',
+                        isCameraOn ? 'bg-white text-black' : 'bg-[#222328] text-gray-200 hover:bg-[#353740]'
+                      )}
+                    >
+                      {isCameraOn ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isScreenSharing
+                          ? voiceManager.stopScreenShare()
+                          : voiceManager.startScreenShare({ resolution: '1080p', fps: 30 })
+                      }
+                      title={isScreenSharing ? 'Остановить трансляцию экрана' : 'Демонстрация экрана'}
+                      className={cn(
+                        'w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-all active:scale-95',
+                        isScreenSharing ? 'bg-discord-blue text-white' : 'bg-[#222328] text-gray-200 hover:bg-[#353740]'
+                      )}
+                    >
+                      {isScreenSharing ? <MonitorOff className="w-4 h-4" /> : <MonitorUp className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => voiceManager.leaveChannel()}
+                      title="Завершить звонок"
+                      className="w-10 h-10 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer transition-all active:scale-95"
+                    >
+                      <PhoneOff className="w-4 h-4" />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => voiceManager.joinChannel(activeDm.id)}
+                    className="px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold cursor-pointer transition-all active:scale-95 flex items-center gap-1.5"
+                  >
+                    <PhoneCall className="w-4 h-4" />
+                    Присоединиться к звонку
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto flex flex-col pt-4 scrollbar-thin">

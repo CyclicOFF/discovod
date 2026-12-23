@@ -569,6 +569,55 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         break;
       }
 
+      case 'CALL_RING': {
+        const { dmId, withVideo } = action.payload ?? {};
+        if (!dmId || typeof dmId !== 'string') return;
+        const dm = getDmChannel(dmId);
+        if (!dm || !dm.memberIds.includes(client.userId)) return;
+
+        const targets = new Set(dm.memberIds.filter((id) => id !== client.userId));
+        if (targets.size === 0) return;
+
+        broadcastToUsers(
+          {
+            type: 'CALL_INCOMING',
+            payload: {
+              dmId,
+              fromUserId: client.userId,
+              fromName: client.displayName,
+              fromAvatarUrl: client.avatarUrl,
+              withVideo: Boolean(withVideo),
+              dmName: dm.name,
+              isGroup: dm.type === 'group'
+            }
+          },
+          targets
+        );
+        break;
+      }
+
+      case 'CALL_DECLINE': {
+        const { dmId } = action.payload ?? {};
+        if (!dmId || typeof dmId !== 'string') return;
+        const dm = getDmChannel(dmId);
+        if (!dm || !dm.memberIds.includes(client.userId)) return;
+
+        const targets = new Set(dm.memberIds.filter((id) => id !== client.userId));
+        if (targets.size === 0) return;
+
+        broadcastToUsers(
+          {
+            type: 'CALL_DECLINED',
+            payload: {
+              dmId,
+              userId: client.userId
+            }
+          },
+          targets
+        );
+        break;
+      }
+
       default:
         console.warn('[WS] Unhandled action:', action);
     }

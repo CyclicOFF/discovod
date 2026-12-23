@@ -1,8 +1,9 @@
 import { useAppStore } from '../store/useAppStore';
 import type { VoiceParticipant } from '../store/useAppStore';
+import { api } from './api';
 import { socketClient } from './socket';
 import type { WebRtcSignalPayload } from './socket';
-import { playVoiceJoinSound, playVoiceLeaveSound } from './sound';
+import { playVoiceJoinSound, playVoiceLeaveSound, stopRingtone } from './sound';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -41,6 +42,9 @@ class VoiceManager {
   private localAnalyser: AnalyserNode | null = null;
   private peers = new Map<string, PeerEntry>();
   private meterInterval: ReturnType<typeof setInterval> | null = null;
+  private statsInterval: ReturnType<typeof setInterval> | null = null;
+  private cachedIceServers: RTCIceServer[] | null = null;
+  private cachedIceAt = 0;
   private pttActive = false;
 
   constructor() {
@@ -93,9 +97,34 @@ class VoiceManager {
     }
   }
 
+  private async ensureIceServers(): Promise<RTCIceServer[]> {
+    const now = Date.now();
+    if (this.cachedIceServers && now - this.cachedIceAt < 10 * 60 * 1000) {
+      return this.cachedIceServers;
+    }
+    try {
+      const res = await api.getIceServers();
+      if (Array.isArray(res.iceServers) && res.iceServers.length > 0) {
+        this.cachedIceServers = res.iceServers;
+        this.cachedIceAt = now;
+        return res.iceServers;
+      }
+    } catch {
+      // Fallback to static config
+    }
+    return ICE_SERVERS;
+  }
+
   async joinChannel(channelId: string) {
     const store = useAppStore.getState();
     if (store.activeVoiceChannelId === channelId) return;
+
+    stopRingtone();
+    if (store.incomingCall?.dmId === channelId) {
+      store.setIncomingCall(null);
+    }
+
+    await this.ensureIceServers();
 
     if (store.activeVoiceChannelId) {
       this.cleanupMediaAndPeers();
@@ -150,6 +179,7 @@ class VoiceManager {
     }
 
     store.setActiveVoiceChannelId(null);
+    store.setVoicePingMs(null);
     store.setLocalMediaState({ isCameraOn: false, isScreenSharing: false });
     socketClient.leaveVoice();
     playVoiceLeaveSound();
@@ -365,7 +395,9 @@ class VoiceManager {
   }
 
   private createPeerConnection(peerUserId: string, channelId: string): PeerEntry {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection({
+      iceServers: this.cachedIceServers || RTC_CONFIG.iceServers
+    });
     const audioEl = document.createElement('audio');
     audioEl.autoplay = true;
     (audioEl as any).playsInline = true;
@@ -541,12 +573,43 @@ class VoiceManager {
         store.setUserSpeaking(peerId, avg > 12);
       }
     }, 90);
+
+    if (!this.statsInterval) {
+      this.statsInterval = setInterval(async () => {
+        const store = useAppStore.getState();
+        if (this.peers.size === 0) {
+          store.setVoicePingMs(null);
+          return;
+        }
+        const rtts: number[] = [];
+        for (const entry of this.peers.values()) {
+          try {
+            const report = await entry.pc.getStats();
+            report.forEach((stat: any) => {
+              if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && typeof stat.currentRoundTripTime === 'number') {
+                rtts.push(stat.currentRoundTripTime * 1000);
+              }
+            });
+          } catch {
+            // ignore
+          }
+        }
+        if (rtts.length > 0) {
+          const avg = Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length);
+          store.setVoicePingMs(avg);
+        }
+      }, 3000);
+    }
   }
 
   private stopMeters() {
     if (this.meterInterval) {
       clearInterval(this.meterInterval);
       this.meterInterval = null;
+    }
+    if (this.statsInterval) {
+      clearInterval(this.statsInterval);
+      this.statsInterval = null;
     }
   }
 }
