@@ -25,7 +25,9 @@ function App() {
     toggleMute,
     toggleDeafen,
     isQuickSwitcherOpen,
-    setQuickSwitcherOpen
+    setQuickSwitcherOpen,
+    mobileNavOpen,
+    setMobileNavOpen
   } = useAppStore();
 
   useEffect(() => {
@@ -64,7 +66,7 @@ function App() {
 
   if (authLoading) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen w-full bg-discord-gray-600 text-gray-200 select-none">
+      <div className="flex flex-col items-center justify-center h-[100dvh] w-full bg-discord-gray-600 text-gray-200 select-none">
         <div className="w-16 h-16 rounded-[20px] bg-discord-blue flex items-center justify-center text-white font-bold text-3xl animate-pulse mb-4 shadow-lg">
           Д
         </div>
@@ -78,9 +80,25 @@ function App() {
   }
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans">
-      <ServersSidebar />
-      <ChannelsSidebar />
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans relative">
+      {/* Mobile Left Drawer Backdrop */}
+      {mobileNavOpen && (
+        <div
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-[1px] md:hidden animate-backdrop-in"
+        />
+      )}
+
+      {/* Left Navigation (static on md+, slide-out drawer on mobile) */}
+      <div
+        className={`fixed inset-y-0 left-0 z-[140] flex transition-transform duration-200 ease-out md:static md:translate-x-0 md:z-auto flex-shrink-0 ${
+          mobileNavOpen ? 'translate-x-0 shadow-[0_0_40px_rgba(0,0,0,0.75)]' : '-translate-x-full'
+        }`}
+      >
+        <ServersSidebar />
+        <ChannelsSidebar />
+      </div>
+
       <ChatArea />
       <MembersSidebar />
 

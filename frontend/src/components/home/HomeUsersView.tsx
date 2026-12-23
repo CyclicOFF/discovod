@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageCircle, Search, Users } from 'lucide-react';
+import { Menu, MessageCircle, Search, Users } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { UserPublic } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -7,7 +7,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 
 export function HomeUsersView() {
-  const { users, currentUser, upsertDm, setActiveDm, setUserPopout } = useAppStore();
+  const { users, currentUser, upsertDm, setActiveDm, setUserPopout, setMobileNavOpen } = useAppStore();
   const [filter, setFilter] = useState<'online' | 'all'>('online');
   const [search, setSearch] = useState('');
 
@@ -33,10 +33,18 @@ export function HomeUsersView() {
   return (
     <div className="flex-1 flex flex-col bg-discord-gray-600 min-w-0">
       {/* Header */}
-      <div className="h-12 border-b border-discord-gray-900/50 flex items-center px-4 gap-4 flex-shrink-0 shadow-sm">
-        <div className="flex items-center gap-2 font-bold text-white pr-4 border-r border-discord-gray-500/40">
+      <div className="h-12 border-b border-white/[0.06] flex items-center px-3 md:px-4 gap-3 flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          aria-label="Открыть меню"
+          className="md:hidden text-discord-gray-300 hover:text-white cursor-pointer flex-shrink-0 p-1"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <div className="flex items-center gap-2 font-bold text-white pr-3 border-r border-white/[0.08] flex-shrink-0">
           <Users className="w-5 h-5 text-discord-gray-400" />
-          <span>Пользователи</span>
+          <span className="hidden sm:inline">Пользователи</span>
         </div>
         <button
           type="button"

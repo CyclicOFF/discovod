@@ -69,7 +69,17 @@ function MemberRow({
 }
 
 export function MembersSidebar() {
-  const { activeServerId, servers, setUserPopout, users, currentUser, upsertServer, showMembersSidebar } = useAppStore();
+  const {
+    activeServerId,
+    servers,
+    setUserPopout,
+    users,
+    currentUser,
+    upsertServer,
+    showMembersSidebar,
+    mobileMembersOpen,
+    setMobileMembersOpen
+  } = useAppStore();
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; userId: string; rect: DOMRect } | null>(null);
 
   useEffect(() => {
@@ -86,7 +96,7 @@ export function MembersSidebar() {
     };
   }, [contextMenu]);
 
-  if (activeServerId === 'home' || !showMembersSidebar) return null;
+  if (activeServerId === 'home' || (!showMembersSidebar && !mobileMembersOpen)) return null;
 
   const activeServer = servers.find((s) => s.id === activeServerId);
   if (!activeServer) return null;
@@ -199,7 +209,21 @@ export function MembersSidebar() {
   };
 
   return (
-    <div className="w-[240px] bg-discord-gray-700 border-l border-white/[0.04] flex-shrink-0 hidden lg:flex flex-col relative">
+    <>
+      {mobileMembersOpen && (
+        <div
+          onClick={() => setMobileMembersOpen(false)}
+          className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-[1px] lg:hidden animate-backdrop-in"
+        />
+      )}
+      <div
+        className={cn(
+          'w-[240px] bg-discord-gray-700 border-l border-white/[0.04] flex-shrink-0 flex flex-col',
+          mobileMembersOpen
+            ? 'fixed inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none'
+            : 'hidden lg:flex relative'
+        )}
+      >
       <div className="p-4 pt-6 flex-1 overflow-y-auto scrollbar-thin">
         {groups.map((group) => (
           <div key={group.category} className="mb-6">
@@ -315,5 +339,6 @@ export function MembersSidebar() {
         </div>
       )}
     </div>
+    </>
   );
 }

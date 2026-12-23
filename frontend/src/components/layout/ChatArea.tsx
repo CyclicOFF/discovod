@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Loader2,
   Lock,
+  Menu,
   MessageSquare,
   MessageSquareReply,
   Mic,
@@ -64,6 +65,9 @@ export function ChatArea() {
     pruneTypingUsers,
     showMembersSidebar,
     toggleMembersSidebar,
+    mobileMembersOpen,
+    setMobileMembersOpen,
+    setMobileNavOpen,
     mutedChannels,
     toggleMuteChannel,
     setHelpModalOpen,
@@ -617,8 +621,16 @@ export function ChatArea() {
       )}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Header */}
-        <div className="h-12 border-b border-white/[0.06] flex items-center justify-between px-4 flex-shrink-0 z-10 bg-discord-gray-600 relative gap-3 min-w-0">
+        <div className="h-12 border-b border-white/[0.06] flex items-center justify-between px-3 md:px-4 flex-shrink-0 z-10 bg-discord-gray-600 relative gap-2 md:gap-3 min-w-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Открыть меню серверов и каналов"
+              className="md:hidden text-discord-gray-300 hover:text-white cursor-pointer flex-shrink-0 p-1"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
             {currentChannel?.isPrivate ? (
               <Lock className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
             ) : (
@@ -739,18 +751,24 @@ export function ChatArea() {
             {!isDm && (
               <button
                 type="button"
-                onClick={toggleMembersSidebar}
+                onClick={() => {
+                  if (window.innerWidth < 1024) {
+                    setMobileMembersOpen(!mobileMembersOpen);
+                  } else {
+                    toggleMembersSidebar();
+                  }
+                }}
                 title={showMembersSidebar ? 'Скрыть список участников' : 'Показать список участников'}
                 className={cn(
-                  'hidden lg:flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
-                  showMembersSidebar && 'text-white'
+                  'flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
+                  (showMembersSidebar || mobileMembersOpen) && 'text-white'
                 )}
               >
                 <Users className="w-5 h-5" />
               </button>
             )}
 
-            <form onSubmit={handleSearchSubmit} className="relative">
+            <form onSubmit={handleSearchSubmit} className="relative hidden sm:block">
               {!isDm && (
                 <>
                   <input

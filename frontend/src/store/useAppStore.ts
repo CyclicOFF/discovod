@@ -235,6 +235,11 @@ interface AppState {
   showMembersSidebar: boolean;
   toggleMembersSidebar: () => void;
 
+  mobileNavOpen: boolean;
+  setMobileNavOpen: (open: boolean) => void;
+  mobileMembersOpen: boolean;
+  setMobileMembersOpen: (open: boolean) => void;
+
   mutedChannels: Record<string, boolean>;
   mutedServers: Record<string, boolean>;
   toggleMuteChannel: (channelId: string) => void;
@@ -490,6 +495,7 @@ export const useAppStore = create<AppState>((set) => ({
           activeServerId: 'home',
           activeDmId: dmId,
           activeChannelId: dmId,
+          mobileNavOpen: false,
           readStates: { ...state.readStates, [dmId]: Date.now() }
         };
       }
@@ -537,6 +543,11 @@ export const useAppStore = create<AppState>((set) => ({
       });
       return { showMembersSidebar: next };
     }),
+
+  mobileNavOpen: false,
+  setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
+  mobileMembersOpen: false,
+  setMobileMembersOpen: (open) => set({ mobileMembersOpen: open }),
 
   mutedChannels: initialUx.mutedChannels,
   mutedServers: initialUx.mutedServers,
@@ -616,6 +627,7 @@ export const useAppStore = create<AppState>((set) => ({
       api.markChannelRead(id).catch(() => {});
       return {
         activeChannelId: id,
+        mobileNavOpen: false,
         readStates: { ...state.readStates, [id]: Date.now() }
       };
     }),
