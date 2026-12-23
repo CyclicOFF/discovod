@@ -49,7 +49,7 @@ function App() {
 
   if (authLoading) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen w-full bg-[#313338] text-gray-200 select-none">
+      <div className="flex flex-col items-center justify-center h-screen w-full bg-discord-gray-600 text-gray-200 select-none">
         <div className="w-16 h-16 rounded-[20px] bg-discord-blue flex items-center justify-center text-white font-bold text-3xl animate-pulse mb-4 shadow-lg">
           Д
         </div>
@@ -63,7 +63,7 @@ function App() {
   }
 
   return (
-    <div className="flex h-screen w-full bg-discord-gray-600 text-gray-100 font-sans">
+    <div className="flex h-screen w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans">
       <ServersSidebar />
       <ChannelsSidebar />
       <ChatArea />

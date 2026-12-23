@@ -451,8 +451,8 @@ export const useAppStore = create<AppState>((set) => ({
       return next;
     }),
 
-  activeServerId: 'server-1',
-  activeChannelId: 'general',
+  activeServerId: 'home',
+  activeChannelId: null,
   isSettingsOpen: false,
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
 

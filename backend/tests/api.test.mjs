@@ -139,6 +139,13 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
 
     adminToken = body.token;
     adminUser = body.user;
+
+    const initialServersRes = await fetch(`${baseUrl}/api/servers`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(initialServersRes.status, 200);
+    const initialServersBody = await initialServersRes.json();
+    assert.deepEqual(initialServersBody.servers, []);
   });
 
   test('Login rejects wrong password and accepts valid credentials', async () => {
@@ -276,6 +283,8 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(createRes.status, 201);
     const createBody = await createRes.json();
     assert.ok(createBody.dm?.id);
+    assert.ok(Array.isArray(createBody.dm.members));
+    assert.ok(createBody.dm.members.some((m) => m.id === secondUser.id && m.displayName === 'Friend One'));
 
     const listRes = await fetch(`${baseUrl}/api/dms`, {
       headers: { Authorization: `Bearer ${adminToken}` }

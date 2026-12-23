@@ -49,12 +49,12 @@ export function CreateServerModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
       onClick={() => setCreateServerOpen(false)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] bg-[#313338] rounded-lg shadow-2xl border border-discord-gray-700/50 overflow-hidden"
+        className="w-full max-w-[440px] bg-[#222328] rounded-xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] border border-white/[0.08] overflow-hidden animate-modal-in"
       >
         <div className="p-6 pb-4 relative text-center">
           <button

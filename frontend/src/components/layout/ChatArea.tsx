@@ -152,13 +152,24 @@ export function ChatArea() {
   }
 
   const isDm = Boolean(activeDm);
-  const otherDmUser = activeDm && activeDm.type === 'direct'
-    ? users.find((u) => u.id === activeDm.memberIds.find((id) => id !== currentUser?.id))
+  const otherDmId = activeDm && activeDm.type === 'direct'
+    ? activeDm.memberIds.find((id) => id !== currentUser?.id)
+    : undefined;
+  const otherDmUser = otherDmId
+    ? users.find((u) => u.id === otherDmId) || activeDm?.members?.find((m) => m.id === otherDmId)
     : undefined;
 
   const channelName = activeDm
     ? (activeDm.type === 'group'
-        ? (activeDm.name || activeDm.memberIds.filter((id) => id !== currentUser?.id).map((id) => users.find((u) => u.id === id)?.displayName).filter(Boolean).join(', ') || 'Групповой чат')
+        ? (
+            activeDm.name ||
+            activeDm.memberIds
+              .filter((id) => id !== currentUser?.id)
+              .map((id) => users.find((u) => u.id === id)?.displayName || activeDm.members?.find((m) => m.id === id)?.displayName)
+              .filter(Boolean)
+              .join(', ') ||
+            'Групповой чат'
+          )
         : (otherDmUser?.displayName || 'Личный чат'))
     : (currentChannel?.name || 'Канал');
 
@@ -314,11 +325,9 @@ export function ChatArea() {
   const handleContextMenu = (e: React.MouseEvent, id: string) => {
     e.preventDefault();
     const menuWidth = 220;
-    const menuHeight = 200;
-    let x = e.clientX;
-    let y = e.clientY;
-    if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 10;
-    if (y + menuHeight > window.innerHeight) y = window.innerHeight - menuHeight - 10;
+    const menuHeight = 220;
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
     setContextMenu({ x, y, messageId: id });
   };
 
@@ -440,7 +449,7 @@ export function ChatArea() {
 
   return (
     <div
-      className="flex-1 flex min-w-0 bg-discord-gray-600 relative"
+      className="flex-1 flex min-w-0 overflow-hidden bg-discord-gray-600 relative"
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragOver) setDragOver(true);
@@ -456,15 +465,15 @@ export function ChatArea() {
           <div className="text-xl font-bold text-white">Перетащите файлы, чтобы отправить в #{channelName}</div>
         </div>
       )}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Header */}
-        <div className="h-12 border-b border-discord-gray-900/50 flex items-center justify-between px-4 shadow-sm flex-shrink-0 z-10 bg-discord-gray-600 relative">
-          <div className="flex items-center gap-2 min-w-0">
-            <Hash className="w-6 h-6 text-discord-gray-400 flex-shrink-0" />
+        <div className="h-12 border-b border-white/[0.06] flex items-center justify-between px-4 flex-shrink-0 z-10 bg-discord-gray-600 relative gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
             <span className="font-bold text-gray-100 truncate">{channelName}</span>
           </div>
 
-          <div className="flex items-center gap-3 text-discord-gray-400">
+          <div className="flex items-center gap-2.5 text-discord-gray-400 flex-shrink-0">
             <Bell className="w-5 h-5 hover:text-gray-200 cursor-pointer transition-colors" />
             <div className="relative">
               <button
@@ -482,7 +491,7 @@ export function ChatArea() {
               {pinsOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-9 w-[380px] max-h-[420px] bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-2xl overflow-hidden flex flex-col z-50"
+                  className="absolute right-0 top-9 w-[380px] max-w-[calc(100vw-24px)] max-h-[420px] bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col z-50 animate-popout-in"
                 >
                   <div className="px-4 py-3 bg-[#232428] border-b border-[#1e1f22] font-bold text-white text-sm flex items-center justify-between">
                     <span>Закреплённые сообщения</span>
@@ -749,7 +758,7 @@ export function ChatArea() {
                 {stickerOpen && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute right-0 bottom-10 w-[280px] bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-2xl p-3 z-[220]"
+                    className="absolute right-0 bottom-10 w-[280px] max-w-[calc(100vw-24px)] bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] p-3 z-[220] animate-popout-in"
                   >
                     <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">Стикеры сервера</div>
                     <div className="grid grid-cols-3 gap-2 max-h-[220px] overflow-y-auto scrollbar-thin">
@@ -784,7 +793,7 @@ export function ChatArea() {
                 <Smile className="w-5 h-5" />
               </button>
               {inputEmojiOpen && (
-                <div className="absolute right-0 bottom-10">
+                <div className="absolute right-0 bottom-10 max-w-[calc(100vw-24px)] animate-popout-in">
                   <EmojiPicker
                     onSelect={(em) => {
                       setInputValue((prev) => prev + em);
@@ -859,7 +868,7 @@ export function ChatArea() {
       {/* Context Menu Overlay */}
       {contextMenu && ctxMessage && (
         <div
-          className="fixed z-[200] w-52 bg-[#111214] rounded shadow-xl border border-[#1e1f22] p-1.5 flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
+          className="fixed z-[260] w-52 bg-[#0e0f12] rounded-lg shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1.5 flex flex-col gap-0.5 animate-popout-in"
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >

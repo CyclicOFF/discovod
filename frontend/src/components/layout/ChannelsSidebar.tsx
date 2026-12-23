@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
-  ChevronRight,
   FolderPlus,
   Hash,
   Headphones,
@@ -104,22 +103,45 @@ export function ChannelsSidebar() {
       }
     };
 
+    const getDmOtherMember = (dm: DmChannel) => {
+      if (dm.type !== 'direct') return undefined;
+      const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
+      const fromUsers = otherId ? usersById.get(otherId) : undefined;
+      if (fromUsers) {
+        return {
+          displayName: fromUsers.displayName,
+          avatarUrl: fromUsers.avatarUrl,
+          status: fromUsers.status,
+          customStatus: fromUsers.customStatus
+        };
+      }
+      const fromDm = dm.members?.find((m) => m.id !== currentUser?.id);
+      if (fromDm) {
+        return {
+          displayName: fromDm.displayName,
+          avatarUrl: fromDm.avatarUrl,
+          status: 'offline' as const,
+          customStatus: ''
+        };
+      }
+      return undefined;
+    };
+
     const getDmTitle = (dm: DmChannel) => {
       if (dm.type === 'group') {
         if (dm.name) return dm.name;
         const names = dm.memberIds
           .filter((id) => id !== currentUser?.id)
-          .map((id) => usersById.get(id)?.displayName)
+          .map((id) => usersById.get(id)?.displayName || dm.members?.find((m) => m.id === id)?.displayName)
           .filter(Boolean);
         return names.length > 0 ? names.join(', ') : 'Групповой чат';
       }
-      const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
-      return (otherId && usersById.get(otherId)?.displayName) || 'Личный чат';
+      return getDmOtherMember(dm)?.displayName || 'Личный чат';
     };
 
     return (
-      <div className="w-[240px] bg-discord-gray-700 flex flex-col flex-shrink-0 rounded-tl-lg">
-        <div className="h-12 border-b border-discord-gray-900/50 flex items-center px-3 shadow-sm">
+      <div className="w-[240px] bg-discord-gray-700 border-r border-white/[0.04] flex flex-col flex-shrink-0">
+        <div className="h-12 border-b border-white/[0.06] flex items-center px-3 flex-shrink-0">
           <button
             type="button"
             onClick={() => setActiveDm(null)}
@@ -157,8 +179,7 @@ export function ChannelsSidebar() {
             </div>
           ) : (
             dms.map((dm) => {
-              const otherId = dm.type === 'direct' ? dm.memberIds.find((id) => id !== currentUser?.id) : undefined;
-              const other = otherId ? usersById.get(otherId) : undefined;
+              const other = getDmOtherMember(dm);
               const avatarSrc = other ? resolveAssetUrl(other.avatarUrl) : undefined;
               const isCurrent = activeDmId === dm.id;
               const msgs = _messagesByChannel[dm.id] || [];
@@ -173,12 +194,12 @@ export function ChannelsSidebar() {
                   key={dm.id}
                   onClick={() => setActiveDm(dm.id)}
                   className={cn(
-                    'flex items-center gap-2.5 px-2 py-1.5 rounded-md cursor-pointer mb-0.5 transition-colors group relative',
+                    'flex items-center gap-2.5 px-2 py-1.5 rounded-md cursor-pointer mb-0.5 transition-all duration-150 group relative min-w-0',
                     isCurrent
-                      ? 'bg-discord-gray-500/60 text-white'
+                      ? 'bg-discord-gray-500/75 text-white'
                       : hasUnread
-                        ? 'text-white font-semibold hover:bg-discord-gray-600/50'
-                        : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200'
+                        ? 'text-white font-semibold hover:bg-white/[0.06]'
+                        : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
                   )}
                 >
                   {hasUnread && !isCurrent && (
@@ -196,7 +217,7 @@ export function ChannelsSidebar() {
                       <StatusBadge
                         status={other.status}
                         size={14}
-                        cutoutColor="#2b2d31"
+                        cutoutColor={isCurrent ? '#2e3038' : '#1a1b1f'}
                         className="absolute -bottom-0.5 -right-0.5"
                       />
                     )}
@@ -222,13 +243,13 @@ export function ChannelsSidebar() {
         {/* Create Group DM Modal */}
         {createGroupOpen && (
           <div
-            className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4"
+            className="fixed inset-0 z-[180] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
             onClick={() => setCreateGroupOpen(false)}
           >
             <form
               onSubmit={handleCreateGroup}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[420px] bg-[#313338] rounded-lg p-6 shadow-2xl border border-discord-gray-700/50"
+              className="w-full max-w-[420px] bg-[#222328] rounded-xl p-6 shadow-[0_20px_60px_rgba(0,0,0,0.65)] border border-white/[0.08] animate-modal-in"
             >
               <h3 className="text-lg font-bold text-white mb-4">Создать групповой чат</h3>
               {modalError && (
@@ -490,7 +511,7 @@ export function ChannelsSidebar() {
   };
 
   return (
-    <div className="w-[240px] bg-discord-gray-700 flex flex-col flex-shrink-0 rounded-tl-lg relative">
+    <div className="w-[240px] bg-discord-gray-700 border-r border-white/[0.04] flex flex-col flex-shrink-0 relative">
       {/* Server Header */}
       <div className="relative" ref={menuRef}>
         <div
@@ -498,9 +519,9 @@ export function ChannelsSidebar() {
             e.stopPropagation();
             setMenuOpen((v) => !v);
           }}
-          className="h-12 border-b border-discord-gray-900/50 flex items-center justify-between px-4 font-bold shadow-sm cursor-pointer hover:bg-discord-gray-600/50 transition-colors select-none"
+          className="h-12 border-b border-white/[0.06] flex items-center justify-between px-4 font-bold cursor-pointer hover:bg-white/[0.05] transition-colors select-none"
         >
-          <span className="truncate">{server.name}</span>
+          <span className="truncate min-w-0">{server.name}</span>
           {menuOpen ? (
             <X className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
           ) : (
@@ -509,7 +530,7 @@ export function ChannelsSidebar() {
         </div>
 
         {menuOpen && (
-          <div className="absolute top-[52px] left-2 right-2 z-50 bg-[#111214] rounded-md shadow-2xl border border-[#1e1f22] p-1.5 flex flex-col gap-0.5 text-sm">
+          <div className="absolute top-[52px] left-2 right-2 z-50 bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.6)] border border-white/[0.08] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in">
             {canInvite && (
               <button
                 type="button"
@@ -596,11 +617,12 @@ export function ChannelsSidebar() {
                   onClick={() => toggleCategory(cat.id)}
                   className="flex items-center gap-0.5 text-[11px] font-bold text-discord-gray-400 hover:text-gray-200 uppercase tracking-wider truncate cursor-pointer flex-1 text-left"
                 >
-                  {isCollapsed ? (
-                    <ChevronRight className="w-3 h-3 flex-shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3 flex-shrink-0" />
-                  )}
+                  <ChevronDown
+                    className={cn(
+                      'w-3 h-3 flex-shrink-0 transition-transform duration-150',
+                      isCollapsed && '-rotate-90'
+                    )}
+                  />
                   <span className="truncate">{cat.name}</span>
                 </button>
                 {canManageChannels && (
@@ -638,13 +660,13 @@ export function ChannelsSidebar() {
       {/* Inline Create Channel Modal */}
       {createChannelModal && (
         <div
-          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
           onClick={() => setCreateChannelModal(null)}
         >
           <form
             onSubmit={handleCreateChannelSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[420px] bg-[#313338] rounded-lg p-6 shadow-2xl border border-discord-gray-700/50"
+            className="w-full max-w-[420px] bg-[#222328] rounded-xl p-6 shadow-[0_20px_60px_rgba(0,0,0,0.65)] border border-white/[0.08] animate-modal-in"
           >
             <h3 className="text-lg font-bold text-white mb-4">Создать канал</h3>
             {modalError && (
@@ -720,13 +742,13 @@ export function ChannelsSidebar() {
       {/* Inline Create Category Modal */}
       {createCategoryOpen && (
         <div
-          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
           onClick={() => setCreateCategoryOpen(false)}
         >
           <form
             onSubmit={handleCreateCategorySubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[420px] bg-[#313338] rounded-lg p-6 shadow-2xl border border-discord-gray-700/50"
+            className="w-full max-w-[420px] bg-[#222328] rounded-xl p-6 shadow-[0_20px_60px_rgba(0,0,0,0.65)] border border-white/[0.08] animate-modal-in"
           >
             <h3 className="text-lg font-bold text-white mb-4">Создать категорию</h3>
             {modalError && (
@@ -772,8 +794,11 @@ export function ChannelsSidebar() {
       {voiceCtx && (
         <div
           onClick={(e) => e.stopPropagation()}
-          style={{ left: Math.min(voiceCtx.x, window.innerWidth - 220), top: Math.min(voiceCtx.y, window.innerHeight - 100) }}
-          className="fixed z-[220] w-[210px] bg-[#111214] rounded-md shadow-2xl border border-[#1e1f22] p-3"
+          style={{
+            left: Math.max(8, Math.min(voiceCtx.x, window.innerWidth - 220)),
+            top: Math.max(8, Math.min(voiceCtx.y, window.innerHeight - 108))
+          }}
+          className="fixed z-[260] w-[210px] bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/[0.08] p-3 animate-popout-in"
         >
           <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2 flex justify-between">
             <span>Громкость</span>
@@ -880,24 +905,24 @@ function UserPanel() {
     : null;
 
   return (
-    <div className="flex flex-col flex-shrink-0">
+    <div className="flex flex-col flex-shrink-0 bg-[#15161a] border-t border-white/[0.06]">
       {activeVoiceChannelId && (
-        <div className="bg-[#1e1f22] border-t border-b border-discord-gray-900/60 px-2.5 py-2 flex items-center justify-between gap-2">
+        <div className="border-b border-white/[0.06] px-2.5 py-2 flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-xs font-bold text-green-400 leading-tight">Голосовая связь подключена</div>
+            <div className="text-xs font-bold text-emerald-400 leading-tight truncate">Голосовая связь подключена</div>
             <div className="text-[11px] text-discord-gray-400 truncate leading-tight">{voiceChannelName}</div>
           </div>
           <button
             type="button"
             onClick={() => voiceManager.leaveChannel()}
             title="Отключиться"
-            className="p-1.5 rounded hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer flex-shrink-0"
+            className="p-1.5 rounded-md hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer flex-shrink-0 transition-all active:scale-95"
           >
             <PhoneOff className="w-4 h-4" />
           </button>
         </div>
       )}
-      <div className="h-[52px] bg-discord-gray-900/40 flex items-center px-2 gap-2 flex-shrink-0">
+      <div className="h-[54px] flex items-center px-2 gap-1.5 flex-shrink-0 min-w-0">
         <div
           onClick={(e) => {
             e.stopPropagation();
@@ -908,7 +933,7 @@ function UserPanel() {
               isSelf: true
             });
           }}
-          className="flex items-center gap-2 flex-1 min-w-0 hover:bg-discord-gray-600/50 p-1 rounded-md cursor-pointer group"
+          className="flex items-center gap-2 flex-1 min-w-0 hover:bg-white/[0.07] p-1 rounded-md cursor-pointer group transition-colors"
         >
           <div className="w-8 h-8 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-xs font-bold">
             {avatarSrc ? (
@@ -916,43 +941,62 @@ function UserPanel() {
             ) : (
               avatarLetter
             )}
-            <StatusBadge status={status} size={15} cutoutColor="#232428" className="absolute -bottom-0.5 -right-0.5 group-hover:hidden" />
-            <StatusBadge status={status} size={15} cutoutColor="#35373c" className="absolute -bottom-0.5 -right-0.5 hidden group-hover:block" />
+            <StatusBadge status={status} size={15} cutoutColor="#15161a" className="absolute -bottom-0.5 -right-0.5 group-hover:hidden" />
+            <StatusBadge status={status} size={15} cutoutColor="#26282e" className="absolute -bottom-0.5 -right-0.5 hidden group-hover:block" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold truncate leading-tight">{displayName}</div>
-            <div className="text-[11px] text-discord-gray-400 truncate leading-tight flex items-center gap-1">
+            <div className="text-[13px] font-bold truncate leading-tight text-gray-100">{displayName}</div>
+            <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
               {subtitle}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-0.5 text-discord-gray-400">
+        <div className="flex items-center gap-0.5 text-discord-gray-300 flex-shrink-0">
           <button
+            type="button"
+            title={isMuted ? 'Включить микрофон (Ctrl+Shift+M)' : 'Выключить микрофон (Ctrl+Shift+M)'}
             onClick={() => {
               toggleMute();
               setTimeout(() => voiceManager.syncMuteDeafen(), 0);
             }}
-            className="p-1.5 hover:bg-discord-gray-600/50 hover:text-gray-200 rounded-md transition-colors relative cursor-pointer"
+            className={cn(
+              'p-1.5 rounded-md transition-all active:scale-95 relative cursor-pointer',
+              isMuted
+                ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                : 'hover:bg-white/[0.08] hover:text-white'
+            )}
           >
-            {isMuted ? <MicOff className="w-4 h-4 text-red-400" /> : <Mic className="w-4 h-4" />}
+            {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
           <button
+            type="button"
+            title={isDeafened ? 'Включить звук (Ctrl+Shift+D)' : 'Выключить звук (Ctrl+Shift+D)'}
             onClick={() => {
               toggleDeafen();
               setTimeout(() => voiceManager.syncMuteDeafen(), 0);
             }}
-            className="p-1.5 hover:bg-discord-gray-600/50 hover:text-gray-200 rounded-md transition-colors relative cursor-pointer"
+            className={cn(
+              'p-1.5 rounded-md transition-all active:scale-95 relative cursor-pointer',
+              isDeafened
+                ? 'bg-red-500/15 text-red-400 hover:bg-red-500/25'
+                : 'hover:bg-white/[0.08] hover:text-white'
+            )}
           >
-            <Headphones className={cn('w-4 h-4', isDeafened && 'text-red-400')} />
+            <Headphones className="w-4 h-4" />
             {isDeafened && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-[18px] h-[2px] bg-[#2b2d31] absolute transform -rotate-45"></div>
+                <div className="w-[18px] h-[2px] bg-[#15161a] absolute transform -rotate-45"></div>
                 <div className="w-[16px] h-[2px] bg-red-400 absolute transform -rotate-45"></div>
               </div>
             )}
           </button>
-          <button onClick={() => setSettingsOpen(true)} className="p-1.5 hover:bg-discord-gray-600/50 hover:text-gray-200 rounded-md transition-colors cursor-pointer">
+          <button
+            type="button"
+            title="Настройки пользователя"
+            onClick={() => setSettingsOpen(true)}
+            className="p-1.5 hover:bg-white/[0.08] hover:text-white rounded-md transition-all active:scale-95 cursor-pointer"
+          >
             <Settings className="w-4 h-4" />
           </button>
         </div>

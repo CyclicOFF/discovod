@@ -131,12 +131,20 @@ export interface ServerFull {
   stickers: ServerSticker[];
 }
 
+export interface DmChannelMember {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
 export interface DmChannel {
   id: string;
   type: 'direct' | 'group';
   name: string | null;
   ownerId: string | null;
   memberIds: string[];
+  members?: DmChannelMember[];
   createdAt: number;
 }
 

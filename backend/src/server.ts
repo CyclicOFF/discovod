@@ -5,7 +5,7 @@ import { DB_PATH, HOST, PORT, UPLOADS_DIR } from './config.js';
 import { getAllMessagesGrouped } from './db/index.js';
 import { requireAuth } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
-import { authRouter } from './routes/auth.js';
+import { createAuthRouter } from './routes/auth.js';
 import { channelsRouter } from './routes/channels.js';
 import { createDmsRouter } from './routes/dms.js';
 import { invitesRouter } from './routes/invites.js';
@@ -47,7 +47,7 @@ app.get(['/api/health', '/health'], (_req, res) => {
   });
 });
 
-app.use('/api/auth', authRouter);
+app.use('/api/auth', createAuthRouter(gateway));
 app.use('/api/invites', invitesRouter);
 app.use('/api/users', createUsersRouter(gateway));
 app.use('/api/servers', createServersRouter(gateway));

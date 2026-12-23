@@ -1,14 +1,16 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { db, DEFAULT_SERVER_ID, ensureDefaultServer } from '../db/index.js';
+import { db } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { InviteCodeRow, UserRow } from '../types.js';
 import { hashPassword, signToken, toPublicUser, verifyPassword } from '../utils/auth.js';
-
-export const authRouter = Router();
+import type { GatewayController } from '../ws/gateway.js';
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_.-]+$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function createAuthRouter(gateway: GatewayController): Router {
+  const authRouter = Router();
 
 authRouter.post('/register', (req, res) => {
   const { username, displayName, email, password, inviteCode } = req.body ?? {};
@@ -109,12 +111,7 @@ authRouter.post('/register', (req, res) => {
   }
 
   const createdUser = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRow;
-  ensureDefaultServer();
-  const defaultServer = db.prepare('SELECT id FROM servers WHERE id = ?').get(DEFAULT_SERVER_ID) as { id: string } | undefined;
-  if (defaultServer) {
-    db.prepare('INSERT OR IGNORE INTO server_members (server_id, user_id, joined_at) VALUES (?, ?, ?)')
-      .run(DEFAULT_SERVER_ID, id, Date.now());
-  }
+  gateway.broadcastUserUpdate(createdUser);
   const token = signToken(id);
 
   res.status(201).json({
@@ -178,3 +175,6 @@ authRouter.post('/change-password', requireAuth, (req, res) => {
 
   res.json({ ok: true });
 });
+
+  return authRouter;
+}

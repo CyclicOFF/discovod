@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CornerUpLeft, Download, FileText, Pencil, Pin, SmilePlus, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
@@ -51,9 +52,26 @@ export function MessageItem({
 }: MessageProps) {
   const { setUserPopout, users, servers, currentUser, fontSize, compactMode } = useAppStore();
   const [editValue, setEditValue] = useState(message.content || '');
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
+  const pickerOpen = Boolean(pickerAnchor);
   const [lightboxUrl, setLightboxUrl] = useState<{ url: string; name: string } | null>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!pickerAnchor) return;
+    const close = () => setPickerAnchor(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerAnchor(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [pickerAnchor]);
 
   const emojiMap = new Map<string, ServerEmoji>();
   for (const s of servers) {
@@ -123,9 +141,9 @@ export function MessageItem({
       data-message-id={message.id}
       onContextMenu={(e) => onContextMenu && onContextMenu(e, message.id)}
       className={cn(
-        'relative flex flex-col px-4 py-0.5 group transition-colors',
+        'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0',
         showHeader && !compactMode ? 'mt-[17px]' : '',
-        mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-discord-gray-900/40',
+        mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-black/15',
         isHighlighted && 'bg-discord-blue/25!'
       )}
     >
@@ -133,8 +151,10 @@ export function MessageItem({
       {!isEditing && (
         <div
           className={cn(
-            'absolute -top-3.5 right-4 z-20 items-center bg-[#2b2d31] border border-[#1e1f22] rounded-md shadow-md px-1 py-0.5 gap-0.5',
-            pickerOpen ? 'flex' : 'hidden group-hover:flex'
+            'absolute -top-3.5 right-4 z-20 flex items-center bg-[#1a1b1f] border border-white/[0.08] rounded-md shadow-[0_4px_14px_rgba(0,0,0,0.4)] px-1 py-0.5 gap-0.5 transition-all duration-150',
+            pickerOpen
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-1 pointer-events-none group-hover:opacity-100 group-hover:translate-y-0 group-hover:pointer-events-auto'
           )}
         >
           {QUICK_EMOJIS.map((em) => (
@@ -143,7 +163,7 @@ export function MessageItem({
               type="button"
               onClick={() => onToggleReaction(message.id, em)}
               title={`Реакция ${em}`}
-              className="w-7 h-7 rounded hover:bg-[#3f4147] flex items-center justify-center text-sm cursor-pointer"
+              className="w-7 h-7 rounded hover:bg-white/10 active:scale-95 flex items-center justify-center text-sm cursor-pointer transition-all"
             >
               {em}
             </button>
@@ -153,27 +173,46 @@ export function MessageItem({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setPickerOpen((v) => !v);
+                if (pickerAnchor) {
+                  setPickerAnchor(null);
+                } else {
+                  setPickerAnchor(e.currentTarget.getBoundingClientRect());
+                }
               }}
               title="Добавить реакцию"
-              className="w-7 h-7 rounded hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+              className="w-7 h-7 rounded hover:bg-white/10 active:scale-95 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-all"
             >
               <SmilePlus className="w-4 h-4" />
             </button>
-            {pickerOpen && (
-              <div className="absolute right-0 top-8">
-                <EmojiPicker
-                  onSelect={(em) => onToggleReaction(message.id, em)}
-                  onClose={() => setPickerOpen(false)}
-                />
-              </div>
-            )}
+            {pickerAnchor &&
+              createPortal(
+                <div
+                  className="fixed z-[280] animate-popout-in"
+                  style={(() => {
+                    const pickerW = 296;
+                    const pickerH = 310;
+                    const spaceBelow = window.innerHeight - pickerAnchor.bottom;
+                    const top = spaceBelow >= pickerH + 16
+                      ? pickerAnchor.bottom + 8
+                      : Math.max(12, pickerAnchor.top - pickerH - 8);
+                    const left = Math.max(12, Math.min(pickerAnchor.right - pickerW, window.innerWidth - pickerW - 12));
+                    return { top, left };
+                  })()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <EmojiPicker
+                    onSelect={(em) => onToggleReaction(message.id, em)}
+                    onClose={() => setPickerAnchor(null)}
+                  />
+                </div>,
+                document.body
+              )}
           </div>
           <button
             type="button"
             onClick={() => onReply(message)}
             title="Ответить"
-            className="w-7 h-7 rounded hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+            className="w-7 h-7 rounded hover:bg-white/10 active:scale-95 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-all"
           >
             <CornerUpLeft className="w-4 h-4" />
           </button>
@@ -182,7 +221,7 @@ export function MessageItem({
               type="button"
               onClick={() => onStartEdit(message.id)}
               title="Изменить"
-              className="w-7 h-7 rounded hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+              className="w-7 h-7 rounded hover:bg-white/10 active:scale-95 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-all"
             >
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -193,7 +232,7 @@ export function MessageItem({
               onClick={() => onTogglePin(message)}
               title={message.pinned ? 'Открепить' : 'Закрепить'}
               className={cn(
-                'w-7 h-7 rounded hover:bg-[#3f4147] flex items-center justify-center cursor-pointer',
+                'w-7 h-7 rounded hover:bg-white/10 active:scale-95 flex items-center justify-center cursor-pointer transition-all',
                 message.pinned ? 'text-[#f0b232]' : 'text-discord-gray-300 hover:text-white'
               )}
             >
@@ -205,7 +244,7 @@ export function MessageItem({
               type="button"
               onClick={() => onDelete(message.id)}
               title="Удалить"
-              className="w-7 h-7 rounded hover:bg-red-500/80 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer"
+              className="w-7 h-7 rounded hover:bg-red-500/85 active:scale-95 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-all"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -217,7 +256,7 @@ export function MessageItem({
       {message.replyToId && (
         <div
           onClick={() => onJumpToMessage(message.replyToId!)}
-          className="flex items-center gap-1.5 ml-6 mb-0.5 text-xs text-discord-gray-400 hover:text-gray-200 cursor-pointer select-none"
+          className="flex items-center gap-1.5 ml-6 mb-0.5 text-xs text-discord-gray-400 hover:text-gray-200 cursor-pointer select-none min-w-0"
         >
           <div className="w-7 h-3 border-l-2 border-t-2 border-discord-gray-500 rounded-tl-md mt-2 flex-shrink-0" />
           {repliedMessage ? (

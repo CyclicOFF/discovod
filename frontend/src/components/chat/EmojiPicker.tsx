@@ -62,11 +62,11 @@ export function EmojiPicker({ onSelect, onClose, className }: EmojiPickerProps) 
     <div
       onClick={(e) => e.stopPropagation()}
       className={cn(
-        'w-[296px] bg-[#2b2d31] rounded-lg shadow-2xl border border-[#1e1f22] overflow-hidden z-[220]',
+        'w-[296px] max-w-[calc(100vw-24px)] bg-[#1a1b1f] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-white/[0.08] overflow-hidden z-[220]',
         className
       )}
     >
-      <div className="p-2 border-b border-[#1e1f22]">
+      <div className="p-2 border-b border-white/[0.06]">
         <input
           type="text"
           value={search}
@@ -76,7 +76,7 @@ export function EmojiPicker({ onSelect, onClose, className }: EmojiPickerProps) 
         />
       </div>
 
-      <div className="flex items-center gap-1 px-2 py-1.5 bg-[#232428] border-b border-[#1e1f22]">
+      <div className="flex items-center gap-1 px-2 py-1.5 bg-[#15161a] border-b border-white/[0.06]">
         {customEmojis.length > 0 && (
           <button
             type="button"

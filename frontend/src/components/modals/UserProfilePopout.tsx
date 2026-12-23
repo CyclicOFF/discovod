@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { UserStatus } from '../../lib/api';
@@ -29,6 +30,7 @@ export function UserProfilePopout() {
     addMessage
   } = useAppStore();
   const popoutRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
   const [customStatusInput, setCustomStatusInput] = useState('');
   const [quickDmText, setQuickDmText] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
@@ -68,6 +70,38 @@ export function UserProfilePopout() {
     };
   }, [userPopout, setUserPopout]);
 
+  useLayoutEffect(() => {
+    if (!userPopout || !popoutRef.current) {
+      setCoords(null);
+      return;
+    }
+    const { rect, position } = userPopout;
+    const width = popoutRef.current.offsetWidth || 340;
+    const height = popoutRef.current.offsetHeight || 460;
+    const margin = 12;
+
+    let finalX = 0;
+    let finalY = 0;
+
+    if (position === 'left') {
+      finalX = rect.left - width - 12;
+      if (finalX < margin) finalX = rect.right + 12;
+      finalY = rect.top;
+    } else if (position === 'right') {
+      finalX = rect.right + 12;
+      if (finalX + width > window.innerWidth - margin) finalX = rect.left - width - 12;
+      finalY = rect.top;
+    } else {
+      finalX = rect.left;
+      finalY = rect.top - height - 12;
+      if (finalY < margin) finalY = rect.bottom + 12;
+    }
+
+    finalX = Math.max(margin, Math.min(finalX, window.innerWidth - width - margin));
+    finalY = Math.max(margin, Math.min(finalY, window.innerHeight - height - margin));
+    setCoords({ left: finalX, top: finalY });
+  }, [userPopout, rolePickerOpen, isSelf]);
+
   if (!userPopout || !resolvedMember) return null;
   const { rect, position } = userPopout;
 
@@ -102,32 +136,15 @@ export function UserProfilePopout() {
   );
   const showRolesSection = memberRoles.length > 0 || (canManageRoles && sortedServerRoles.length > 0);
 
-  const width = 340;
-  const height = isSelf ? 520 : 440;
+  const fallbackWidth = 340;
+  const fallbackHeight = isSelf ? 520 : 440;
+  let finalX = position === 'left' ? rect.left - fallbackWidth - 12 : position === 'right' ? rect.right + 12 : rect.left;
+  let finalY = position === 'top' ? rect.top - fallbackHeight - 12 : rect.top;
+  finalX = Math.max(12, Math.min(finalX, window.innerWidth - fallbackWidth - 12));
+  finalY = Math.max(12, Math.min(finalY, window.innerHeight - fallbackHeight - 12));
 
-  let finalX = 0;
-  let finalY = 0;
-
-  if (position === 'left') {
-    finalX = rect.left - width - 16;
-    finalY = rect.top;
-  } else if (position === 'right') {
-    finalX = rect.right + 16;
-    finalY = rect.top;
-  } else {
-    finalX = rect.left;
-    finalY = rect.top - height - 16;
-  }
-
-  if (finalY + height > window.innerHeight) {
-    finalY = window.innerHeight - height - 16;
-  }
-  if (finalY < 16) finalY = 16;
-
-  if (finalX + width > window.innerWidth) {
-    finalX = window.innerWidth - width - 16;
-  }
-  if (finalX < 16) finalX = 16;
+  const renderedX = coords ? coords.left : finalX;
+  const renderedY = coords ? coords.top : finalY;
 
   const handleStatusChange = async (nextStatus: Exclude<UserStatus, 'offline'>) => {
     if (!currentUser || savingStatus) return;
@@ -171,11 +188,11 @@ export function UserProfilePopout() {
     }
   };
 
-  return (
+  return createPortal(
     <div
       ref={popoutRef}
-      className="fixed z-[150] w-[340px] bg-[#111214] rounded-lg shadow-2xl border border-discord-gray-700/50 overflow-hidden animate-in fade-in zoom-in-95 duration-100"
-      style={{ left: finalX, top: finalY }}
+      className="fixed z-[260] w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto scrollbar-thin bg-[#111216] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-white/[0.08] animate-popout-in"
+      style={{ left: renderedX, top: renderedY }}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Banner */}
@@ -183,7 +200,7 @@ export function UserProfilePopout() {
         {bannerSrc && (
           <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />
         )}
-        <div className="absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[#111214] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm">
+        <div className="absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm">
           {avatarSrc ? (
             <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover rounded-full" />
           ) : (
@@ -360,6 +377,7 @@ export function UserProfilePopout() {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

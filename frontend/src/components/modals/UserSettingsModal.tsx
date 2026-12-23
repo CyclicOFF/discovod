@@ -269,7 +269,7 @@ export function UserSettingsModal() {
   const previewName = profileDisplayName.trim() || username;
 
   return (
-    <div className="fixed inset-0 z-[100] flex bg-discord-gray-600 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[100] flex bg-discord-gray-600 animate-backdrop-in">
       {/* Sidebar */}
       <div className="w-[35%] min-w-[250px] bg-discord-gray-700 flex justify-end pr-4 py-14">
         <div className="w-[192px] flex flex-col gap-0.5">

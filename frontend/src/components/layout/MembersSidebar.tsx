@@ -31,7 +31,7 @@ function MemberRow({
       onClick={onClick}
       onContextMenu={onContextMenu}
       className={cn(
-        'flex items-center gap-3 px-2 py-1.5 rounded hover:bg-[#35373c] cursor-pointer transition-colors group',
+        'flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.06] cursor-pointer transition-colors group min-w-0',
         isOffline ? 'opacity-50 hover:opacity-100' : ''
       )}
     >
@@ -45,10 +45,10 @@ function MemberRow({
         {!isOffline && (
           <>
             <div className="hidden group-hover:block">
-              <StatusBadge status={user.status} size={16} cutoutColor="#35373c" className="absolute -bottom-1 -right-1" />
+              <StatusBadge status={user.status} size={16} cutoutColor="#282a31" className="absolute -bottom-1 -right-1" />
             </div>
             <div className="block group-hover:hidden">
-              <StatusBadge status={user.status} size={16} cutoutColor="#2b2d31" className="absolute -bottom-1 -right-1" />
+              <StatusBadge status={user.status} size={16} cutoutColor="#1a1b1f" className="absolute -bottom-1 -right-1" />
             </div>
           </>
         )}
@@ -157,10 +157,8 @@ export function MembersSidebar() {
     e.stopPropagation();
     const menuWidth = 220;
     const estimatedHeight = 120 + (canManageRoles ? sortedRoles.length * 32 : 0) + (canKick || canBan ? 70 : 0);
-    let x = e.clientX;
-    let y = e.clientY;
-    if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 10;
-    if (y + estimatedHeight > window.innerHeight) y = Math.max(10, window.innerHeight - estimatedHeight - 10);
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - estimatedHeight - 8));
     setContextMenu({ x, y, userId, rect: e.currentTarget.getBoundingClientRect() });
   };
 
@@ -201,7 +199,7 @@ export function MembersSidebar() {
   };
 
   return (
-    <div className="w-[240px] bg-discord-gray-700 flex-shrink-0 hidden lg:flex flex-col relative">
+    <div className="w-[240px] bg-discord-gray-700 border-l border-white/[0.04] flex-shrink-0 hidden lg:flex flex-col relative">
       <div className="p-4 pt-6 flex-1 overflow-y-auto scrollbar-thin">
         {groups.map((group) => (
           <div key={group.category} className="mb-6">
@@ -235,7 +233,7 @@ export function MembersSidebar() {
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-[200] w-[220px] bg-[#111214] rounded-md shadow-2xl border border-[#1e1f22] p-1.5 flex flex-col gap-0.5 text-sm animate-in fade-in zoom-in-95 duration-100"
+          className="fixed z-[260] w-[220px] bg-[#0e0f12] rounded-lg shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
         >
           <button
             type="button"

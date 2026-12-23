@@ -399,7 +399,7 @@ export function ServerSettingsModal() {
   const iconSrc = resolveAssetUrl(server.iconUrl);
 
   return (
-    <div className="fixed inset-0 z-[110] flex bg-discord-gray-600 animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[110] flex bg-discord-gray-600 animate-backdrop-in">
       {/* Sidebar */}
       <div className="w-[30%] min-w-[230px] bg-discord-gray-700 flex justify-end pr-4 py-14">
         <div className="w-[196px] flex flex-col gap-0.5">

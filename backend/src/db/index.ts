@@ -242,73 +242,6 @@ db.exec(`
   );
 `);
 
-// Pre-seed messages if empty
-const msgCount = (db.prepare('SELECT COUNT(*) as count FROM messages').get() as { count: number }).count;
-if (msgCount === 0) {
-  const seedMessages = [
-    {
-      id: '1',
-      channel_id: 'general',
-      author_name: 'Scher',
-      author_color: '#4ade80',
-      content: 'Всем привет! Я начал делать Дисковод.',
-      timestamp: 'Вчера, в 14:20',
-      created_at: Date.now() - 86400000,
-      is_group_start: 1
-    },
-    {
-      id: '2',
-      channel_id: 'general',
-      author_name: 'Scher',
-      author_color: '#4ade80',
-      content: 'Бэкенд теперь на Express + TypeScript с базой SQLite 🚀',
-      timestamp: 'Вчера, в 14:21',
-      created_at: Date.now() - 86340000,
-      is_group_start: 0
-    },
-    {
-      id: '3',
-      channel_id: 'general',
-      author_name: 'DevBot',
-      author_color: '#f87171',
-      content: 'Отлично! WebSocket сервер готов, авторизация по инвайтам включена.',
-      timestamp: 'Сегодня, в 18:24',
-      created_at: Date.now() - 3600000,
-      is_group_start: 1
-    },
-    {
-      id: 'f1',
-      channel_id: 'flood',
-      author_name: 'DevBot',
-      author_color: '#f87171',
-      content: 'Кто-нибудь пробовал запустить?',
-      timestamp: 'Сегодня, в 12:00',
-      created_at: Date.now() - 7200000,
-      is_group_start: 1
-    },
-    {
-      id: 'f2',
-      channel_id: 'flood',
-      author_name: 'Scher',
-      author_color: '#4ade80',
-      content: 'Да, сокеты летают!',
-      timestamp: 'Сегодня, в 12:45',
-      created_at: Date.now() - 3600000,
-      is_group_start: 1
-    }
-  ];
-
-  const insertSeed = db.prepare(`
-    INSERT INTO messages (id, channel_id, author_id, author_name, author_color, author_avatar, content, timestamp, created_at, is_group_start)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  for (const m of seedMessages) {
-    insertSeed.run(m.id, m.channel_id, null, m.author_name, m.author_color, null, m.content, m.timestamp, m.created_at, m.is_group_start);
-  }
-  console.log(`[Database] Pre-seeded ${seedMessages.length} initial messages into discovod.db`);
-}
-
 // Bootstrap admin invite if there are no users and no invites
 const userCount = (db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number }).count;
 const inviteCount = (db.prepare('SELECT COUNT(*) as count FROM invite_codes').get() as { count: number }).count;
@@ -327,64 +260,6 @@ if (userCount === 0 && inviteCount === 0) {
   console.log('   Используй его при регистрации первого аккаунта!');
   console.log('===============================================');
 }
-
-export const DEFAULT_SERVER_ID = 'server-1';
-
-export function ensureDefaultServer(): void {
-  const serverCount = (db.prepare('SELECT COUNT(*) as count FROM servers').get() as { count: number }).count;
-  if (serverCount > 0) return;
-
-  const owner = db
-    .prepare('SELECT id FROM users ORDER BY is_admin DESC, created_at ASC LIMIT 1')
-    .get() as { id: string } | undefined;
-
-  if (!owner) return;
-
-  const now = Date.now();
-  const catTextId = 'cat-text-default';
-  const catVoiceId = 'cat-voice-default';
-  const adminRoleId = 'role-admin-default';
-
-  db.exec('BEGIN;');
-  try {
-    db.prepare('INSERT INTO servers (id, name, icon_url, owner_id, created_at) VALUES (?, ?, NULL, ?, ?)')
-      .run(DEFAULT_SERVER_ID, 'Дисковод', owner.id, now);
-
-    db.prepare('INSERT INTO categories (id, server_id, name, position) VALUES (?, ?, ?, ?)')
-      .run(catTextId, DEFAULT_SERVER_ID, 'Текстовые каналы', 0);
-    db.prepare('INSERT INTO categories (id, server_id, name, position) VALUES (?, ?, ?, ?)')
-      .run(catVoiceId, DEFAULT_SERVER_ID, 'Голосовые каналы', 1);
-
-    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run('general', DEFAULT_SERVER_ID, catTextId, 'основной', 'text', 0, now);
-    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run('flood', DEFAULT_SERVER_ID, catTextId, 'флудилка', 'text', 1, now);
-    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run('voice', DEFAULT_SERVER_ID, catVoiceId, 'Основной', 'voice', 0, now);
-
-    db.prepare('INSERT INTO roles (id, server_id, name, color, position, hoist, permissions) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(adminRoleId, DEFAULT_SERVER_ID, 'Администратор', '#4ade80', 100, 1, JSON.stringify(['ADMINISTRATOR']));
-
-    const allUsers = db.prepare('SELECT id, is_admin FROM users').all() as Array<{ id: string; is_admin: number }>;
-    const addMember = db.prepare('INSERT OR IGNORE INTO server_members (server_id, user_id, joined_at) VALUES (?, ?, ?)');
-    const addRole = db.prepare('INSERT OR IGNORE INTO member_roles (server_id, user_id, role_id) VALUES (?, ?, ?)');
-
-    for (const u of allUsers) {
-      addMember.run(DEFAULT_SERVER_ID, u.id, now);
-      if (u.is_admin || u.id === owner.id) {
-        addRole.run(DEFAULT_SERVER_ID, u.id, adminRoleId);
-      }
-    }
-
-    db.exec('COMMIT;');
-    console.log(`[Database] Seeded default server "${DEFAULT_SERVER_ID}" (Дисковод) with owner ${owner.id}`);
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    console.error('[Database] Failed to seed default server:', err);
-  }
-}
-
-ensureDefaultServer();
 
 function parsePermissions(raw: string): Permission[] {
   try {
@@ -623,9 +498,28 @@ export function getDmChannel(dmId: string): DmChannel | null {
     | undefined;
   if (!row) return null;
 
-  const memberIds = (
-    db.prepare('SELECT user_id FROM dm_members WHERE dm_id = ? ORDER BY joined_at ASC').all(dmId) as Array<{ user_id: string }>
-  ).map((m) => m.user_id);
+  const memberRows = db.prepare(`
+    SELECT m.user_id, u.username, u.display_name, u.avatar_url
+    FROM dm_members m
+    LEFT JOIN users u ON u.id = m.user_id
+    WHERE m.dm_id = ?
+    ORDER BY m.joined_at ASC
+  `).all(dmId) as Array<{
+    user_id: string;
+    username: string | null;
+    display_name: string | null;
+    avatar_url: string | null;
+  }>;
+
+  const memberIds = memberRows.map((m) => m.user_id);
+  const members = memberRows
+    .filter((m) => m.username !== null)
+    .map((m) => ({
+      id: m.user_id,
+      username: m.username!,
+      displayName: m.display_name || m.username!,
+      avatarUrl: m.avatar_url
+    }));
 
   return {
     id: row.id,
@@ -633,6 +527,7 @@ export function getDmChannel(dmId: string): DmChannel | null {
     name: row.name,
     ownerId: row.owner_id,
     memberIds,
+    members,
     createdAt: Number(row.created_at)
   };
 }
