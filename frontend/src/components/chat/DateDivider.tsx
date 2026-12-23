@@ -1,5 +1,3 @@
-import React from 'react';
-
 export function DateDivider({ date }: { date: string }) {
   return (
     <div className="flex items-center justify-center relative mt-6 mb-2 mx-4">
