@@ -75,12 +75,13 @@ export function ChannelsSidebar() {
   const [groupMemberIds, setGroupMemberIds] = useState<string[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  // Edit channel modal (name, topic, privacy, allowed roles)
+  // Edit channel modal (name, topic, privacy, allowed roles, slowmode)
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
   const [editChName, setEditChName] = useState('');
   const [editChTopic, setEditChTopic] = useState('');
   const [editChPrivate, setEditChPrivate] = useState(false);
   const [editChRoleIds, setEditChRoleIds] = useState<string[]>([]);
+  const [editChSlowmode, setEditChSlowmode] = useState(0);
   const [savingChannel, setSavingChannel] = useState(false);
 
   // Drag & Drop state for channels
@@ -454,6 +455,7 @@ export function ChannelsSidebar() {
     setEditChTopic(ch.topic || '');
     setEditChPrivate(Boolean(ch.isPrivate));
     setEditChRoleIds(ch.allowedRoleIds ? [...ch.allowedRoleIds] : []);
+    setEditChSlowmode(ch.slowmodeSeconds || 0);
   };
 
   const handleSaveChannelEdit = async (e: React.FormEvent) => {
@@ -466,7 +468,8 @@ export function ChannelsSidebar() {
         name: editChName.trim(),
         topic: editChTopic.trim(),
         isPrivate: editChPrivate,
-        allowedRoleIds: editChRoleIds
+        allowedRoleIds: editChRoleIds,
+        slowmodeSeconds: editChSlowmode
       });
       upsertServer(res.server);
       setEditingChannel(null);
@@ -999,6 +1002,24 @@ export function ChannelsSidebar() {
                 placeholder="О чём этот канал..."
                 className="w-full px-3 py-2 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60 resize-none"
               />
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                Медленный режим (Slowmode)
+              </label>
+              <select
+                value={editChSlowmode}
+                onChange={(e) => setEditChSlowmode(Number(e.target.value))}
+                className="w-full h-10 px-3 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+              >
+                <option value={0}>Выключен</option>
+                <option value={5}>5 секунд</option>
+                <option value={10}>10 секунд</option>
+                <option value={30}>30 секунд</option>
+                <option value={60}>1 минута</option>
+                <option value={300}>5 минут</option>
+              </select>
             </div>
 
             <div className="mb-4 p-3 rounded-lg bg-[#1a1b1f] border border-white/[0.06]">

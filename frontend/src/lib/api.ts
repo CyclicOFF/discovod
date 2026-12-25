@@ -73,6 +73,7 @@ export interface ServerChannel {
   topic?: string;
   isPrivate?: boolean;
   allowedRoleIds?: string[];
+  slowmodeSeconds?: number;
   createdAt: number;
 }
 
@@ -197,6 +198,38 @@ export interface ServerInvite {
   uses: number;
   expiresAt: number | null;
   createdAt: number;
+}
+
+export interface ServerBan {
+  serverId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  reason: string | null;
+  createdAt: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  serverId: string;
+  actorId: string | null;
+  actorName: string;
+  actorAvatarUrl: string | null;
+  action: string;
+  targetName: string | null;
+  details: string | null;
+  createdAt: number;
+}
+
+export interface BookmarkedMessage {
+  message: any;
+  bookmarkedAt: number;
+  channelId: string;
+  channelName: string;
+  serverId: string | null;
+  serverName: string | null;
+  isDm: boolean;
 }
 
 export function getStoredToken(): string | null {
@@ -443,6 +476,7 @@ export const api = {
       topic?: string;
       isPrivate?: boolean;
       allowedRoleIds?: string[];
+      slowmodeSeconds?: number;
     }
   ) {
     return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`, {
@@ -637,6 +671,37 @@ export const api = {
 
   getIceServers() {
     return request<{ iceServers: RTCIceServer[] }>('/voice/ice-servers');
+  },
+
+  getServerBans(serverId: string) {
+    return request<{ bans: ServerBan[] }>(`/servers/${encodeURIComponent(serverId)}/bans`);
+  },
+
+  unbanMember(serverId: string, userId: string) {
+    return request<{ ok: boolean }>(`/servers/${encodeURIComponent(serverId)}/bans/${encodeURIComponent(userId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  getServerAuditLogs(serverId: string, action?: string) {
+    const qs = action ? `?action=${encodeURIComponent(action)}` : '';
+    return request<{ logs: AuditLogEntry[] }>(`/servers/${encodeURIComponent(serverId)}/audit-logs${qs}`);
+  },
+
+  getBookmarks() {
+    return request<{ bookmarks: BookmarkedMessage[]; bookmarkedIds: string[] }>('/users/me/bookmarks');
+  },
+
+  addBookmark(messageId: string) {
+    return request<{ ok: boolean }>(`/users/me/bookmarks/${encodeURIComponent(messageId)}`, {
+      method: 'POST'
+    });
+  },
+
+  removeBookmark(messageId: string) {
+    return request<{ ok: boolean }>(`/users/me/bookmarks/${encodeURIComponent(messageId)}`, {
+      method: 'DELETE'
+    });
   },
 
   openDirectDm(targetUserId: string) {

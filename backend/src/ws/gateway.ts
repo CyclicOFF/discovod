@@ -10,6 +10,7 @@ import {
   getMessageById,
   getServerFull,
   getServersForUser,
+  getUserBookmarkedIds,
   getUserReadStates,
   markChannelRead,
   removeMessage,
@@ -273,6 +274,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     const userServers = getServersForUser(user.id);
     const userDms = getDmsForUser(user.id);
     const readStates = getUserReadStates(user.id);
+    const bookmarkedIds = getUserBookmarkedIds(user.id);
 
     const initEvent: ServerEvent = {
       type: 'INIT_STATE',
@@ -282,7 +284,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         servers: userServers,
         dms: userDms,
         readStates,
-        voiceStates: serializeVoiceStates()
+        voiceStates: serializeVoiceStates(),
+        bookmarkedIds
       }
     };
     ws.send(JSON.stringify(initEvent));
@@ -365,6 +368,34 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
 
         const nowDate = new Date();
         const nowTs = nowDate.getTime();
+
+        // Enforce channel slowmode for non-moderators
+        const chSlow = db.prepare('SELECT server_id, slowmode_seconds FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string; slowmode_seconds: number }
+          | undefined;
+        if (chSlow && Number(chSlow.slowmode_seconds) > 0) {
+          const bypass =
+            hasPermission(chSlow.server_id, client.userId, 'MANAGE_MESSAGES') ||
+            hasPermission(chSlow.server_id, client.userId, 'MANAGE_CHANNELS');
+          if (!bypass) {
+            const lastRow = db
+              .prepare('SELECT MAX(created_at) as last_ts FROM messages WHERE channel_id = ? AND author_id = ?')
+              .get(channelId, client.userId) as { last_ts: number | null } | undefined;
+            const lastTs = lastRow?.last_ts ? Number(lastRow.last_ts) : 0;
+            const waitMs = Number(chSlow.slowmode_seconds) * 1000;
+            if (lastTs && nowTs - lastTs < waitMs) {
+              const retryAfterSec = Math.max(1, Math.ceil((waitMs - (nowTs - lastTs)) / 1000));
+              ws.send(
+                JSON.stringify({
+                  type: 'SLOWMODE_REJECT',
+                  payload: { channelId, retryAfterSec }
+                })
+              );
+              return;
+            }
+          }
+        }
+
         const timeString = `Сегодня, в ${nowDate.getHours().toString().padStart(2, '0')}:${nowDate.getMinutes().toString().padStart(2, '0')}`;
 
         const freshUser = db.prepare('SELECT display_name, avatar_url FROM users WHERE id = ?').get(client.userId) as

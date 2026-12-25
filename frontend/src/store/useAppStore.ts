@@ -192,7 +192,7 @@ export interface SoundboardToast {
 
 export interface ServerSettingsState {
   serverId: string;
-  tab?: 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
+  tab?: 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
 }
 
 interface AppState {
@@ -281,6 +281,14 @@ interface AppState {
   readStates: Record<string, number>;
   setReadStates: (readStates: Record<string, number>) => void;
   markChannelAsRead: (channelId: string) => void;
+
+  bookmarkedIds: Record<string, boolean>;
+  setBookmarkedIds: (ids: string[]) => void;
+  toggleBookmark: (messageId: string) => Promise<void>;
+
+  slowmodeUntil: Record<string, number>;
+  setSlowmodeCooldown: (channelId: string, seconds: number) => void;
+  rejectSlowmode: (channelId: string, retryAfterSec: number) => void;
 
   typingByChannel: Record<string, TypingEntry[]>;
   addTypingUser: (channelId: string, userId: string, displayName: string) => void;
@@ -796,6 +804,53 @@ export const useAppStore = create<AppState>((set) => ({
         }
       };
     }),
+
+  bookmarkedIds: {},
+  setBookmarkedIds: (ids) => {
+    const map: Record<string, boolean> = {};
+    for (const id of ids) map[id] = true;
+    set({ bookmarkedIds: map });
+  },
+  toggleBookmark: async (messageId) => {
+    const wasBookmarked = Boolean(useAppStore.getState().bookmarkedIds[messageId]);
+    set((state) => {
+      const next = { ...state.bookmarkedIds };
+      if (wasBookmarked) delete next[messageId];
+      else next[messageId] = true;
+      return { bookmarkedIds: next };
+    });
+    try {
+      if (wasBookmarked) await api.removeBookmark(messageId);
+      else await api.addBookmark(messageId);
+    } catch {
+      set((state) => {
+        const next = { ...state.bookmarkedIds };
+        if (wasBookmarked) next[messageId] = true;
+        else delete next[messageId];
+        return { bookmarkedIds: next };
+      });
+    }
+  },
+
+  slowmodeUntil: {},
+  setSlowmodeCooldown: (channelId, seconds) =>
+    set((state) => ({
+      slowmodeUntil: {
+        ...state.slowmodeUntil,
+        [channelId]: seconds > 0 ? Date.now() + seconds * 1000 : 0
+      }
+    })),
+  rejectSlowmode: (channelId, retryAfterSec) =>
+    set((state) => ({
+      slowmodeUntil: {
+        ...state.slowmodeUntil,
+        [channelId]: Date.now() + retryAfterSec * 1000
+      },
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: (state.messagesByChannel[channelId] || []).filter((m) => !String(m.id).startsWith('local-'))
+      }
+    })),
 
   typingByChannel: {},
   addTypingUser: (channelId, userId, displayName) =>

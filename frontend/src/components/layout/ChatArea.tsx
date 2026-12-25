@@ -3,6 +3,8 @@ import {
   BarChart2,
   Bell,
   BellOff,
+  Bookmark,
+  Clock,
   Copy,
   FileText,
   Hash,
@@ -34,7 +36,7 @@ import {
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
-import type { ServerSticker } from '../../lib/api';
+import type { BookmarkedMessage, ServerSticker } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
 import { cn } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
@@ -78,7 +80,13 @@ export function ChatArea() {
     speakingUserIds,
     isCameraOn,
     isScreenSharing,
-    mediaVersion
+    mediaVersion,
+    bookmarkedIds,
+    toggleBookmark,
+    slowmodeUntil,
+    setSlowmodeCooldown,
+    setActiveServer,
+    setActiveDm
   } = useAppStore();
 
   const [inputValue, setInputValue] = useState('');
@@ -99,6 +107,12 @@ export function ChatArea() {
   const [pinsOpen, setPinsOpen] = useState(false);
   const [pinnedList, setPinnedList] = useState<Message[]>([]);
   const [pinsLoading, setPinsLoading] = useState(false);
+
+  // Bookmarks popover
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [bookmarksList, setBookmarksList] = useState<BookmarkedMessage[]>([]);
+  const [bookmarksLoading, setBookmarksLoading] = useState(false);
+  const [slowmodeNow, setSlowmodeNow] = useState(() => Date.now());
 
   // Search panel
   const [searchQuery, setSearchQuery] = useState('');
@@ -174,9 +188,12 @@ export function ChatArea() {
     }
   }, [lastMsgId, loadingOlder]);
 
-  // Prune expired typing indicators
+  // Prune expired typing indicators & tick slowmode timer
   useEffect(() => {
-    const timer = setInterval(() => pruneTypingUsers(), 1000);
+    const timer = setInterval(() => {
+      pruneTypingUsers();
+      setSlowmodeNow(Date.now());
+    }, 1000);
     return () => clearInterval(timer);
   }, [pruneTypingUsers]);
 
@@ -187,6 +204,7 @@ export function ChatArea() {
       setInputEmojiOpen(false);
       setStickerOpen(false);
       setPinsOpen(false);
+      setBookmarksOpen(false);
     };
     window.addEventListener('click', handleClick);
     return () => window.removeEventListener('click', handleClick);
@@ -323,8 +341,19 @@ export function ChatArea() {
     socketClient.sendMessage(activeChannelId, '', null, [attachment]);
   };
 
+  const canBypassSlowmode =
+    isDm ||
+    hasServerPermission(activeServer, currentUser?.id, 'MANAGE_MESSAGES') ||
+    hasServerPermission(activeServer, currentUser?.id, 'MANAGE_CHANNELS');
+  const channelSlowmodeSec = !isDm ? (currentChannel?.slowmodeSeconds || 0) : 0;
+  const slowmodeExpiresAt = activeChannelId ? (slowmodeUntil[activeChannelId] || 0) : 0;
+  const slowmodeRemainingSec =
+    !canBypassSlowmode && slowmodeExpiresAt > slowmodeNow
+      ? Math.ceil((slowmodeExpiresAt - slowmodeNow) / 1000)
+      : 0;
+
   const handleSendCurrent = async () => {
-    if (!activeChannelId || uploadingFiles) return;
+    if (!activeChannelId || uploadingFiles || slowmodeRemainingSec > 0) return;
     const text = inputValue.trim();
     if (!text && pendingFiles.length === 0) return;
 
@@ -354,6 +383,10 @@ export function ChatArea() {
 
     addMessage(activeChannelId, text, targetReplyId, uploadedAttachments);
     socketClient.sendMessage(activeChannelId, text, targetReplyId, uploadedAttachments);
+    if (!canBypassSlowmode && channelSlowmodeSec > 0) {
+      setSlowmodeCooldown(activeChannelId, channelSlowmodeSec);
+      setSlowmodeNow(Date.now());
+    }
     setInputValue('');
     setReplyTo(null);
     setMentionQuery(null);
@@ -544,6 +577,7 @@ export function ChatArea() {
   const openPins = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!activeChannelId) return;
+    setBookmarksOpen(false);
     const nextOpen = !pinsOpen;
     setPinsOpen(nextOpen);
     if (nextOpen) {
@@ -555,6 +589,24 @@ export function ChatArea() {
         console.error('Failed to load pins:', err);
       } finally {
         setPinsLoading(false);
+      }
+    }
+  };
+
+  const openBookmarks = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setPinsOpen(false);
+    const nextOpen = !bookmarksOpen;
+    setBookmarksOpen(nextOpen);
+    if (nextOpen) {
+      setBookmarksLoading(true);
+      try {
+        const res = await api.getBookmarks();
+        setBookmarksList(res.bookmarks);
+      } catch (err) {
+        console.error('Failed to load bookmarks:', err);
+      } finally {
+        setBookmarksLoading(false);
       }
     }
   };
@@ -752,6 +804,87 @@ export function ChatArea() {
                             <span className="text-[11px] text-discord-gray-400">{pm.timestamp}</span>
                           </div>
                           <div className="text-sm text-gray-200 line-clamp-3 break-words">{pm.content}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={openBookmarks}
+                title="Избранные сообщения"
+                className={cn(
+                  'flex items-center hover:text-gray-200 cursor-pointer transition-colors',
+                  bookmarksOpen && 'text-[#f0b232]'
+                )}
+              >
+                <Bookmark className="w-5 h-5" />
+              </button>
+
+              {bookmarksOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-9 w-[390px] max-w-[calc(100vw-24px)] max-h-[440px] bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col z-50 animate-popout-in"
+                >
+                  <div className="px-4 py-3 bg-[#15161a] border-b border-white/[0.06] font-bold text-white text-sm flex items-center justify-between">
+                    <span className="flex items-center gap-2">
+                      <Bookmark className="w-4 h-4 text-[#f0b232]" />
+                      Избранные сообщения
+                    </span>
+                    <button type="button" onClick={() => setBookmarksOpen(false)} className="text-discord-gray-400 hover:text-white cursor-pointer">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 scrollbar-thin">
+                    {bookmarksLoading ? (
+                      <div className="text-sm text-discord-gray-400 text-center py-6">Загрузка...</div>
+                    ) : bookmarksList.length === 0 ? (
+                      <div className="text-sm text-discord-gray-400 text-center py-6">
+                        У вас пока нет сохранённых сообщений. Нажмите иконку закладки на любом сообщении!
+                      </div>
+                    ) : (
+                      bookmarksList.map((bm) => (
+                        <div
+                          key={bm.message.id}
+                          onClick={() => {
+                            setBookmarksOpen(false);
+                            if (bm.isDm) {
+                              setActiveDm(bm.channelId);
+                            } else if (bm.serverId) {
+                              setActiveServer(bm.serverId);
+                              setActiveChannel(bm.channelId);
+                            }
+                            setTimeout(() => jumpToMessage(bm.message.id, bm.channelId), 80);
+                          }}
+                          className="p-3 rounded-lg bg-[#222328] hover:bg-[#2a2c34] cursor-pointer border border-white/[0.06] group"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="text-[11px] font-medium text-[#99a5ff] truncate">
+                              {bm.isDm ? 'Личные сообщения' : `${bm.serverName || 'Сервер'} • #${bm.channelName}`}
+                            </span>
+                            <button
+                              type="button"
+                              title="Убрать из избранного"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleBookmark(bm.message.id);
+                                setBookmarksList((prev) => prev.filter((x) => x.message.id !== bm.message.id));
+                              }}
+                              className="text-discord-gray-400 hover:text-red-400 opacity-0 group-hover:opacity-100 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <span className="font-semibold text-white text-xs">{bm.message.author?.name}</span>
+                            <span className="text-[10px] text-discord-gray-400">{bm.message.timestamp}</span>
+                          </div>
+                          <div className="text-sm text-gray-200 line-clamp-3 break-words">
+                            {bm.message.content || 'Медиа / опрос'}
+                          </div>
                         </div>
                       ))
                     )}
@@ -1204,9 +1337,15 @@ export function ChatArea() {
                   onChange={handleInputChange}
                   onPaste={handlePaste}
                   onKeyDown={handleKeyDown}
-                  disabled={uploadingFiles}
-                  placeholder={uploadingFiles ? 'Загрузка файлов...' : `Написать в #${channelName}`}
-                  className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400"
+                  disabled={uploadingFiles || slowmodeRemainingSec > 0}
+                  placeholder={
+                    uploadingFiles
+                      ? 'Загрузка файлов...'
+                      : slowmodeRemainingSec > 0
+                        ? `Медленный режим: подождите ${slowmodeRemainingSec} с...`
+                        : `Написать в #${channelName}`
+                  }
+                  className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400 disabled:opacity-60"
                 />
                 <button
                   type="button"
@@ -1292,16 +1431,33 @@ export function ChatArea() {
             </div>
           </div>
 
-          {/* Typing indicator */}
-          <div className="h-5 flex items-center px-1 text-[11px] text-discord-gray-300">
-            {typingText && (
-              <span className="flex items-center gap-1.5">
-                <span className="flex gap-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+          {/* Typing indicator & Slowmode status */}
+          <div className="h-5 flex items-center justify-between px-1 text-[11px] text-discord-gray-300 gap-2">
+            <div className="min-w-0 truncate">
+              {typingText && (
+                <span className="flex items-center gap-1.5">
+                  <span className="flex gap-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+                  </span>
+                  <span className="font-medium">{typingText}</span>
                 </span>
-                <span className="font-medium">{typingText}</span>
+              )}
+            </div>
+            {channelSlowmodeSec > 0 && (
+              <span
+                className={cn(
+                  'flex items-center gap-1 flex-shrink-0 tabular-nums',
+                  slowmodeRemainingSec > 0 ? 'text-amber-400 font-medium' : 'text-discord-gray-400'
+                )}
+              >
+                <Clock className="w-3 h-3" />
+                {canBypassSlowmode
+                  ? `Медленный режим (${channelSlowmodeSec} с) • обход`
+                  : slowmodeRemainingSec > 0
+                    ? `Подождите ${slowmodeRemainingSec} с`
+                    : `Медленный режим: ${channelSlowmodeSec} с`}
               </span>
             )}
           </div>
@@ -1581,6 +1737,16 @@ export function ChatArea() {
               <Pin className="w-4 h-4" />
             </div>
           )}
+          <div
+            className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+            onClick={() => {
+              toggleBookmark(ctxMessage.id);
+              setContextMenu(null);
+            }}
+          >
+            <span className="font-medium">{bookmarkedIds[ctxMessage.id] ? 'Убрать из избранного' : 'В избранное'}</span>
+            <Bookmark className="w-4 h-4" />
+          </div>
           {ctxCanDelete && (
             <>
               <div className="my-0.5 border-b border-[#2b2d31]"></div>

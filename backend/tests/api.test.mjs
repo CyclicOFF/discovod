@@ -50,10 +50,13 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
 
   let adminToken;
   let adminUser;
+  let secondToken;
   let inviteCode;
   let secondUser;
   let createdServer;
   let createdChannelId;
+  let createdMessageId;
+  let serverInviteCode;
 
   before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'discovod-test-'));
@@ -201,6 +204,7 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const regBody = await regRes.json();
     assert.ok(regBody.token);
     assert.equal(regBody.user.isAdmin, false);
+    secondToken = regBody.token;
     secondUser = regBody.user;
 
     const usersRes = await fetch(`${baseUrl}/api/users`, {
@@ -269,6 +273,7 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(srvInvRes.status, 201);
     const srvInvBody = await srvInvRes.json();
     assert.ok(srvInvBody.invite?.code);
+    serverInviteCode = srvInvBody.invite.code;
 
     // Stage 10: channel topic, privacy & reorder
     const patchChRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels/${createdChannelId}`, {
@@ -401,6 +406,7 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
 
     assert.equal(receivedMessage.content, testContent);
     assert.equal(receivedMessage.authorId, adminUser.id);
+    createdMessageId = receivedMessage.id;
 
     const msgsRes = await fetch(`${baseUrl}/api/messages`, {
       headers: { Authorization: `Bearer ${adminToken}` }
@@ -468,5 +474,133 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(updatedPollMsg.poll.question, 'Во что играем сегодня?');
     assert.deepEqual(updatedPollMsg.poll.options[0].voterIds, [adminUser.id]);
     assert.deepEqual(updatedPollMsg.poll.options[1].voterIds, []);
+  });
+
+  test('Stage 15: Slowmode, bans/unban, audit log, and bookmarks work end-to-end', async () => {
+    // 1. Set slowmode = 10s on createdChannelId
+    const slowRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels/${createdChannelId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ slowmodeSeconds: 10 })
+    });
+    assert.equal(slowRes.status, 200);
+    const slowBody = await slowRes.json();
+    assert.equal(slowBody.server.channels.find((c) => c.id === createdChannelId).slowmodeSeconds, 10);
+
+    // 2. Second user joins server, then gets banned and unbanned
+    const joinRes = await fetch(`${baseUrl}/api/servers/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secondToken}`
+      },
+      body: JSON.stringify({ code: serverInviteCode })
+    });
+    assert.equal(joinRes.status, 200);
+
+    const banRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${secondUser.id}/ban`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ reason: 'Тестовый бан' })
+    });
+    assert.equal(banRes.status, 200);
+
+    const bansListRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/bans`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(bansListRes.status, 200);
+    const bansListBody = await bansListRes.json();
+    assert.equal(bansListBody.bans.length, 1);
+    assert.equal(bansListBody.bans[0].userId, secondUser.id);
+    assert.equal(bansListBody.bans[0].reason, 'Тестовый бан');
+
+    const unbanRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/bans/${secondUser.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(unbanRes.status, 200);
+
+    const auditRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/audit-logs`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(auditRes.status, 200);
+    const auditBody = await auditRes.json();
+    const actions = auditBody.logs.map((l) => l.action);
+    assert.ok(actions.includes('CHANNEL_UPDATE'));
+    assert.ok(actions.includes('MEMBER_BAN'));
+    assert.ok(actions.includes('MEMBER_UNBAN'));
+
+    // 3. Rejoin and verify slowmode rejects second message from non-moderator
+    const rejoinRes = await fetch(`${baseUrl}/api/servers/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secondToken}`
+      },
+      body: JSON.stringify({ code: serverInviteCode })
+    });
+    assert.equal(rejoinRes.status, 200);
+
+    const rejectEvent = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(secondToken)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('Timed out waiting for SLOWMODE_REJECT'));
+      }, 5000);
+      let sentFirst = false;
+
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      ws.on('message', (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          ws.send(JSON.stringify({ action: 'SEND_MESSAGE', payload: { channelId: createdChannelId, content: 'First msg' } }));
+        } else if (ev.type === 'MESSAGE_CREATE' && !sentFirst && ev.payload?.message?.authorId === secondUser.id) {
+          sentFirst = true;
+          ws.send(JSON.stringify({ action: 'SEND_MESSAGE', payload: { channelId: createdChannelId, content: 'Second msg too fast' } }));
+        } else if (ev.type === 'SLOWMODE_REJECT') {
+          clearTimeout(timer);
+          ws.close();
+          resolve(ev.payload);
+        }
+      });
+    });
+    assert.equal(rejectEvent.channelId, createdChannelId);
+    assert.ok(rejectEvent.retryAfterSec >= 1);
+
+    // 4. Bookmarks CRUD
+    const addBmRes = await fetch(`${baseUrl}/api/users/me/bookmarks/${createdMessageId}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(addBmRes.status, 201);
+
+    const listBmRes = await fetch(`${baseUrl}/api/users/me/bookmarks`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(listBmRes.status, 200);
+    const listBmBody = await listBmRes.json();
+    assert.equal(listBmBody.bookmarks.length, 1);
+    assert.equal(listBmBody.bookmarks[0].message.id, createdMessageId);
+
+    const delBmRes = await fetch(`${baseUrl}/api/users/me/bookmarks/${createdMessageId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(delBmRes.status, 200);
+
+    const listBmRes2 = await fetch(`${baseUrl}/api/users/me/bookmarks`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const listBmBody2 = await listBmRes2.json();
+    assert.equal(listBmBody2.bookmarks.length, 0);
   });
 });

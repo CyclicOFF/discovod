@@ -4,7 +4,7 @@ import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
-import { db, getServerFull, getServersForUser, searchMessages } from '../db/index.js';
+import { addAuditLog, db, getServerAuditLogs, getServerBans, getServerFull, getServersForUser, searchMessages } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { Permission, ServerInvitePublic } from '../types.js';
 import { ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
@@ -304,6 +304,7 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
 
     db.prepare('UPDATE servers SET name = ? WHERE id = ?').run(name, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', name, 'Изменено название сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -494,6 +495,7 @@ export function createServersRouter(gateway: GatewayController): Router {
     const id = crypto.randomUUID();
     db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, serverId, categoryId, name, type, maxPos + 1, Date.now());
+    addAuditLog(serverId, req.user!.id, 'CHANNEL_CREATE', `#${name}`, type === 'voice' ? 'Голосовой канал' : 'Текстовый канал');
 
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
@@ -588,9 +590,23 @@ export function createServersRouter(gateway: GatewayController): Router {
       params.push(JSON.stringify(rawIds));
     }
 
+    if (req.body?.slowmodeSeconds !== undefined && typeof req.body.slowmodeSeconds === 'number' && Number.isFinite(req.body.slowmodeSeconds)) {
+      const cleanSlow = Math.max(0, Math.min(21600, Math.floor(req.body.slowmodeSeconds)));
+      updates.push('slowmode_seconds = ?');
+      params.push(cleanSlow);
+    }
+
     if (updates.length > 0) {
       params.push(channelId, serverId);
       db.prepare(`UPDATE channels SET ${updates.join(', ')} WHERE id = ? AND server_id = ?`).run(...params);
+      const chAfter = db.prepare('SELECT name, slowmode_seconds, is_private FROM channels WHERE id = ?').get(channelId) as
+        | { name: string; slowmode_seconds: number; is_private: number }
+        | undefined;
+      const details: string[] = [];
+      if (req.body?.slowmodeSeconds !== undefined) details.push(`Slowmode: ${chAfter?.slowmode_seconds || 0}с`);
+      if (req.body?.isPrivate !== undefined) details.push(chAfter?.is_private ? 'Приватный' : 'Публичный');
+      if (req.body?.topic !== undefined) details.push('Обновлена тема');
+      addAuditLog(serverId, req.user!.id, 'CHANNEL_UPDATE', `#${chAfter?.name || channelId}`, details.join(', ') || null);
     }
 
     const server = getServerFull(serverId);
@@ -605,8 +621,14 @@ export function createServersRouter(gateway: GatewayController): Router {
       res.status(403).json({ error: 'Недостаточно прав для удаления канала' });
       return;
     }
+    const existingCh = db.prepare('SELECT name FROM channels WHERE id = ? AND server_id = ?').get(channelId, serverId) as
+      | { name: string }
+      | undefined;
     db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
     db.prepare('DELETE FROM channels WHERE id = ? AND server_id = ?').run(channelId, serverId);
+    if (existingCh) {
+      addAuditLog(serverId, req.user!.id, 'CHANNEL_DELETE', `#${existingCh.name}`);
+    }
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -637,6 +659,7 @@ export function createServersRouter(gateway: GatewayController): Router {
     const id = crypto.randomUUID();
     db.prepare('INSERT INTO roles (id, server_id, name, color, position, hoist, permissions) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, serverId, name, color, maxPos + 1, hoist, JSON.stringify(permissions));
+    addAuditLog(serverId, req.user!.id, 'ROLE_CREATE', name);
 
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
@@ -734,6 +757,8 @@ export function createServersRouter(gateway: GatewayController): Router {
     if (updates.length > 0) {
       params.push(roleId, serverId);
       db.prepare(`UPDATE roles SET ${updates.join(', ')} WHERE id = ? AND server_id = ?`).run(...params);
+      const rAfter = db.prepare('SELECT name FROM roles WHERE id = ?').get(roleId) as { name: string } | undefined;
+      addAuditLog(serverId, req.user!.id, 'ROLE_UPDATE', rAfter?.name || roleId);
     }
 
     const server = getServerFull(serverId);
@@ -748,7 +773,11 @@ export function createServersRouter(gateway: GatewayController): Router {
       res.status(403).json({ error: 'Недостаточно прав для удаления роли' });
       return;
     }
+    const rBefore = db.prepare('SELECT name FROM roles WHERE id = ? AND server_id = ?').get(roleId, serverId) as
+      | { name: string }
+      | undefined;
     db.prepare('DELETE FROM roles WHERE id = ? AND server_id = ?').run(roleId, serverId);
+    if (rBefore) addAuditLog(serverId, req.user!.id, 'ROLE_DELETE', rBefore.name);
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -789,6 +818,11 @@ export function createServersRouter(gateway: GatewayController): Router {
       return;
     }
 
+    const targetUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
+      | { display_name: string; username: string }
+      | undefined;
+    addAuditLog(serverId, req.user!.id, 'MEMBER_ROLES_UPDATE', targetUser?.display_name || targetUser?.username || targetUserId);
+
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -813,8 +847,12 @@ export function createServersRouter(gateway: GatewayController): Router {
       return;
     }
 
+    const kickedUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
+      | { display_name: string; username: string }
+      | undefined;
     db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
     db.prepare('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+    addAuditLog(serverId, req.user!.id, 'MEMBER_KICK', kickedUser?.display_name || kickedUser?.username || targetUserId);
 
     gateway.broadcastServerDelete(serverId, [targetUserId]);
     gateway.broadcastServerUpdate(serverId);
@@ -839,15 +877,67 @@ export function createServersRouter(gateway: GatewayController): Router {
       return;
     }
 
+    const bannedUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
+      | { display_name: string; username: string }
+      | undefined;
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : null;
     db.prepare('INSERT OR REPLACE INTO server_bans (server_id, user_id, reason, created_at) VALUES (?, ?, ?, ?)')
       .run(serverId, targetUserId, reason, Date.now());
     db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
     db.prepare('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+    addAuditLog(
+      serverId,
+      req.user!.id,
+      'MEMBER_BAN',
+      bannedUser?.display_name || bannedUser?.username || targetUserId,
+      reason ? `Причина: ${reason}` : null
+    );
 
     gateway.broadcastServerDelete(serverId, [targetUserId]);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server: getServerFull(serverId) });
+  });
+
+  // Bans list & Unban
+  router.get('/:serverId/bans', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'BAN_MEMBERS')) {
+      res.status(403).json({ error: 'Недостаточно прав для просмотра блокировок' });
+      return;
+    }
+    res.json({ bans: getServerBans(serverId) });
+  });
+
+  router.delete('/:serverId/bans/:userId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const targetUserId = String(req.params.userId);
+    if (!hasPermission(serverId, req.user!.id, 'BAN_MEMBERS')) {
+      res.status(403).json({ error: 'Недостаточно прав для снятия блокировки' });
+      return;
+    }
+    const existing = db.prepare('SELECT 1 FROM server_bans WHERE server_id = ? AND user_id = ?').get(serverId, targetUserId);
+    if (!existing) {
+      res.status(404).json({ error: 'Блокировка не найдена' });
+      return;
+    }
+    const targetUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
+      | { display_name: string; username: string }
+      | undefined;
+    db.prepare('DELETE FROM server_bans WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
+    addAuditLog(serverId, req.user!.id, 'MEMBER_UNBAN', targetUser?.display_name || targetUser?.username || targetUserId);
+    res.json({ ok: true });
+  });
+
+  // Audit Log
+  router.get('/:serverId/audit-logs', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для просмотра журнала аудита' });
+      return;
+    }
+    const action = typeof req.query.action === 'string' ? req.query.action : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 100;
+    res.json({ logs: getServerAuditLogs(serverId, action, Number.isFinite(limit) ? limit : 100) });
   });
 
   // Server Invites
@@ -1052,6 +1142,7 @@ export function createServersRouter(gateway: GatewayController): Router {
     const audioUrl = `/uploads/sounds/${req.file.filename}`;
     db.prepare('INSERT INTO server_sounds (id, server_id, name, emoji, audio_url, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, serverId, name, emoji, audioUrl, req.user!.id, Date.now());
+    addAuditLog(serverId, req.user!.id, 'SOUND_CREATE', name);
 
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
@@ -1065,8 +1156,8 @@ export function createServersRouter(gateway: GatewayController): Router {
       res.status(403).json({ error: 'Недостаточно прав для удаления звуков' });
       return;
     }
-    const existing = db.prepare('SELECT audio_url FROM server_sounds WHERE id = ? AND server_id = ?').get(soundId, serverId) as
-      | { audio_url: string }
+    const existing = db.prepare('SELECT name, audio_url FROM server_sounds WHERE id = ? AND server_id = ?').get(soundId, serverId) as
+      | { name: string; audio_url: string }
       | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Звук не найден' });
@@ -1074,6 +1165,7 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
     safeRemoveFile(existing.audio_url);
     db.prepare('DELETE FROM server_sounds WHERE id = ? AND server_id = ?').run(soundId, serverId);
+    addAuditLog(serverId, req.user!.id, 'SOUND_DELETE', existing.name);
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });

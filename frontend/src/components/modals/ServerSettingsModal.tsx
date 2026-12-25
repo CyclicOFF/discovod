@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Ban, Check, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserMinus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Check, ClipboardList, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserCheck, UserMinus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
-import type { Permission, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
+import type { AuditLogEntry, Permission, ServerBan, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 
@@ -18,7 +18,23 @@ const PERMISSION_META: Array<{ key: Permission; label: string; desc: string }> =
   { key: 'CREATE_INVITE', label: 'Создавать приглашения', desc: 'Генерировать инвайт-коды на этот сервер.' }
 ];
 
-type TabId = 'overview' | 'roles' | 'members' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
+type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  SERVER_UPDATE: 'Изменение сервера',
+  CHANNEL_CREATE: 'Создание канала',
+  CHANNEL_UPDATE: 'Настройка канала',
+  CHANNEL_DELETE: 'Удаление канала',
+  ROLE_CREATE: 'Создание роли',
+  ROLE_UPDATE: 'Изменение роли',
+  ROLE_DELETE: 'Удаление роли',
+  MEMBER_ROLES_UPDATE: 'Роли участника',
+  MEMBER_KICK: 'Кик участника',
+  MEMBER_BAN: 'Бан участника',
+  MEMBER_UNBAN: 'Разбан участника',
+  SOUND_CREATE: 'Добавлен звук',
+  SOUND_DELETE: 'Удалён звук'
+};
 
 export function ServerSettingsModal() {
   const {
@@ -70,6 +86,14 @@ export function ServerSettingsModal() {
   const [newSoundFile, setNewSoundFile] = useState<File | null>(null);
   const [uploadingSound, setUploadingSound] = useState(false);
 
+  // Bans & Audit state
+  const [bans, setBans] = useState<ServerBan[]>([]);
+  const [bansLoading, setBansLoading] = useState(false);
+  const [banSearch, setBanSearch] = useState('');
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditFilter, setAuditFilter] = useState('');
+
   const server = serverSettings ? servers.find((s) => s.id === serverSettings.serverId) : undefined;
 
   useEffect(() => {
@@ -114,11 +138,41 @@ export function ServerSettingsModal() {
     }
   }, [server]);
 
+  const loadBans = useCallback(async () => {
+    if (!server) return;
+    setBansLoading(true);
+    try {
+      const res = await api.getServerBans(server.id);
+      setBans(res.bans);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Не удалось загрузить блокировки' });
+    } finally {
+      setBansLoading(false);
+    }
+  }, [server]);
+
+  const loadAuditLogs = useCallback(async (action?: string) => {
+    if (!server) return;
+    setAuditLoading(true);
+    try {
+      const res = await api.getServerAuditLogs(server.id, action || undefined);
+      setAuditLogs(res.logs);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Не удалось загрузить журнал аудита' });
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [server]);
+
   useEffect(() => {
     if (serverSettings && activeTab === 'invites' && server) {
       loadInvites();
+    } else if (serverSettings && activeTab === 'bans' && server) {
+      loadBans();
+    } else if (serverSettings && activeTab === 'audit' && server) {
+      loadAuditLogs(auditFilter);
     }
-  }, [serverSettings, activeTab, server, loadInvites]);
+  }, [serverSettings, activeTab, server, loadInvites, loadBans, loadAuditLogs, auditFilter]);
 
   useEffect(() => {
     if (!serverSettings) return;
@@ -149,6 +203,8 @@ export function ServerSettingsModal() {
     { id: 'stickers', label: 'Стикеры', visible: canManageServer },
     { id: 'soundboard', label: 'Саундборд', visible: canManageServer },
     { id: 'members', label: 'Участники', visible: true },
+    { id: 'bans', label: 'Блокировки', visible: canBan },
+    { id: 'audit', label: 'Журнал аудита', visible: canManageServer },
     { id: 'invites', label: 'Приглашения', visible: canInvite }
   ];
 
@@ -1040,6 +1096,141 @@ export function ServerSettingsModal() {
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* BANS TAB */}
+          {activeTab === 'bans' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                <Ban className="w-5 h-5 text-red-400" />
+                Заблокированные пользователи
+              </h2>
+              <p className="text-sm text-discord-gray-400 mb-4">
+                Пользователи из этого списка не могут войти на сервер по приглашениям, пока блокировка не снята.
+              </p>
+
+              <input
+                type="text"
+                value={banSearch}
+                onChange={(e) => setBanSearch(e.target.value)}
+                placeholder="Поиск по нику..."
+                className="w-full h-9 px-3 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 placeholder-discord-gray-400 outline-none mb-4"
+              />
+
+              <div className="bg-[#1a1b1f] rounded-lg border border-white/[0.06] divide-y divide-white/[0.05]">
+                {bansLoading ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Загрузка...</div>
+                ) : bans.filter((b) => `${b.displayName} ${b.username}`.toLowerCase().includes(banSearch.trim().toLowerCase())).length === 0 ? (
+                  <div className="p-6 text-sm text-discord-gray-400 text-center">Список блокировок пуст.</div>
+                ) : (
+                  bans
+                    .filter((b) => `${b.displayName} ${b.username}`.toLowerCase().includes(banSearch.trim().toLowerCase()))
+                    .map((b) => {
+                      const av = resolveAssetUrl(b.avatarUrl);
+                      return (
+                        <div key={b.userId} className="flex items-center justify-between gap-3 px-4 py-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-discord-blue overflow-hidden flex items-center justify-center text-white text-sm font-bold flex-shrink-0">
+                              {av ? <img src={av} alt={b.displayName} className="w-full h-full object-cover" /> : b.displayName.charAt(0).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-white truncate">
+                                {b.displayName} <span className="text-xs font-normal text-discord-gray-400">@{b.username}</span>
+                              </div>
+                              <div className="text-xs text-discord-gray-400 truncate">
+                                {b.reason ? `Причина: ${b.reason}` : 'Причина не указана'}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await api.unbanMember(server.id, b.userId);
+                                setBans((prev) => prev.filter((x) => x.userId !== b.userId));
+                                setFeedback({ type: 'ok', text: `Пользователь ${b.displayName} разблокирован` });
+                              } catch (err: any) {
+                                setFeedback({ type: 'err', text: err?.message || 'Ошибка разбана' });
+                              }
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white text-xs font-semibold cursor-pointer transition-colors flex-shrink-0"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            Разбанить
+                          </button>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* AUDIT LOG TAB */}
+          {activeTab === 'audit' && (
+            <div>
+              <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <ClipboardList className="w-5 h-5 text-discord-blue" />
+                  Журнал аудита
+                </h2>
+                <select
+                  value={auditFilter}
+                  onChange={(e) => setAuditFilter(e.target.value)}
+                  className="h-9 px-3 rounded bg-[#121317] border border-white/[0.06] text-xs text-gray-200 outline-none"
+                >
+                  <option value="">Все действия</option>
+                  {Object.entries(AUDIT_ACTION_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="bg-[#1a1b1f] rounded-lg border border-white/[0.06] divide-y divide-white/[0.05]">
+                {auditLoading ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Загрузка...</div>
+                ) : auditLogs.length === 0 ? (
+                  <div className="p-6 text-sm text-discord-gray-400 text-center">Записей в журнале аудита пока нет.</div>
+                ) : (
+                  auditLogs.map((log) => {
+                    const av = resolveAssetUrl(log.actorAvatarUrl);
+                    const dateStr = new Date(log.createdAt).toLocaleString('ru-RU', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    });
+                    return (
+                      <div key={log.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-full bg-discord-blue overflow-hidden flex items-center justify-center text-white text-xs font-bold flex-shrink-0 mt-0.5">
+                            {av ? <img src={av} alt={log.actorName} className="w-full h-full object-cover" /> : log.actorName.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm text-gray-200">
+                              <span className="font-semibold text-white">{log.actorName}</span>{' '}
+                              <span className="text-discord-gray-400">• {AUDIT_ACTION_LABELS[log.action] || log.action}</span>
+                              {log.targetName && (
+                                <>
+                                  {' '}
+                                  <span className="font-medium text-[#99a5ff]">{log.targetName}</span>
+                                </>
+                              )}
+                            </div>
+                            {log.details && (
+                              <div className="text-xs text-discord-gray-400 mt-0.5 break-words">{log.details}</div>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-discord-gray-400 flex-shrink-0 tabular-nums">{dateStr}</span>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>

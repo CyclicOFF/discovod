@@ -83,6 +83,7 @@ export interface ServerChannel {
   topic?: string;
   isPrivate?: boolean;
   allowedRoleIds?: string[];
+  slowmodeSeconds?: number;
   createdAt: number;
 }
 
@@ -171,6 +172,38 @@ export interface ServerInvitePublic {
   uses: number;
   expiresAt: number | null;
   createdAt: number;
+}
+
+export interface ServerBanPublic {
+  serverId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  reason: string | null;
+  createdAt: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  serverId: string;
+  actorId: string | null;
+  actorName: string;
+  actorAvatarUrl: string | null;
+  action: string;
+  targetName: string | null;
+  details: string | null;
+  createdAt: number;
+}
+
+export interface BookmarkedMessage {
+  message: Message;
+  bookmarkedAt: number;
+  channelId: string;
+  channelName: string;
+  serverId: string | null;
+  serverName: string | null;
+  isDm: boolean;
 }
 
 export interface MessageAttachment {
@@ -399,6 +432,7 @@ export type ServerEvent =
         dms: DmChannel[];
         readStates: Record<string, number>;
         voiceStates: Record<string, VoiceParticipant[]>;
+        bookmarkedIds?: string[];
       };
     }
   | {
@@ -508,5 +542,12 @@ export type ServerEvent =
         sound: ServerSound;
         playedBy: string;
         playedByName: string;
+      };
+    }
+  | {
+      type: 'SLOWMODE_REJECT';
+      payload: {
+        channelId: string;
+        retryAfterSec: number;
       };
     };

@@ -20,6 +20,7 @@ export type ServerEvent =
         dms: DmChannel[];
         readStates: Record<string, number>;
         voiceStates: Record<string, VoiceParticipant[]>;
+        bookmarkedIds?: string[];
       };
     }
   | { type: 'VOICE_STATES_SYNC'; payload: { voiceStates: Record<string, VoiceParticipant[]> } }
@@ -55,6 +56,13 @@ export type ServerEvent =
         sound: ServerSound;
         playedBy: string;
         playedByName: string;
+      };
+    }
+  | {
+      type: 'SLOWMODE_REJECT';
+      payload: {
+        channelId: string;
+        retryAfterSec: number;
       };
     };
 
@@ -199,6 +207,9 @@ class SocketClient {
         if (event.payload.messagesByChannel) {
           store.setInitialMessages(event.payload.messagesByChannel);
         }
+        if (event.payload.bookmarkedIds) {
+          store.setBookmarkedIds(event.payload.bookmarkedIds);
+        }
         break;
 
       case 'VOICE_STATES_SYNC':
@@ -334,6 +345,10 @@ class SocketClient {
 
       case 'PRESENCE_UPDATE':
         store.updateUserPresence(event.payload.userId, event.payload.status);
+        break;
+
+      case 'SLOWMODE_REJECT':
+        store.rejectSlowmode(event.payload.channelId, event.payload.retryAfterSec);
         break;
 
       default:

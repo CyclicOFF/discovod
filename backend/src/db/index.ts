@@ -1,6 +1,9 @@
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { DB_PATH } from '../config.js';
 import type {
+  AuditLogEntry,
+  BookmarkedMessage,
   DmChannel,
   Message,
   MessageAttachment,
@@ -9,6 +12,7 @@ import type {
   MessageReaction,
   MessageRow,
   Permission,
+  ServerBanPublic,
   ServerCategory,
   ServerChannel,
   ServerEmoji,
@@ -153,6 +157,33 @@ if (!chColSet.has('is_private')) {
 if (!chColSet.has('allowed_role_ids')) {
   db.exec("ALTER TABLE channels ADD COLUMN allowed_role_ids TEXT NOT NULL DEFAULT '[]';");
 }
+if (!chColSet.has('slowmode_seconds')) {
+  db.exec('ALTER TABLE channels ADD COLUMN slowmode_seconds INTEGER NOT NULL DEFAULT 0;');
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    actor_id TEXT,
+    action TEXT NOT NULL,
+    target_name TEXT,
+    details TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_audit_server ON audit_logs(server_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS user_bookmarks (
+    user_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, message_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON user_bookmarks(user_id, created_at DESC);
+`);
 
 // Create messages table
 db.exec(`
@@ -336,6 +367,7 @@ export function getServerFull(serverId: string): ServerFull | null {
       topic: string | null;
       is_private: number | null;
       allowed_role_ids: string | null;
+      slowmode_seconds: number | null;
       created_at: number;
     }>
   ).map<ServerChannel>((ch) => ({
@@ -348,6 +380,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     topic: ch.topic || '',
     isPrivate: Boolean(ch.is_private),
     allowedRoleIds: safeParseJsonArray<string>(ch.allowed_role_ids),
+    slowmodeSeconds: Number(ch.slowmode_seconds || 0),
     createdAt: Number(ch.created_at)
   }));
 
@@ -873,5 +906,145 @@ export function saveMessage(msg: Message): void {
 
 export function removeMessage(messageId: string): void {
   db.prepare('DELETE FROM message_reactions WHERE message_id = ?').run(messageId);
+  db.prepare('DELETE FROM user_bookmarks WHERE message_id = ?').run(messageId);
   db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
+}
+
+export function addAuditLog(
+  serverId: string,
+  actorId: string | null,
+  action: string,
+  targetName?: string | null,
+  details?: string | null
+): void {
+  try {
+    db.prepare(`
+      INSERT INTO audit_logs (id, server_id, actor_id, action, target_name, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(crypto.randomUUID(), serverId, actorId, action, targetName || null, details || null, Date.now());
+  } catch (err) {
+    console.warn('[AuditLog] Failed to insert audit entry:', err);
+  }
+}
+
+export function getServerAuditLogs(serverId: string, actionFilter?: string, limit = 100): AuditLogEntry[] {
+  const safeLimit = Math.min(Math.max(1, limit), 200);
+  const rows = actionFilter && actionFilter.trim()
+    ? (db.prepare(`
+        SELECT a.*, u.username as actor_username, u.display_name as actor_display_name, u.avatar_url as actor_avatar_url
+        FROM audit_logs a
+        LEFT JOIN users u ON u.id = a.actor_id
+        WHERE a.server_id = ? AND a.action = ?
+        ORDER BY a.created_at DESC
+        LIMIT ?
+      `).all(serverId, actionFilter.trim(), safeLimit) as Array<any>)
+    : (db.prepare(`
+        SELECT a.*, u.username as actor_username, u.display_name as actor_display_name, u.avatar_url as actor_avatar_url
+        FROM audit_logs a
+        LEFT JOIN users u ON u.id = a.actor_id
+        WHERE a.server_id = ?
+        ORDER BY a.created_at DESC
+        LIMIT ?
+      `).all(serverId, safeLimit) as Array<any>);
+
+  return rows.map((r) => ({
+    id: r.id,
+    serverId: r.server_id,
+    actorId: r.actor_id || null,
+    actorName: r.actor_display_name || r.actor_username || 'Система',
+    actorAvatarUrl: r.actor_avatar_url || null,
+    action: r.action,
+    targetName: r.target_name || null,
+    details: r.details || null,
+    createdAt: Number(r.created_at)
+  }));
+}
+
+export function getServerBans(serverId: string): ServerBanPublic[] {
+  const rows = db.prepare(`
+    SELECT b.server_id, b.user_id, b.reason, b.created_at, u.username, u.display_name, u.avatar_url
+    FROM server_bans b
+    LEFT JOIN users u ON u.id = b.user_id
+    WHERE b.server_id = ?
+    ORDER BY b.created_at DESC
+  `).all(serverId) as Array<any>;
+
+  return rows.map((r) => ({
+    serverId: r.server_id,
+    userId: r.user_id,
+    username: r.username || 'deleted',
+    displayName: r.display_name || r.username || 'Удалённый пользователь',
+    avatarUrl: r.avatar_url || null,
+    reason: r.reason || null,
+    createdAt: Number(r.created_at)
+  }));
+}
+
+export function getUserBookmarkedIds(userId: string): string[] {
+  const rows = db.prepare('SELECT message_id FROM user_bookmarks WHERE user_id = ? ORDER BY created_at DESC').all(userId) as Array<{
+    message_id: string;
+  }>;
+  return rows.map((r) => String(r.message_id));
+}
+
+export function addBookmark(userId: string, messageId: string): boolean {
+  const msg = db.prepare('SELECT channel_id FROM messages WHERE id = ?').get(messageId) as { channel_id: string } | undefined;
+  if (!msg) return false;
+  db.prepare(`
+    INSERT OR REPLACE INTO user_bookmarks (user_id, message_id, channel_id, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run(userId, messageId, msg.channel_id, Date.now());
+  return true;
+}
+
+export function removeBookmark(userId: string, messageId: string): void {
+  db.prepare('DELETE FROM user_bookmarks WHERE user_id = ? AND message_id = ?').run(userId, messageId);
+}
+
+export function getUserBookmarks(userId: string): BookmarkedMessage[] {
+  const rows = db.prepare(`
+    SELECT m.*, ub.created_at as bookmarked_at
+    FROM user_bookmarks ub
+    INNER JOIN messages m ON m.id = ub.message_id
+    WHERE ub.user_id = ?
+    ORDER BY ub.created_at DESC
+    LIMIT 100
+  `).all(userId) as unknown as Array<MessageRow & { bookmarked_at: number }>;
+
+  if (rows.length === 0) return [];
+  const hydrated = hydrateRows(rows);
+  const channelStmt = db.prepare(`
+    SELECT c.name as channel_name, s.id as server_id, s.name as server_name
+    FROM channels c
+    LEFT JOIN servers s ON s.id = c.server_id
+    WHERE c.id = ?
+  `);
+  const dmStmt = db.prepare('SELECT id, type, name FROM dm_channels WHERE id = ?');
+
+  return hydrated.map((msg, idx) => {
+    const chInfo = channelStmt.get(msg.channelId) as
+      | { channel_name: string; server_id: string | null; server_name: string | null }
+      | undefined;
+    if (chInfo) {
+      return {
+        message: msg,
+        bookmarkedAt: Number(rows[idx].bookmarked_at),
+        channelId: msg.channelId,
+        channelName: chInfo.channel_name,
+        serverId: chInfo.server_id,
+        serverName: chInfo.server_name,
+        isDm: false
+      };
+    }
+    const dmInfo = dmStmt.get(msg.channelId) as { id: string; type: string; name: string | null } | undefined;
+    return {
+      message: msg,
+      bookmarkedAt: Number(rows[idx].bookmarked_at),
+      channelId: msg.channelId,
+      channelName: dmInfo?.name || 'Личные сообщения',
+      serverId: null,
+      serverName: null,
+      isDm: true
+    };
+  });
 }

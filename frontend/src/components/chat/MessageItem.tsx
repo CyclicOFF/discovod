@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BarChart2, Check, CornerUpLeft, Download, FileText, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, SmilePlus, Trash2, X } from 'lucide-react';
+import { BarChart2, Bookmark, Check, CornerUpLeft, Download, FileText, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, SmilePlus, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
@@ -58,7 +58,7 @@ export function MessageItem({
   onJumpToMessage,
   onContextMenu
 }: MessageProps) {
-  const { setUserPopout, users, servers, currentUser, fontSize, compactMode, activeVoiceChannelId } = useAppStore();
+  const { setUserPopout, users, servers, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark } = useAppStore();
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -107,6 +107,7 @@ export function MessageItem({
   const isOwn = Boolean(authorId && currentUser?.id && authorId === currentUser.id);
   const canDelete = isOwn || Boolean(canModerate) || !authorId;
   const canPin = isOwn || Boolean(canModerate);
+  const isBookmarked = Boolean(bookmarkedIds[message.id]);
 
   const content = message.content || '';
   const mentionsMe = Boolean(
@@ -329,6 +330,17 @@ export function MessageItem({
               <Pin className="w-3.5 h-3.5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => toggleBookmark(message.id)}
+            title={isBookmarked ? 'Убрать из избранного' : 'В избранное'}
+            className={cn(
+              'w-7 h-7 rounded hover:bg-white/10 active:scale-95 flex items-center justify-center cursor-pointer transition-all',
+              isBookmarked ? 'text-[#f0b232]' : 'text-discord-gray-300 hover:text-white'
+            )}
+          >
+            <Bookmark className={cn('w-3.5 h-3.5', isBookmarked && 'fill-current')} />
+          </button>
           {canDelete && (
             <button
               type="button"

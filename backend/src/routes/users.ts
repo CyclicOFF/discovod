@@ -4,7 +4,7 @@ import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
-import { db } from '../db/index.js';
+import { addBookmark, db, getUserBookmarkedIds, getUserBookmarks, removeBookmark } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { UserRow, UserStatus } from '../types.js';
 import { toPublicUser } from '../utils/auth.js';
@@ -232,6 +232,29 @@ export function createUsersRouter(gateway: GatewayController): Router {
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
     gateway.broadcastUserUpdate(updated);
     res.json({ user: toPublicUser(updated) });
+  });
+
+  // User Bookmarks
+  router.get('/me/bookmarks', (req, res) => {
+    const userId = req.user!.id;
+    res.json({
+      bookmarks: getUserBookmarks(userId),
+      bookmarkedIds: getUserBookmarkedIds(userId)
+    });
+  });
+
+  router.post('/me/bookmarks/:messageId', (req, res) => {
+    const ok = addBookmark(req.user!.id, String(req.params.messageId));
+    if (!ok) {
+      res.status(404).json({ error: 'Сообщение не найдено' });
+      return;
+    }
+    res.status(201).json({ ok: true });
+  });
+
+  router.delete('/me/bookmarks/:messageId', (req, res) => {
+    removeBookmark(req.user!.id, String(req.params.messageId));
+    res.json({ ok: true });
   });
 
   return router;
