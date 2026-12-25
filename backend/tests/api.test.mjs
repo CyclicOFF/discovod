@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { generateTotpCode } from '../dist/utils/totp.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,10 +69,12 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
       cwd: BACKEND_ROOT,
       env: {
         ...process.env,
+        NODE_ENV: 'test',
         HOST: '127.0.0.1',
         PORT: String(port),
         DB_PATH: path.join(tmpDir, 'test.db'),
         UPLOADS_DIR: path.join(tmpDir, 'uploads'),
+        BACKUP_DIR: path.join(tmpDir, 'backups'),
         JWT_SECRET: 'ci-test-secret-key-123456'
       },
       stdio: ['ignore', 'pipe', 'pipe']
@@ -602,5 +605,200 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     });
     const listBmBody2 = await listBmRes2.json();
     assert.equal(listBmBody2.bookmarks.length, 0);
+  });
+
+  test('Stage 16: TOTP 2FA + backup codes, active sessions revocation, and SQLite backup work end-to-end', async () => {
+    // 1. Setup 2FA for secondUser
+    const setupRes = await fetch(`${baseUrl}/api/auth/2fa/setup`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secondToken}` }
+    });
+    assert.equal(setupRes.status, 200);
+    const setupBody = await setupRes.json();
+    assert.ok(setupBody.secret);
+    assert.ok(setupBody.otpauthUrl.startsWith('otpauth://totp/'));
+    assert.ok(setupBody.qrDataUrl.startsWith('data:image/png;base64,'));
+
+    // 2. Wrong TOTP code rejected; valid TOTP code enables 2FA and returns 8 backup codes
+    const badEnableRes = await fetch(`${baseUrl}/api/auth/2fa/enable`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secondToken}`
+      },
+      body: JSON.stringify({ code: '000000' })
+    });
+    assert.equal(badEnableRes.status, 400);
+
+    const validCode = generateTotpCode(setupBody.secret);
+    const enableRes = await fetch(`${baseUrl}/api/auth/2fa/enable`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secondToken}`
+      },
+      body: JSON.stringify({ code: validCode })
+    });
+    assert.equal(enableRes.status, 200);
+    const enableBody = await enableRes.json();
+    assert.equal(enableBody.ok, true);
+    assert.equal(enableBody.user.totpEnabled, true);
+    assert.equal(enableBody.backupCodes.length, 8);
+    assert.equal(enableBody.user.backupCodesRemaining, 8);
+
+    // 3. Login requires 2FA and tempToken cannot access /api/auth/me
+    const loginStep1Res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'friend1', password: 'password123' })
+    });
+    assert.equal(loginStep1Res.status, 200);
+    const loginStep1Body = await loginStep1Res.json();
+    assert.equal(loginStep1Body.requiresTwoFactor, true);
+    assert.ok(loginStep1Body.tempToken);
+    assert.equal(loginStep1Body.token, undefined);
+
+    const tempMeRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${loginStep1Body.tempToken}` }
+    });
+    assert.equal(tempMeRes.status, 401);
+
+    // 4. Complete login with TOTP code -> sessionTokenA
+    const login2faRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tempToken: loginStep1Body.tempToken,
+        code: generateTotpCode(setupBody.secret)
+      })
+    });
+    assert.equal(login2faRes.status, 200);
+    const login2faBody = await login2faRes.json();
+    assert.ok(login2faBody.token);
+    const sessionTokenA = login2faBody.token;
+
+    // 5. Complete second login with backup code -> sessionTokenB (consumes 1 code)
+    const loginStep1ResB = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'friend1', password: 'password123' })
+    });
+    const loginStep1BodyB = await loginStep1ResB.json();
+
+    const loginBackupRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tempToken: loginStep1BodyB.tempToken,
+        code: enableBody.backupCodes[0]
+      })
+    });
+    assert.equal(loginBackupRes.status, 200);
+    const loginBackupBody = await loginBackupRes.json();
+    assert.equal(loginBackupBody.user.backupCodesRemaining, 7);
+    const sessionTokenB = loginBackupBody.token;
+
+    // Reusing the same backup code must fail
+    const loginStep1ResC = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: 'friend1', password: 'password123' })
+    });
+    const loginStep1BodyC = await loginStep1ResC.json();
+    const reuseRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tempToken: loginStep1BodyC.tempToken,
+        code: enableBody.backupCodes[0]
+      })
+    });
+    assert.equal(reuseRes.status, 401);
+
+    // 6. Active sessions listing & revocation closes WS with 4001 and invalidates REST
+    const sessionsRes = await fetch(`${baseUrl}/api/auth/sessions`, {
+      headers: { Authorization: `Bearer ${sessionTokenA}` }
+    });
+    assert.equal(sessionsRes.status, 200);
+    const sessionsBody = await sessionsRes.json();
+    assert.ok(sessionsBody.sessions.length >= 2);
+    const currentSession = sessionsBody.sessions.find((s) => s.isCurrent);
+    const otherSession = sessionsBody.sessions.find((s) => !s.isCurrent);
+    assert.ok(currentSession);
+    assert.ok(otherSession);
+
+    const wsClosedCode = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(sessionTokenB)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('Timed out waiting for WS 4001 on session revoke'));
+      }, 5000);
+
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      ws.on('message', async (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          const revRes = await fetch(`${baseUrl}/api/auth/sessions/${otherSession.id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${sessionTokenA}` }
+          });
+          assert.equal(revRes.status, 200);
+        }
+      });
+      ws.on('close', (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    assert.equal(wsClosedCode, 4001);
+
+    const revokedMeRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${sessionTokenB}` }
+    });
+    assert.equal(revokedMeRes.status, 401);
+
+    // 7. Disable 2FA
+    const disableRes = await fetch(`${baseUrl}/api/auth/2fa/disable`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionTokenA}`
+      },
+      body: JSON.stringify({
+        password: 'password123',
+        code: generateTotpCode(setupBody.secret)
+      })
+    });
+    assert.equal(disableRes.status, 200);
+    const disableBody = await disableRes.json();
+    assert.equal(disableBody.user.totpEnabled, false);
+
+    // 8. SQLite online backup & 14-day retention pruning
+    const backupsDir = path.join(tmpDir, 'backups');
+    fs.mkdirSync(backupsDir, { recursive: true });
+    const oldFile = path.join(backupsDir, 'discovod-2020-01-01_000000.db');
+    fs.writeFileSync(oldFile, 'old-dummy');
+    const twentyDaysAgo = new Date(Date.now() - 20 * 86_400_000);
+    fs.utimesSync(oldFile, twentyDaysAgo, twentyDaysAgo);
+
+    const createBackupRes = await fetch(`${baseUrl}/api/auth/backups`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(createBackupRes.status, 201);
+    const createBackupBody = await createBackupRes.json();
+    assert.ok(createBackupBody.backup.filename.startsWith('discovod-'));
+    assert.ok(createBackupBody.backup.sizeBytes > 0);
+    assert.equal(fs.existsSync(oldFile), false);
+
+    const listBackupsRes = await fetch(`${baseUrl}/api/auth/backups`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(listBackupsRes.status, 200);
+    const listBackupsBody = await listBackupsRes.json();
+    assert.ok(listBackupsBody.backups.some((b) => b.filename === createBackupBody.backup.filename));
   });
 });

@@ -34,6 +34,9 @@ if [[ "$(git rev-parse HEAD)" != "$commit" ]]; then
   exit 1
 fi
 
+mkdir -p backups
+chmod +x scripts/backup-db.sh || true
+
 docker image prune -f || true
 
 # Compose automatically picks up server-local compose.override.yaml while preserving volumes.
@@ -52,9 +55,20 @@ for attempt in $(seq 1 15); do
 done
 
 docker compose ps
+mkdir -p backups
+chmod +x scripts/backup-db.sh || true
+
 docker image prune -f || true
 
 if [[ "$healthy" != 1 ]]; then
   echo 'Internal health check failed' >&2
   exit 1
+fi
+
+echo 'Ensuring daily SQLite backup and cron schedule...'
+bash scripts/backup-db.sh --daily || echo 'Warning: initial daily backup check returned non-zero' >&2
+
+if command -v crontab >/dev/null 2>&1; then
+  CRON_CMD="15 4 * * * /bin/bash $PWD/scripts/backup-db.sh --daily >> $PWD/backups/backup.log 2>&1"
+  ( crontab -l 2>/dev/null | grep -Fv "$PWD/scripts/backup-db.sh" || true; echo "$CRON_CMD" ) | crontab -
 fi

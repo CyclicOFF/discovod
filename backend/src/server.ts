@@ -12,10 +12,11 @@ import { invitesRouter } from './routes/invites.js';
 import { createServersRouter } from './routes/servers.js';
 import { createUsersRouter } from './routes/users.js';
 import { voiceRouter } from './routes/voice.js';
+import { startAutoBackupScheduler } from './utils/backup.js';
 import { attachWebSocketGateway } from './ws/gateway.js';
 
 const app = express();
-app.set('trust proxy', 1);
+app.set('trust proxy', 2);
 
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
@@ -69,4 +70,8 @@ server.listen(PORT, HOST, () => {
   console.log(`💾 SQLite DB:     ${DB_PATH}`);
   console.log(`📁 Uploads Dir:   ${UPLOADS_DIR}`);
   console.log('===============================================');
+
+  if (process.env.NODE_ENV !== 'test') {
+    startAutoBackupScheduler();
+  }
 });

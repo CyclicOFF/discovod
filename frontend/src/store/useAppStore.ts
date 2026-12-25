@@ -360,8 +360,13 @@ export const useAppStore = create<AppState>((set) => ({
         : [...state.users, { ...user, status: user.status === 'invisible' ? 'offline' : user.status }];
 
       const nextMessages = updateAuthorInMessages(state.messagesByChannel, user);
+      const mergedUser: UserPublic = {
+        ...user,
+        totpEnabled: user.totpEnabled ?? state.currentUser?.totpEnabled,
+        backupCodesRemaining: user.backupCodesRemaining ?? state.currentUser?.backupCodesRemaining
+      };
       return {
-        currentUser: user,
+        currentUser: mergedUser,
         users: nextUsers,
         messagesByChannel: nextMessages
       };
@@ -401,7 +406,12 @@ export const useAppStore = create<AppState>((set) => ({
           state.currentUser.status === 'invisible' && user.status === 'offline'
             ? 'invisible'
             : user.status;
-        nextCurrentUser = { ...user, status: preservedStatus };
+        nextCurrentUser = {
+          ...user,
+          status: preservedStatus,
+          totpEnabled: user.totpEnabled ?? state.currentUser.totpEnabled,
+          backupCodesRemaining: user.backupCodesRemaining ?? state.currentUser.backupCodesRemaining
+        };
       }
 
       const nextMessages = updateAuthorInMessages(state.messagesByChannel, user);

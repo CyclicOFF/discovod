@@ -25,6 +25,9 @@ export interface UserRow {
   custom_status: string;
   is_admin: number;
   created_at: number;
+  totp_secret?: string | null;
+  totp_enabled?: number;
+  totp_backup_codes?: string | null;
 }
 
 export interface UserPublic {
@@ -41,6 +44,29 @@ export interface UserPublic {
   customStatus: string;
   isAdmin: boolean;
   createdAt: number;
+  totpEnabled?: boolean;
+  backupCodesRemaining?: number;
+}
+
+export interface UserSessionRow {
+  id: string;
+  user_id: string;
+  user_agent: string;
+  device_label: string;
+  ip_address: string;
+  created_at: number;
+  last_active_at: number;
+  revoked_at: number | null;
+}
+
+export interface UserSessionPublic {
+  id: string;
+  deviceLabel: string;
+  userAgent: string;
+  ipAddress: string;
+  createdAt: number;
+  lastActiveAt: number;
+  isCurrent: boolean;
 }
 
 export interface InviteCodeRow {

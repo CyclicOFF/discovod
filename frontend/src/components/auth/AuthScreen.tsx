@@ -19,8 +19,16 @@ export function AuthScreen() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // 2FA challenge state
+  const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [useBackupCodeMode, setUseBackupCodeMode] = useState(false);
+
   const switchMode = (next: 'login' | 'register') => {
     setMode(next);
+    setTwoFactorToken(null);
+    setTwoFactorCode('');
+    setUseBackupCodeMode(false);
     setError(null);
   };
 
@@ -30,8 +38,23 @@ export function AuthScreen() {
     setSubmitting(true);
 
     try {
+      if (twoFactorToken) {
+        const res = await api.verifyLogin2FA({
+          tempToken: twoFactorToken,
+          code: twoFactorCode.trim()
+        });
+        setAuth(res.token, res.user);
+        return;
+      }
+
       if (mode === 'login') {
         const res = await api.login({ login: login.trim(), password });
+        if ('requiresTwoFactor' in res) {
+          setTwoFactorToken(res.tempToken);
+          setTwoFactorCode('');
+          setUseBackupCodeMode(false);
+          return;
+        }
         setAuth(res.token, res.user);
       } else {
         const res = await api.register({
@@ -63,12 +86,20 @@ export function AuthScreen() {
             Д
           </div>
           <h1 className="text-2xl font-bold text-white">
-            {mode === 'login' ? 'С возвращением!' : 'Создать учетную запись'}
+            {twoFactorToken
+              ? 'Двухфакторная аутентификация'
+              : mode === 'login'
+                ? 'С возвращением!'
+                : 'Создать учетную запись'}
           </h1>
           <p className="text-sm text-[#b5bac1] mt-1">
-            {mode === 'login'
-              ? 'Мы так рады снова вас видеть в Дисководе!'
-              : 'Регистрация доступна только по приглашению'}
+            {twoFactorToken
+              ? useBackupCodeMode
+                ? 'Введите один из 8-значных резервных кодов'
+                : 'Введите 6-значный код из Google Authenticator или Яндекс Ключа'
+              : mode === 'login'
+                ? 'Мы так рады снова вас видеть в Дисководе!'
+                : 'Регистрация доступна только по приглашению'}
           </p>
         </div>
 
@@ -79,7 +110,24 @@ export function AuthScreen() {
         )}
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          {mode === 'login' ? (
+          {twoFactorToken ? (
+            <div>
+              <label className="block text-xs font-bold uppercase text-[#b5bac1] mb-2">
+                {useBackupCodeMode ? 'Резервный код' : 'Код 2FA'} <span className="text-red-400">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(useBackupCodeMode ? e.target.value.toUpperCase() : e.target.value)}
+                autoComplete="one-time-code"
+                placeholder={useBackupCodeMode ? 'XXXX-XXXX' : '000000'}
+                maxLength={useBackupCodeMode ? 12 : 8}
+                className="w-full h-11 px-3 rounded bg-[#1e1f22] text-gray-100 font-mono text-center text-lg tracking-[0.2em] placeholder-[#6d6f78] outline-none focus:ring-2 focus:ring-discord-blue/60"
+              />
+            </div>
+          ) : mode === 'login' ? (
             <>
               <div>
                 <label className="block text-xs font-bold uppercase text-[#b5bac1] mb-2">
@@ -197,14 +245,41 @@ export function AuthScreen() {
           >
             {submitting
               ? 'Загрузка...'
-              : mode === 'login'
-                ? 'Вход'
-                : 'Зарегистрироваться'}
+              : twoFactorToken
+                ? 'Подтвердить'
+                : mode === 'login'
+                  ? 'Вход'
+                  : 'Зарегистрироваться'}
           </button>
         </form>
 
         <div className="mt-4 text-sm text-[#949ba4]">
-          {mode === 'login' ? (
+          {twoFactorToken ? (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setUseBackupCodeMode((v) => !v);
+                  setTwoFactorCode('');
+                  setError(null);
+                }}
+                className="text-[#00a8fc] hover:underline font-medium cursor-pointer"
+              >
+                {useBackupCodeMode ? 'Ввести 6-значный код из приложения' : 'Использовать резервный код'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTwoFactorToken(null);
+                  setTwoFactorCode('');
+                  setError(null);
+                }}
+                className="text-[#b5bac1] hover:text-white hover:underline cursor-pointer"
+              >
+                ← Вернуться ко входу
+              </button>
+            </div>
+          ) : mode === 'login' ? (
             <>
               Нужна учетная запись?{' '}
               <button

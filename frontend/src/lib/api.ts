@@ -28,6 +28,24 @@ export interface UserPublic {
   customStatus: string;
   isAdmin: boolean;
   createdAt: number;
+  totpEnabled?: boolean;
+  backupCodesRemaining?: number;
+}
+
+export interface UserSession {
+  id: string;
+  deviceLabel: string;
+  userAgent: string;
+  ipAddress: string;
+  createdAt: number;
+  lastActiveAt: number;
+  isCurrent: boolean;
+}
+
+export interface BackupFileInfo {
+  filename: string;
+  sizeBytes: number;
+  createdAt: number;
 }
 
 export interface InviteCode {
@@ -45,6 +63,8 @@ export interface AuthResponse {
   token: string;
   user: UserPublic;
 }
+
+export type LoginResponse = AuthResponse | { requiresTwoFactor: true; tempToken: string };
 
 export type Permission =
   | 'ADMINISTRATOR'
@@ -307,9 +327,73 @@ export const api = {
   },
 
   login(payload: { login: string; password: string }) {
-    return request<AuthResponse>('/auth/login', {
+    return request<LoginResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload)
+    });
+  },
+
+  verifyLogin2FA(payload: { tempToken: string; code: string }) {
+    return request<AuthResponse>('/auth/login/2fa', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  logout() {
+    return request<{ ok: boolean }>('/auth/logout', { method: 'POST' });
+  },
+
+  getSessions() {
+    return request<{ sessions: UserSession[] }>('/auth/sessions');
+  },
+
+  revokeSession(sessionId: string) {
+    return request<{ ok: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  revokeOtherSessions() {
+    return request<{ ok: boolean; revokedCount: number }>('/auth/sessions/revoke-others', {
+      method: 'POST'
+    });
+  },
+
+  setup2FA() {
+    return request<{ secret: string; otpauthUrl: string; qrDataUrl: string }>('/auth/2fa/setup', {
+      method: 'POST'
+    });
+  },
+
+  enable2FA(code: string) {
+    return request<{ ok: boolean; backupCodes: string[]; user: UserPublic }>('/auth/2fa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code })
+    });
+  },
+
+  disable2FA(payload: { password: string; code: string }) {
+    return request<{ ok: boolean; user: UserPublic }>('/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  regenerateBackupCodes(password: string) {
+    return request<{ ok: boolean; backupCodes: string[]; user: UserPublic }>('/auth/2fa/backup-codes/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ password })
+    });
+  },
+
+  getBackups() {
+    return request<{ backups: BackupFileInfo[] }>('/auth/backups');
+  },
+
+  createBackup() {
+    return request<{ backup: BackupFileInfo; backups: BackupFileInfo[] }>('/auth/backups', {
+      method: 'POST'
     });
   },
 

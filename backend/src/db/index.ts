@@ -20,13 +20,17 @@ import type {
   ServerMember,
   ServerRole,
   ServerSound,
-  ServerSticker
+  ServerSticker,
+  UserSessionPublic,
+  UserSessionRow
 } from '../types.js';
+import { deriveLegacySessionId } from '../utils/auth.js';
 
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 5000;');
 
 // Create users table
 db.exec(`
@@ -46,6 +50,35 @@ db.exec(`
     is_admin INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   );
+`);
+
+// Migrate existing users table for Stage 16 2FA columns
+const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+const userColSet = new Set(userColumns.map((col) => col.name));
+if (!userColSet.has('totp_secret')) {
+  db.exec('ALTER TABLE users ADD COLUMN totp_secret TEXT;');
+}
+if (!userColSet.has('totp_enabled')) {
+  db.exec('ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;');
+}
+if (!userColSet.has('totp_backup_codes')) {
+  db.exec('ALTER TABLE users ADD COLUMN totp_backup_codes TEXT;');
+}
+
+// Active user sessions table
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    device_label TEXT NOT NULL DEFAULT 'Неизвестное устройство',
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    last_active_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id, last_active_at DESC);
 `);
 
 // Create invite_codes table
@@ -1047,4 +1080,114 @@ export function getUserBookmarks(userId: string): BookmarkedMessage[] {
       isDm: true
     };
   });
+}
+
+export function createSession(
+  userId: string,
+  userAgent: string,
+  deviceLabel: string,
+  ipAddress: string,
+  customId?: string
+): UserSessionRow {
+  const id = customId || crypto.randomUUID();
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO user_sessions (id, user_id, user_agent, device_label, ip_address, created_at, last_active_at, revoked_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+  `).run(id, userId, userAgent.slice(0, 300), deviceLabel.slice(0, 120), ipAddress.slice(0, 64), now, now);
+
+  return {
+    id,
+    user_id: userId,
+    user_agent: userAgent.slice(0, 300),
+    device_label: deviceLabel.slice(0, 120),
+    ip_address: ipAddress.slice(0, 64),
+    created_at: now,
+    last_active_at: now,
+    revoked_at: null
+  };
+}
+
+export function validateAndTouchSession(
+  userId: string,
+  sessionId: string | undefined,
+  rawToken: string,
+  userAgent: string,
+  deviceLabel: string,
+  ipAddress: string
+): string | null {
+  const now = Date.now();
+  let row: UserSessionRow | undefined;
+
+  if (sessionId) {
+    row = db
+      .prepare('SELECT * FROM user_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, userId) as unknown as UserSessionRow | undefined;
+    if (!row || row.revoked_at !== null) return null;
+  } else {
+    const legId = deriveLegacySessionId(rawToken);
+    row = db
+      .prepare('SELECT * FROM user_sessions WHERE id = ? AND user_id = ?')
+      .get(legId, userId) as unknown as UserSessionRow | undefined;
+    if (!row) {
+      createSession(userId, userAgent, deviceLabel, ipAddress, legId);
+      return legId;
+    }
+    if (row.revoked_at !== null) return null;
+  }
+
+  if (now - Number(row.last_active_at) > 60_000) {
+    db.prepare('UPDATE user_sessions SET last_active_at = ?, ip_address = ? WHERE id = ?').run(
+      now,
+      ipAddress.slice(0, 64),
+      row.id
+    );
+  }
+
+  return row.id;
+}
+
+export function listActiveSessions(userId: string, currentSessionId: string): UserSessionPublic[] {
+  const rows = db
+    .prepare('SELECT * FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_active_at DESC')
+    .all(userId) as unknown as UserSessionRow[];
+
+  const mapped: UserSessionPublic[] = rows.map((r) => ({
+    id: r.id,
+    deviceLabel: r.device_label,
+    userAgent: r.user_agent,
+    ipAddress: r.ip_address,
+    createdAt: Number(r.created_at),
+    lastActiveAt: Number(r.last_active_at),
+    isCurrent: r.id === currentSessionId
+  }));
+
+  mapped.sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    return b.lastActiveAt - a.lastActiveAt;
+  });
+
+  return mapped;
+}
+
+export function revokeSession(userId: string, sessionId: string): boolean {
+  const result = db
+    .prepare('UPDATE user_sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+    .run(Date.now(), sessionId, userId);
+  return Number(result.changes) > 0;
+}
+
+export function revokeOtherSessions(userId: string, keepSessionId: string): string[] {
+  const rows = db
+    .prepare('SELECT id FROM user_sessions WHERE user_id = ? AND id != ? AND revoked_at IS NULL')
+    .all(userId, keepSessionId) as Array<{ id: string }>;
+
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => String(r.id));
+  db.prepare('UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL').run(
+    Date.now(),
+    userId,
+    keepSessionId
+  );
+  return ids;
 }

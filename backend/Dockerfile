@@ -14,8 +14,9 @@ ENV HOST=0.0.0.0
 ENV PORT=8080
 ENV DB_PATH=/data/db/discovod.db
 ENV UPLOADS_DIR=/data/uploads
+ENV BACKUP_DIR=/data/backups
 
-VOLUME ["/data/db", "/data/uploads"]
+VOLUME ["/data/db", "/data/uploads", "/data/backups"]
 EXPOSE 8080
 
 CMD ["node", "dist/server.js"]

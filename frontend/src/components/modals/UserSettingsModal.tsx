@@ -1,7 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, Plus, Trash2, Upload, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Database,
+  Download,
+  KeyRound,
+  Laptop,
+  LogOut,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
-import type { InviteCode } from '../../lib/api';
+import type { BackupFileInfo, InviteCode, UserSession } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
 import { StatusBadge } from '../common/StatusBadge';
@@ -37,6 +52,31 @@ export function UserSettingsModal() {
   const [invitesError, setInvitesError] = useState<string | null>(null);
   const [inviteMaxUses, setInviteMaxUses] = useState<string>('1');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  // 2FA state
+  const [twoFaSetup, setTwoFaSetup] = useState<{ secret: string; qrDataUrl: string } | null>(null);
+  const [twoFaCode, setTwoFaCode] = useState('');
+  const [twoFaLoading, setTwoFaLoading] = useState(false);
+  const [twoFaFeedback, setTwoFaFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [backupCodesModal, setBackupCodesModal] = useState<string[] | null>(null);
+  const [backupCodesCopied, setBackupCodesCopied] = useState(false);
+  const [secretCopied, setSecretCopied] = useState(false);
+  const [showDisable2fa, setShowDisable2fa] = useState(false);
+  const [disable2faPassword, setDisable2faPassword] = useState('');
+  const [disable2faCode, setDisable2faCode] = useState('');
+  const [showRegenCodes, setShowRegenCodes] = useState(false);
+  const [regenPassword, setRegenPassword] = useState('');
+
+  // Active sessions state
+  const [sessions, setSessions] = useState<UserSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+
+  // Admin DB backups state
+  const [backups, setBackups] = useState<BackupFileInfo[]>([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
+  const [backupsError, setBackupsError] = useState<string | null>(null);
+  const [creatingBackup, setCreatingBackup] = useState(false);
 
   // Profile editor state
   const [profileDisplayName, setProfileDisplayName] = useState('');
@@ -90,11 +130,44 @@ export function UserSettingsModal() {
     }
   }, []);
 
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    setSessionsError(null);
+    try {
+      const { sessions: list } = await api.getSessions();
+      setSessions(list);
+    } catch (err: any) {
+      setSessionsError(err?.message || 'Не удалось загрузить список устройств');
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  const loadBackups = useCallback(async () => {
+    if (!currentUser?.isAdmin) return;
+    setBackupsLoading(true);
+    setBackupsError(null);
+    try {
+      const { backups: list } = await api.getBackups();
+      setBackups(list);
+    } catch (err: any) {
+      setBackupsError(err?.message || 'Не удалось загрузить список бэкапов');
+    } finally {
+      setBackupsLoading(false);
+    }
+  }, [currentUser?.isAdmin]);
+
   useEffect(() => {
     if (isSettingsOpen && activeTab === 'account') {
       loadInvites();
+      if (currentUser?.isAdmin) {
+        loadBackups();
+      }
     }
-  }, [isSettingsOpen, activeTab, loadInvites]);
+    if (isSettingsOpen && activeTab === 'devices') {
+      loadSessions();
+    }
+  }, [isSettingsOpen, activeTab, loadInvites, loadBackups, loadSessions, currentUser?.isAdmin]);
 
   // Close on ESC
   useEffect(() => {
@@ -254,10 +327,146 @@ export function UserSettingsModal() {
     }
   };
 
+  const handleLogoutClick = () => {
+    api
+      .logout()
+      .catch(() => {})
+      .finally(() => logout());
+  };
+
+  const handleStart2faSetup = async () => {
+    setTwoFaFeedback(null);
+    setTwoFaLoading(true);
+    try {
+      const data = await api.setup2FA();
+      setTwoFaSetup({ secret: data.secret, qrDataUrl: data.qrDataUrl });
+      setTwoFaCode('');
+    } catch (err: any) {
+      setTwoFaFeedback({ type: 'err', text: err?.message || 'Не удалось начать настройку 2FA' });
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleEnable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFaFeedback(null);
+    setTwoFaLoading(true);
+    try {
+      const res = await api.enable2FA(twoFaCode.trim());
+      setCurrentUser(res.user);
+      setTwoFaSetup(null);
+      setTwoFaCode('');
+      setBackupCodesModal(res.backupCodes);
+      setTwoFaFeedback({ type: 'ok', text: 'Двухфакторная аутентификация включена!' });
+    } catch (err: any) {
+      setTwoFaFeedback({ type: 'err', text: err?.message || 'Неверный код подтверждения' });
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleDisable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFaFeedback(null);
+    setTwoFaLoading(true);
+    try {
+      const res = await api.disable2FA({
+        password: disable2faPassword,
+        code: disable2faCode.trim()
+      });
+      setCurrentUser(res.user);
+      setShowDisable2fa(false);
+      setDisable2faPassword('');
+      setDisable2faCode('');
+      setBackupCodesModal(null);
+      setTwoFaFeedback({ type: 'ok', text: 'Двухфакторная аутентификация отключена' });
+    } catch (err: any) {
+      setTwoFaFeedback({ type: 'err', text: err?.message || 'Не удалось отключить 2FA' });
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleRegenerateBackupCodes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFaFeedback(null);
+    setTwoFaLoading(true);
+    try {
+      const res = await api.regenerateBackupCodes(regenPassword);
+      setCurrentUser(res.user);
+      setShowRegenCodes(false);
+      setRegenPassword('');
+      setBackupCodesModal(res.backupCodes);
+      setTwoFaFeedback({ type: 'ok', text: 'Новые резервные коды сгенерированы' });
+    } catch (err: any) {
+      setTwoFaFeedback({ type: 'err', text: err?.message || 'Не удалось обновить резервные коды' });
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleCopyBackupCodes = async () => {
+    if (!backupCodesModal) return;
+    try {
+      await navigator.clipboard.writeText(backupCodesModal.join('\n'));
+      setBackupCodesCopied(true);
+      setTimeout(() => setBackupCodesCopied(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDownloadBackupCodes = () => {
+    if (!backupCodesModal) return;
+    const text = `Дисковод — резервные коды 2FA (@${username})\nСохраните эти коды в надёжном месте. Каждый код можно использовать один раз.\n\n${backupCodesModal.join('\n')}\n`;
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'discovod_backup_codes.txt';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    setSessionsError(null);
+    try {
+      await api.revokeSession(sessionId);
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch (err: any) {
+      setSessionsError(err?.message || 'Не удалось завершить сессию');
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setSessionsError(null);
+    try {
+      await api.revokeOtherSessions();
+      setSessions((prev) => prev.filter((s) => s.isCurrent));
+    } catch (err: any) {
+      setSessionsError(err?.message || 'Не удалось завершить остальные сессии');
+    }
+  };
+
+  const handleCreateBackup = async () => {
+    setBackupsError(null);
+    setCreatingBackup(true);
+    try {
+      const res = await api.createBackup();
+      setBackups(res.backups);
+    } catch (err: any) {
+      setBackupsError(err?.message || 'Не удалось создать резервную копию');
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
   const tabs = [
     { id: 'account', label: 'Моя учетная запись' },
     { id: 'profiles', label: 'Профили' },
     { id: 'privacy', label: 'Конфиденциальность' },
+    { id: 'devices', label: 'Устройства' },
     { divider: true, id: 'd1' },
     { header: 'Настройки приложения', id: 'h1' },
     { id: 'appearance', label: 'Внешний вид' },
@@ -283,7 +492,7 @@ export function UserSettingsModal() {
             return (
               <div
                 key={tab.id}
-                onClick={() => (tab.id === 'logout' ? logout() : setActiveTab(tab.id))}
+                onClick={() => (tab.id === 'logout' ? handleLogoutClick() : setActiveTab(tab.id))}
                 className={cn(
                   'px-2 py-1.5 rounded cursor-pointer mb-0.5 transition-colors font-medium text-sm',
                   isActive ? 'bg-discord-gray-500/60 text-gray-200' : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200',
@@ -379,7 +588,7 @@ export function UserSettingsModal() {
                 </button>
 
                 {showPasswordForm && (
-                  <form onSubmit={handlePasswordSubmit} className="bg-[#1e1f22] rounded-md p-4 max-w-md flex flex-col gap-3 border border-discord-gray-700/50">
+                  <form onSubmit={handlePasswordSubmit} className="bg-[#1e1f22] rounded-md p-4 max-w-md flex flex-col gap-3 border border-discord-gray-700/50 mb-6">
                     {passwordStatus && (
                       <div className={cn(
                         'px-3 py-2 rounded text-sm',
@@ -431,6 +640,250 @@ export function UserSettingsModal() {
                     </button>
                   </form>
                 )}
+
+                {/* Two-Factor Authentication */}
+                <div className="bg-[#1e1f22] rounded-md p-4 border border-discord-gray-700/50 mt-2">
+                  <div className="flex items-center justify-between gap-4 flex-wrap">
+                    <div>
+                      <div className="flex items-center gap-2 text-white font-semibold text-base">
+                        <ShieldCheck className="w-5 h-5 text-discord-blue" />
+                        Двухфакторная аутентификация (2FA)
+                        {currentUser?.totpEnabled && (
+                          <span className="text-[11px] px-2 py-0.5 rounded bg-green-500/20 text-green-300 font-bold uppercase">
+                            Включена
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-discord-gray-400 mt-1">
+                        {currentUser?.totpEnabled
+                          ? `Защита через приложение-аутентификатор активна. Резервных кодов осталось: ${currentUser?.backupCodesRemaining ?? 0} из 8.`
+                          : 'Защитите аккаунт с помощью Google Authenticator, Яндекс Ключа или другого TOTP-приложения.'}
+                      </p>
+                    </div>
+
+                    {!currentUser?.totpEnabled && !twoFaSetup && (
+                      <button
+                        type="button"
+                        disabled={twoFaLoading}
+                        onClick={handleStart2faSetup}
+                        className="bg-discord-blue hover:bg-[#4752C4] disabled:opacity-60 text-white px-4 py-2 rounded text-sm font-medium transition-colors cursor-pointer"
+                      >
+                        {twoFaLoading ? 'Загрузка...' : 'Включить двухфакторную аутентификацию'}
+                      </button>
+                    )}
+
+                    {currentUser?.totpEnabled && (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowRegenCodes((v) => !v);
+                            setShowDisable2fa(false);
+                            setTwoFaFeedback(null);
+                          }}
+                          className="flex items-center gap-1.5 bg-discord-gray-700 hover:bg-discord-gray-500 text-gray-100 px-3 py-1.5 rounded text-sm font-medium transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Новые резервные коды
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowDisable2fa((v) => !v);
+                            setShowRegenCodes(false);
+                            setTwoFaFeedback(null);
+                          }}
+                          className="bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 px-3 py-1.5 rounded text-sm font-medium transition-colors cursor-pointer"
+                        >
+                          Отключить 2FA
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {twoFaFeedback && (
+                    <div
+                      className={cn(
+                        'mt-3 px-3 py-2 rounded text-sm',
+                        twoFaFeedback.type === 'ok'
+                          ? 'bg-green-500/15 border border-green-500/40 text-green-300'
+                          : 'bg-red-500/15 border border-red-500/40 text-red-300'
+                      )}
+                    >
+                      {twoFaFeedback.text}
+                    </div>
+                  )}
+
+                  {twoFaSetup && !currentUser?.totpEnabled && (
+                    <form onSubmit={handleEnable2fa} className="mt-4 pt-4 border-t border-discord-gray-700/50 flex flex-col sm:flex-row gap-5 items-start">
+                      <div className="bg-white p-2.5 rounded-lg flex-shrink-0">
+                        <img src={twoFaSetup.qrDataUrl} alt="QR-код 2FA" className="w-40 h-40 block" />
+                      </div>
+                      <div className="flex-1 min-w-0 flex flex-col gap-3">
+                        <div className="text-sm text-gray-200">
+                          1. Отсканируйте QR-код в приложении (Google Authenticator, Яндекс Ключ и т.п.) или введите ключ вручную:
+                        </div>
+                        <div className="flex items-center gap-2 bg-[#111214] px-3 py-2 rounded border border-discord-gray-700/50">
+                          <code className="text-xs font-mono text-gray-100 break-all flex-1">{twoFaSetup.secret}</code>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(twoFaSetup.secret);
+                                setSecretCopied(true);
+                                setTimeout(() => setSecretCopied(false), 2000);
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="p-1.5 rounded bg-discord-gray-700 hover:bg-discord-gray-600 text-gray-200 cursor-pointer flex-shrink-0"
+                            title="Копировать секрет"
+                          >
+                            {secretCopied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <div className="text-sm text-gray-200">
+                          2. Введите 6-значный код из приложения для подтверждения:
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <input
+                            type="text"
+                            required
+                            maxLength={8}
+                            value={twoFaCode}
+                            onChange={(e) => setTwoFaCode(e.target.value)}
+                            placeholder="000000"
+                            className="w-36 h-9 px-3 rounded bg-[#111214] text-gray-100 font-mono text-center tracking-widest outline-none focus:ring-2 focus:ring-discord-blue/60"
+                          />
+                          <button
+                            type="submit"
+                            disabled={twoFaLoading}
+                            className="h-9 px-4 rounded bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer"
+                          >
+                            {twoFaLoading ? 'Проверка...' : 'Активировать 2FA'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTwoFaSetup(null);
+                              setTwoFaCode('');
+                            }}
+                            className="h-9 px-3 rounded text-sm text-discord-gray-400 hover:text-white cursor-pointer"
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
+
+                  {showRegenCodes && currentUser?.totpEnabled && (
+                    <form onSubmit={handleRegenerateBackupCodes} className="mt-4 pt-4 border-t border-discord-gray-700/50 flex flex-col gap-3 max-w-md">
+                      <div className="text-xs text-discord-gray-300">
+                        Старые резервные коды перестанут работать. Введите пароль для генерации 8 новых кодов:
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          required
+                          value={regenPassword}
+                          onChange={(e) => setRegenPassword(e.target.value)}
+                          placeholder="Текущий пароль"
+                          className="flex-1 h-9 px-3 rounded bg-[#111214] text-gray-100 text-sm outline-none focus:ring-2 focus:ring-discord-blue/60"
+                        />
+                        <button
+                          type="submit"
+                          disabled={twoFaLoading}
+                          className="h-9 px-4 rounded bg-discord-blue hover:bg-[#4752C4] disabled:opacity-60 text-white text-sm font-medium cursor-pointer"
+                        >
+                          Обновить
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {showDisable2fa && currentUser?.totpEnabled && (
+                    <form onSubmit={handleDisable2fa} className="mt-4 pt-4 border-t border-discord-gray-700/50 flex flex-col gap-3 max-w-md">
+                      <div className="text-xs text-discord-gray-300">
+                        Для отключения 2FA введите текущий пароль и 6-значный код из приложения (или резервный код):
+                      </div>
+                      <input
+                        type="password"
+                        required
+                        value={disable2faPassword}
+                        onChange={(e) => setDisable2faPassword(e.target.value)}
+                        placeholder="Текущий пароль"
+                        className="w-full h-9 px-3 rounded bg-[#111214] text-gray-100 text-sm outline-none focus:ring-2 focus:ring-discord-blue/60"
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={disable2faCode}
+                          onChange={(e) => setDisable2faCode(e.target.value)}
+                          placeholder="Код 2FA или XXXX-XXXX"
+                          className="flex-1 h-9 px-3 rounded bg-[#111214] text-gray-100 font-mono text-sm outline-none focus:ring-2 focus:ring-discord-blue/60"
+                        />
+                        <button
+                          type="submit"
+                          disabled={twoFaLoading}
+                          className="h-9 px-4 rounded bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium cursor-pointer"
+                        >
+                          Отключить
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {backupCodesModal && (
+                    <div className="mt-4 pt-4 border-t border-discord-gray-700/50 bg-[#111214] rounded-md p-4">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-2 text-sm font-bold text-yellow-300">
+                          <KeyRound className="w-4 h-4" />
+                          Ваши 8 одноразовых резервных кодов
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setBackupCodesModal(null)}
+                          className="text-xs text-discord-gray-400 hover:text-white cursor-pointer"
+                        >
+                          Скрыть
+                        </button>
+                      </div>
+                      <p className="text-xs text-discord-gray-400 mb-3">
+                        Сохраните эти коды в надёжном месте — они помогут войти в аккаунт, если вы потеряете телефон.
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+                        {backupCodesModal.map((c) => (
+                          <div
+                            key={c}
+                            className="bg-[#1e1f22] border border-discord-gray-700/50 rounded px-2.5 py-1.5 font-mono text-xs text-center text-gray-100 select-all"
+                          >
+                            {c}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={handleCopyBackupCodes}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-discord-gray-700 hover:bg-discord-gray-600 text-xs text-gray-100 font-medium cursor-pointer"
+                        >
+                          {backupCodesCopied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {backupCodesCopied ? 'Скопировано' : 'Скопировать все'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadBackupCodes}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-discord-blue hover:bg-[#4752C4] text-xs text-white font-medium cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Скачать .txt
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Invites section */}
@@ -513,6 +966,56 @@ export function UserSettingsModal() {
                   )}
                 </div>
               </div>
+
+              {/* Admin SQLite Backups */}
+              {currentUser?.isAdmin && (
+                <div className="border-t border-discord-gray-700/50 pt-8 mt-8">
+                  <div className="flex items-center justify-between gap-4 flex-wrap mb-3">
+                    <div>
+                      <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                        <Database className="w-5 h-5 text-discord-blue" />
+                        Резервные копии БД (Админ)
+                      </h2>
+                      <p className="text-discord-gray-400 text-sm mt-1">
+                        Ежедневный автобэкап SQLite сохраняется на сервере в <code className="text-gray-300">~/discovod/backups</code> и хранится 14 дней.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={creatingBackup}
+                      onClick={handleCreateBackup}
+                      className="flex items-center gap-1.5 h-9 px-4 rounded bg-discord-blue hover:bg-[#4752C4] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      {creatingBackup ? 'Создание...' : 'Создать бэкап сейчас'}
+                    </button>
+                  </div>
+
+                  {backupsError && (
+                    <div className="mb-3 px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                      {backupsError}
+                    </div>
+                  )}
+
+                  <div className="bg-[#1e1f22] rounded-md border border-discord-gray-700/50 divide-y divide-discord-gray-700/40">
+                    {backupsLoading ? (
+                      <div className="p-4 text-sm text-discord-gray-400">Загрузка списка бэкапов...</div>
+                    ) : backups.length === 0 ? (
+                      <div className="p-4 text-sm text-discord-gray-400">Резервных копий пока нет.</div>
+                    ) : (
+                      backups.map((b) => (
+                        <div key={b.filename} className="flex items-center justify-between px-4 py-2.5 gap-4 text-sm">
+                          <span className="font-mono text-gray-100 truncate">{b.filename}</span>
+                          <div className="flex items-center gap-4 text-xs text-discord-gray-400 flex-shrink-0">
+                            <span>{(b.sizeBytes / 1024).toFixed(1)} КБ</span>
+                            <span>{new Date(b.createdAt).toLocaleString('ru-RU')}</span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -819,6 +1322,130 @@ export function UserSettingsModal() {
           )}
 
           {activeTab === 'voice' && <VoiceSettingsTab />}
+
+          {activeTab === 'devices' && (
+            <div className="animate-in fade-in slide-in-from-right-4 duration-300">
+              <div className="flex items-center justify-between gap-4 flex-wrap mb-6">
+                <div>
+                  <h2 className="text-xl font-bold text-white">Устройства</h2>
+                  <p className="text-sm text-discord-gray-400 mt-1">
+                    Список всех активных сессий вашего аккаунта. Завершите незнакомые или старые устройства.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadSessions}
+                  disabled={sessionsLoading}
+                  className="flex items-center gap-1.5 h-9 px-3 rounded bg-[#1e1f22] hover:bg-discord-gray-700 text-gray-200 text-sm font-medium border border-discord-gray-700/50 cursor-pointer"
+                >
+                  <RefreshCw className={cn('w-4 h-4', sessionsLoading && 'animate-spin')} />
+                  Обновить
+                </button>
+              </div>
+
+              {sessionsError && (
+                <div className="mb-4 px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                  {sessionsError}
+                </div>
+              )}
+
+              {sessionsLoading && sessions.length === 0 ? (
+                <div className="bg-[#1e1f22] rounded-md p-6 text-sm text-discord-gray-400">Загрузка активных сессий...</div>
+              ) : (
+                <>
+                  {(() => {
+                    const current = sessions.find((s) => s.isCurrent);
+                    const others = sessions.filter((s) => !s.isCurrent);
+                    const renderIcon = (label: string) =>
+                      /Android|iOS/i.test(label) ? (
+                        <Smartphone className="w-5 h-5 text-discord-gray-300" />
+                      ) : (
+                        <Laptop className="w-5 h-5 text-discord-gray-300" />
+                      );
+
+                    return (
+                      <div className="flex flex-col gap-6">
+                        {current && (
+                          <div>
+                            <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">Текущее устройство</div>
+                            <div className="bg-[#1e1f22] rounded-md p-4 border border-discord-gray-700/50 flex items-center justify-between gap-4">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-10 h-10 rounded-full bg-discord-gray-700 flex items-center justify-center flex-shrink-0">
+                                  {renderIcon(current.deviceLabel)}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-semibold text-white text-sm">{current.deviceLabel}</span>
+                                    <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-green-500/20 text-green-300 font-bold">
+                                      Текущая сессия
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-discord-gray-400 mt-0.5">
+                                    {current.ipAddress ? `IP: ${current.ipAddress} • ` : ''}
+                                    Вход: {new Date(current.createdAt).toLocaleString('ru-RU')}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div>
+                          <div className="flex items-center justify-between gap-3 mb-2">
+                            <div className="text-xs font-bold text-discord-gray-400 uppercase">
+                              Другие активные сессии ({others.length})
+                            </div>
+                            {others.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleRevokeOtherSessions}
+                                className="flex items-center gap-1.5 text-xs font-medium text-red-400 hover:text-red-300 hover:underline cursor-pointer"
+                              >
+                                <LogOut className="w-3.5 h-3.5" />
+                                Выйти со всех остальных устройств
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="bg-[#1e1f22] rounded-md border border-discord-gray-700/50 divide-y divide-discord-gray-700/40">
+                            {others.length === 0 ? (
+                              <div className="p-4 text-sm text-discord-gray-400">
+                                Других активных сессий нет.
+                              </div>
+                            ) : (
+                              others.map((sess) => (
+                                <div key={sess.id} className="flex items-center justify-between gap-4 px-4 py-3">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-9 h-9 rounded-full bg-discord-gray-700/80 flex items-center justify-center flex-shrink-0">
+                                      {renderIcon(sess.deviceLabel)}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="font-medium text-gray-100 text-sm">{sess.deviceLabel}</div>
+                                      <div className="text-xs text-discord-gray-400 mt-0.5">
+                                        {sess.ipAddress ? `IP: ${sess.ipAddress} • ` : ''}
+                                        Активность: {new Date(sess.lastActiveAt).toLocaleString('ru-RU')}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRevokeSession(sess.id)}
+                                    className="px-3 py-1.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-300 border border-red-500/30 text-xs font-medium transition-colors cursor-pointer flex-shrink-0"
+                                  >
+                                    Завершить
+                                  </button>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
 
           {['privacy'].includes(activeTab) && (
             <div className="animate-in fade-in slide-in-from-right-4 duration-300">

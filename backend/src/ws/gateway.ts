@@ -20,15 +20,17 @@ import {
   togglePollVote,
   updateMessageCallInfo,
   updateMessageContent,
-  updateMessageEmbeds
+  updateMessageEmbeds,
+  validateAndTouchSession
 } from '../db/index.js';
 import type { ClientAction, Message, MessageAttachment, MessagePoll, ServerEvent, UserRow, UserStatus, VoiceParticipant } from '../types.js';
-import { toPublicUser, verifyToken } from '../utils/auth.js';
+import { extractClientIp, parseDeviceLabel, toPublicUser, verifyToken } from '../utils/auth.js';
 import { fetchEmbedsForText } from '../utils/embeds.js';
 import { hasPermission } from '../utils/permissions.js';
 
 interface ClientMetadata {
   userId: string;
+  sessionId: string;
   username: string;
   displayName: string;
   avatarUrl: string | null;
@@ -47,6 +49,7 @@ export interface GatewayController {
   broadcastServerDelete: (serverId: string, userIds: string[]) => void;
   broadcastDmUpdate: (dmId: string) => void;
   broadcastDmDelete: (dmId: string, userIds: string[]) => void;
+  disconnectSessions: (userId: string, sessionIds: string[]) => void;
 }
 
 export function attachWebSocketGateway(server: http.Server): GatewayController {
@@ -225,6 +228,16 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     );
   }
 
+  function disconnectSessions(userId: string, sessionIds: string[]) {
+    if (sessionIds.length === 0) return;
+    const targetSet = new Set(sessionIds);
+    for (const [client, meta] of clientMap.entries()) {
+      if (meta.userId === userId && targetSet.has(meta.sessionId)) {
+        client.close(4001, 'Session revoked');
+      }
+    }
+  }
+
   wss.on('connection', (ws: WebSocket, req) => {
     let token: string | null = null;
     try {
@@ -251,8 +264,26 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       return;
     }
 
+    const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+    const deviceLabel = parseDeviceLabel(userAgent);
+    const ipAddress = extractClientIp(req.headers, req.socket.remoteAddress);
+    const effectiveSessionId = validateAndTouchSession(
+      user.id,
+      payload.sessionId,
+      token,
+      userAgent,
+      deviceLabel,
+      ipAddress
+    );
+
+    if (!effectiveSessionId) {
+      ws.close(4001, 'Session revoked');
+      return;
+    }
+
     const metadata: ClientMetadata = {
       userId: user.id,
+      sessionId: effectiveSessionId,
       username: user.username,
       displayName: user.display_name,
       avatarUrl: user.avatar_url,
@@ -856,6 +887,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     broadcastServerUpdate,
     broadcastServerDelete,
     broadcastDmUpdate,
-    broadcastDmDelete
+    broadcastDmDelete,
+    disconnectSessions
   };
 }
