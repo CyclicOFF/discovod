@@ -102,7 +102,18 @@ export function createUsersRouter(gateway: GatewayController): Router {
 
   router.patch('/me', (req, res) => {
     const user = req.user!;
-    const { displayName, pronouns, bio, bannerColor, customStatus, status } = req.body ?? {};
+    const {
+      displayName,
+      pronouns,
+      bio,
+      bannerColor,
+      customStatus,
+      status,
+      profileThemePrimary,
+      profileThemeAccent,
+      profileTagEmoji,
+      profileTagText
+    } = req.body ?? {};
 
     const updates: string[] = [];
     const params: Array<string | number | null> = [];
@@ -166,6 +177,54 @@ export function createUsersRouter(gateway: GatewayController): Router {
       statusChanged = status !== user.status;
       updates.push('status = ?');
       params.push(status);
+    }
+
+    if (profileThemePrimary !== undefined) {
+      if (profileThemePrimary === null || profileThemePrimary === '') {
+        updates.push('profile_theme_primary = NULL');
+      } else {
+        const clean = typeof profileThemePrimary === 'string' ? profileThemePrimary.trim() : '';
+        if (!HEX_COLOR_REGEX.test(clean)) {
+          res.status(400).json({ error: 'Основной цвет темы профиля должен быть в формате #RRGGBB' });
+          return;
+        }
+        updates.push('profile_theme_primary = ?');
+        params.push(clean);
+      }
+    }
+
+    if (profileThemeAccent !== undefined) {
+      if (profileThemeAccent === null || profileThemeAccent === '') {
+        updates.push('profile_theme_accent = NULL');
+      } else {
+        const clean = typeof profileThemeAccent === 'string' ? profileThemeAccent.trim() : '';
+        if (!HEX_COLOR_REGEX.test(clean)) {
+          res.status(400).json({ error: 'Акцентный цвет темы профиля должен быть в формате #RRGGBB' });
+          return;
+        }
+        updates.push('profile_theme_accent = ?');
+        params.push(clean);
+      }
+    }
+
+    if (profileTagEmoji !== undefined) {
+      if (profileTagEmoji === null || profileTagEmoji === '') {
+        updates.push('profile_tag_emoji = NULL');
+      } else {
+        const clean = typeof profileTagEmoji === 'string' ? profileTagEmoji.trim().slice(0, 8) : '';
+        updates.push('profile_tag_emoji = ?');
+        params.push(clean || null);
+      }
+    }
+
+    if (profileTagText !== undefined) {
+      if (profileTagText === null || profileTagText === '') {
+        updates.push('profile_tag_text = NULL');
+      } else {
+        const clean = typeof profileTagText === 'string' ? profileTagText.trim().slice(0, 4) : '';
+        updates.push('profile_tag_text = ?');
+        params.push(clean || null);
+      }
     }
 
     if (updates.length > 0) {

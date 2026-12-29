@@ -278,6 +278,8 @@ interface AppState {
 
   isSettingsOpen: boolean;
   setSettingsOpen: (open: boolean) => void;
+  settingsInitialTab: string | null;
+  openSettingsTab: (tab: string) => void;
 
   isCreateServerOpen: boolean;
   setCreateServerOpen: (open: boolean) => void;
@@ -620,7 +622,9 @@ export const useAppStore = create<AppState>((set) => ({
   activeServerId: 'home',
   activeChannelId: null,
   isSettingsOpen: false,
-  setSettingsOpen: (open) => set({ isSettingsOpen: open }),
+  setSettingsOpen: (open) => set({ isSettingsOpen: open, settingsInitialTab: open ? null : null }),
+  settingsInitialTab: null,
+  openSettingsTab: (tab) => set({ isSettingsOpen: true, settingsInitialTab: tab }),
 
   isCreateServerOpen: false,
   setCreateServerOpen: (open) => set({ isCreateServerOpen: open }),

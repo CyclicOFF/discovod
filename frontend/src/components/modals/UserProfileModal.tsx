@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Check, MessageSquare, Pencil, Server, Shield, X } from 'lucide-react';
+import { Calendar, Check, MessageSquare, Pencil, Server, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
+import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
 import { StatusBadge } from '../common/StatusBadge';
 
 export function UserProfileModal() {
@@ -17,7 +18,7 @@ export function UserProfileModal() {
     setActiveServer,
     upsertDm,
     setActiveDm,
-    setSettingsOpen
+    openSettingsTab
   } = useAppStore();
 
   const [tab, setTab] = useState<'about' | 'servers'>('about');
@@ -65,6 +66,7 @@ export function UserProfileModal() {
   const avatarSrc = resolveAssetUrl(user.avatarUrl);
   const bannerSrc = resolveAssetUrl(user.bannerUrl);
   const bannerColor = user.bannerColor || '#5865F2';
+  const theme = buildProfileThemeStyle(user.profileThemePrimary, user.profileThemeAccent);
 
   const mutualServers = servers.filter((s) => s.members.some((m) => m.userId === user.id));
   const activeServer = activeServerId && activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
@@ -117,7 +119,11 @@ export function UserProfileModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[600px] bg-[var(--bg-floating)] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-[var(--border-subtle)] flex flex-col max-h-[88vh] animate-modal-in"
+        style={theme.hasTheme ? theme.cardStyle : undefined}
+        className={cn(
+          'w-full max-w-[600px] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-2 flex flex-col max-h-[88vh] animate-modal-in',
+          !theme.hasTheme && 'bg-[var(--bg-floating)] border-[var(--border-subtle)]'
+        )}
       >
         {/* Tall Banner */}
         <div className="h-[140px] relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
@@ -154,9 +160,13 @@ export function UserProfileModal() {
               type="button"
               onClick={() => {
                 setProfileModalUserId(null);
-                setSettingsOpen(true);
+                openSettingsTab('profiles');
               }}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium cursor-pointer transition-colors"
+              style={theme.accentButtonStyle}
+              className={cn(
+                'flex items-center gap-1.5 px-4 py-1.5 rounded-md text-white text-sm font-medium cursor-pointer transition-opacity hover:opacity-90 border',
+                !theme.hasTheme && 'bg-discord-blue hover:bg-[#4752C4] border-transparent'
+              )}
             >
               <Pencil className="w-4 h-4" />
               Редактировать профиль
@@ -178,15 +188,10 @@ export function UserProfileModal() {
         <div className="px-6 pt-3 pb-3 flex-shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-2xl font-bold text-white leading-tight">{displayName}</h2>
-            {user.isAdmin && (
-              <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded bg-discord-blue/30 text-[#99a5ff] font-bold">
-                <Shield className="w-3 h-3" />
-                Админ
-              </span>
-            )}
+            <ProfileTagBadge emoji={user.profileTagEmoji} text={user.profileTagText} />
           </div>
-          <div className="text-sm text-discord-gray-300 flex items-center gap-1.5 mt-0.5">
-            <span>@{user.username}</span>
+          <div className="text-sm text-discord-gray-300 flex items-center gap-1.5 mt-0.5 flex-wrap">
+            <span>{user.username}</span>
             {user.pronouns && (
               <>
                 <span className="text-discord-gray-500">•</span>
@@ -194,8 +199,11 @@ export function UserProfileModal() {
               </>
             )}
           </div>
+          <div className="mt-2">
+            <ProfileBadges user={user} servers={servers} />
+          </div>
           {user.customStatus && (
-            <div className="mt-2.5 inline-block text-sm text-gray-200 bg-[#1e1f22] px-3 py-1.5 rounded-md border border-[#2b2d31]">
+            <div className="mt-2.5 inline-block text-sm text-gray-200 bg-black/30 px-3 py-1.5 rounded-md border border-white/[0.08]">
               {user.customStatus}
             </div>
           )}
@@ -229,7 +237,7 @@ export function UserProfileModal() {
         </div>
 
         {/* Tab body */}
-        <div className="p-6 overflow-y-auto flex-1 bg-[var(--bg-secondary)]">
+        <div className="p-6 overflow-y-auto flex-1 bg-black/25">
           {tab === 'about' ? (
             <div className="flex flex-col gap-4">
               {user.bio && (

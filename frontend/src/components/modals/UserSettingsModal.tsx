@@ -19,18 +19,27 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import type { BackupFileInfo, InviteCode, UserSession } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
+import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
 import { StatusBadge } from '../common/StatusBadge';
 import { VoiceSettingsTab } from './VoiceSettingsTab';
 
 const BANNER_PRESETS = ['#5865F2', '#23a559', '#f0b232', '#f23f43', '#eb459e', '#1e1f22', '#3498db', '#9b59b6'];
+const NITRO_THEME_PRESETS: Array<{ label: string; primary: string; accent: string }> = [
+  { label: 'Индиго', primary: '#4f46e5', accent: '#7c3aed' },
+  { label: 'Изумруд', primary: '#059669', accent: '#0d9488' },
+  { label: 'Закат', primary: '#e11d48', accent: '#ea580c' },
+  { label: 'Киберпанк', primary: '#c026d3', accent: '#2563eb' }
+];
 const FONT_SIZES = [14, 15, 16, 18];
 
 export function UserSettingsModal() {
   const {
     isSettingsOpen,
     setSettingsOpen,
+    settingsInitialTab,
     currentUser,
     setCurrentUser,
+    servers,
     logout,
     fontSize,
     compactMode,
@@ -85,6 +94,10 @@ export function UserSettingsModal() {
   const [profileCustomStatus, setProfileCustomStatus] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [profileBannerColor, setProfileBannerColor] = useState('#5865F2');
+  const [profileTagEmoji, setProfileTagEmoji] = useState('');
+  const [profileTagText, setProfileTagText] = useState('');
+  const [profileThemePrimary, setProfileThemePrimary] = useState('');
+  const [profileThemeAccent, setProfileThemeAccent] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -100,14 +113,21 @@ export function UserSettingsModal() {
     setProfileCustomStatus(currentUser.customStatus || '');
     setProfileBio(currentUser.bio || '');
     setProfileBannerColor(currentUser.bannerColor || '#5865F2');
+    setProfileTagEmoji(currentUser.profileTagEmoji || '');
+    setProfileTagText(currentUser.profileTagText || '');
+    setProfileThemePrimary(currentUser.profileThemePrimary || '');
+    setProfileThemeAccent(currentUser.profileThemeAccent || '');
   }, [currentUser]);
 
   useEffect(() => {
     if (isSettingsOpen) {
+      if (settingsInitialTab) {
+        setActiveTab(settingsInitialTab);
+      }
       syncProfileForm();
       setProfileFeedback(null);
     }
-  }, [isSettingsOpen, syncProfileForm]);
+  }, [isSettingsOpen, settingsInitialTab, syncProfileForm]);
 
   const isProfileDirty = Boolean(
     currentUser &&
@@ -115,7 +135,11 @@ export function UserSettingsModal() {
         profilePronouns !== (currentUser.pronouns || '') ||
         profileCustomStatus !== (currentUser.customStatus || '') ||
         profileBio !== (currentUser.bio || '') ||
-        profileBannerColor.toLowerCase() !== (currentUser.bannerColor || '#5865F2').toLowerCase())
+        profileBannerColor.toLowerCase() !== (currentUser.bannerColor || '#5865F2').toLowerCase() ||
+        profileTagEmoji !== (currentUser.profileTagEmoji || '') ||
+        profileTagText !== (currentUser.profileTagText || '') ||
+        profileThemePrimary.toLowerCase() !== (currentUser.profileThemePrimary || '').toLowerCase() ||
+        profileThemeAccent.toLowerCase() !== (currentUser.profileThemeAccent || '').toLowerCase())
   );
 
   const loadInvites = useCallback(async () => {
@@ -254,7 +278,11 @@ export function UserSettingsModal() {
         pronouns: profilePronouns.trim(),
         customStatus: profileCustomStatus.trim(),
         bio: profileBio.trim(),
-        bannerColor: profileBannerColor
+        bannerColor: profileBannerColor,
+        profileTagEmoji: profileTagEmoji.trim() || null,
+        profileTagText: profileTagText.trim() || null,
+        profileThemePrimary: profileThemePrimary.trim() || null,
+        profileThemeAccent: profileThemeAccent.trim() || null
       });
       setCurrentUser(user);
       setProfileFeedback({ type: 'ok', text: 'Профиль сохранён!' });
@@ -1161,6 +1189,102 @@ export function UserSettingsModal() {
                     </div>
                   </div>
 
+                  <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
+                    <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">
+                      Тег профиля (рядом с ником)
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={profileTagEmoji}
+                        onChange={(e) => setProfileTagEmoji(e.target.value)}
+                        placeholder="💜"
+                        className="w-16 bg-[#1e1f22] text-center text-gray-200 p-2 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue"
+                        title="Эмодзи"
+                      />
+                      <input
+                        type="text"
+                        maxLength={4}
+                        value={profileTagText}
+                        onChange={(e) => setProfileTagText(e.target.value)}
+                        placeholder="<3 (до 4 симв.)"
+                        className="flex-1 bg-[#1e1f22] text-gray-200 p-2 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue"
+                      />
+                      {(profileTagEmoji || profileTagText) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileTagEmoji('');
+                            setProfileTagText('');
+                          }}
+                          className="text-xs text-discord-gray-400 hover:text-white px-2 cursor-pointer"
+                        >
+                          Сброс
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-discord-gray-400 uppercase">
+                        Цвета темы профиля (Nitro)
+                      </span>
+                      {(profileThemePrimary || profileThemeAccent) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileThemePrimary('');
+                            setProfileThemeAccent('');
+                          }}
+                          className="text-xs text-discord-gray-400 hover:text-white hover:underline cursor-pointer"
+                        >
+                          Сбросить тему
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 flex-wrap mb-3">
+                      <label className="flex items-center gap-2 bg-[#1e1f22] px-3 py-1.5 rounded border border-discord-gray-900/50 text-xs text-gray-200 cursor-pointer">
+                        <span>Основной</span>
+                        <input
+                          type="color"
+                          value={profileThemePrimary || '#4f46e5'}
+                          onChange={(e) => setProfileThemePrimary(e.target.value)}
+                          className="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0"
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 bg-[#1e1f22] px-3 py-1.5 rounded border border-discord-gray-900/50 text-xs text-gray-200 cursor-pointer">
+                        <span>Акцент</span>
+                        <input
+                          type="color"
+                          value={profileThemeAccent || '#7c3aed'}
+                          onChange={(e) => setProfileThemeAccent(e.target.value)}
+                          className="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {NITRO_THEME_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setProfileThemePrimary(preset.primary);
+                            setProfileThemeAccent(preset.accent);
+                          }}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e1f22] hover:bg-[#2b2d31] border border-white/[0.08] text-xs text-gray-200 cursor-pointer"
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full"
+                            style={{ background: `linear-gradient(135deg, ${preset.primary}, ${preset.accent})` }}
+                          />
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="mb-6 border-t border-discord-gray-700/50 pt-5">
                     <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">Обо мне</div>
                     <textarea
@@ -1178,44 +1302,65 @@ export function UserSettingsModal() {
                 </div>
 
                 {/* Live Preview */}
-                <div className="w-[320px] flex-shrink-0">
-                  <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">Предпросмотр</div>
-                  <div className="bg-[#111214] rounded-lg pb-4 overflow-hidden border border-discord-gray-700/50 shadow-lg">
-                    <div className="h-[68px] relative" style={{ backgroundColor: profileBannerColor }}>
-                      {bannerSrc && <img src={bannerSrc} alt="Banner preview" className="w-full h-full object-cover" />}
-                      <div className="absolute -bottom-10 left-4 w-[72px] h-[72px] rounded-full border-[6px] border-[#111214] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm">
-                        {avatarSrc ? (
-                          <img src={avatarSrc} alt={previewName} className="w-full h-full object-cover rounded-full" />
-                        ) : (
-                          previewName.charAt(0).toUpperCase()
-                        )}
-                        <StatusBadge
-                          status={currentUser?.status || 'online'}
-                          size={20}
-                          cutoutColor="#111214"
-                          className="absolute -bottom-0.5 -right-0.5"
-                        />
-                      </div>
-                    </div>
-                    <div className="px-4 pt-12">
-                      <div className="font-bold text-white text-xl leading-tight">{previewName}</div>
-                      <div className="text-sm text-discord-gray-300 mb-2">
-                        @{username}
-                        {profilePronouns.trim() ? ` • ${profilePronouns.trim()}` : ''}
-                      </div>
-                      {profileCustomStatus.trim() && (
-                        <div className="mb-3 text-sm text-gray-200 bg-[#1e1f22] px-2.5 py-1.5 rounded border border-[#2b2d31]">
-                          {profileCustomStatus.trim()}
+                {(() => {
+                  const previewTheme = buildProfileThemeStyle(profileThemePrimary, profileThemeAccent);
+                  return (
+                    <div className="w-[310px] flex-shrink-0">
+                      <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">Предпросмотр</div>
+                      <div
+                        className="bg-[#111216] rounded-[14px] pb-4 overflow-hidden border-2 border-discord-gray-700/50 shadow-xl"
+                        style={previewTheme.hasTheme ? previewTheme.cardStyle : undefined}
+                      >
+                        <div className="h-[96px] relative" style={{ backgroundColor: profileBannerColor }}>
+                          {bannerSrc && <img src={bannerSrc} alt="Banner preview" className="w-full h-full object-cover" />}
+                          <div className="absolute -bottom-10 left-4 w-[78px] h-[78px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm">
+                            {avatarSrc ? (
+                              <img src={avatarSrc} alt={previewName} className="w-full h-full object-cover rounded-full" />
+                            ) : (
+                              previewName.charAt(0).toUpperCase()
+                            )}
+                            <StatusBadge
+                              status={currentUser?.status || 'online'}
+                              size={20}
+                              cutoutColor="#111216"
+                              className="absolute -bottom-0.5 -right-0.5"
+                            />
+                          </div>
+                          {profileCustomStatus.trim() && (
+                            <div className="absolute left-[102px] right-3 -bottom-7 z-10 flex items-start gap-1">
+                              <div className="flex flex-col items-center gap-0.5 mt-1.5 flex-shrink-0">
+                                <span className="w-2 h-2 rounded-full bg-[#18191e]/95 border border-white/[0.08]" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#18191e]/95 border border-white/[0.08] -ml-1.5" />
+                              </div>
+                              <div className="bg-[#18191e]/95 border border-white/[0.08] rounded-xl px-2.5 py-1 text-xs text-gray-100 line-clamp-2 shadow">
+                                {profileCustomStatus.trim()}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      )}
-                      <div className="w-full h-[1px] bg-discord-gray-700/50 my-3"></div>
-                      <div className="text-xs font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>
-                      <div className="text-sm text-gray-300 whitespace-pre-wrap">
-                        {profileBio.trim() || 'Пока пусто'}
+                        <div className="px-4 pt-12">
+                          <div className="font-bold text-white text-xl leading-tight">{previewName}</div>
+                          <div className="text-xs text-gray-300 mb-2 flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span>{username}</span>
+                            {profilePronouns.trim() && <span>• {profilePronouns.trim()}</span>}
+                            <ProfileTagBadge emoji={profileTagEmoji} text={profileTagText} />
+                          </div>
+                          {currentUser && (
+                            <div className="mb-3">
+                              <ProfileBadges user={currentUser} servers={servers} />
+                            </div>
+                          )}
+                          <div className="bg-black/25 rounded-[10px] border border-white/[0.06] p-3">
+                            <div className="text-[11px] font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>
+                            <div className="text-sm text-gray-200 whitespace-pre-wrap">
+                              {profileBio.trim() || 'Пока пусто'}
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
             </div>
           )}

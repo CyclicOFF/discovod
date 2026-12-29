@@ -28,6 +28,10 @@ export interface UserRow {
   totp_secret?: string | null;
   totp_enabled?: number;
   totp_backup_codes?: string | null;
+  profile_theme_primary?: string | null;
+  profile_theme_accent?: string | null;
+  profile_tag_emoji?: string | null;
+  profile_tag_text?: string | null;
 }
 
 export interface UserPublic {
@@ -46,6 +50,11 @@ export interface UserPublic {
   createdAt: number;
   totpEnabled?: boolean;
   backupCodesRemaining?: number;
+  has2fa?: boolean;
+  profileThemePrimary?: string | null;
+  profileThemeAccent?: string | null;
+  profileTagEmoji?: string | null;
+  profileTagText?: string | null;
 }
 
 export interface UserSessionRow {

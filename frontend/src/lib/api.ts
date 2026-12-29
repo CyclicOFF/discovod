@@ -30,6 +30,11 @@ export interface UserPublic {
   createdAt: number;
   totpEnabled?: boolean;
   backupCodesRemaining?: number;
+  has2fa?: boolean;
+  profileThemePrimary?: string | null;
+  profileThemeAccent?: string | null;
+  profileTagEmoji?: string | null;
+  profileTagText?: string | null;
 }
 
 export interface UserSession {
@@ -466,6 +471,10 @@ export const api = {
       bannerColor: string;
       customStatus: string;
       status: UserStatus;
+      profileThemePrimary: string | null;
+      profileThemeAccent: string | null;
+      profileTagEmoji: string | null;
+      profileTagText: string | null;
     }>
   ) {
     return request<{ user: UserPublic }>('/users/me', {

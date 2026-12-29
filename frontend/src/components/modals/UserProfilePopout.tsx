@@ -1,18 +1,29 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Plus, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  User as UserIcon,
+  X
+} from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { UserStatus } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
-import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
+import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 
 const STATUS_OPTIONS: Array<{ value: Exclude<UserStatus, 'offline'>; label: string; hint?: string }> = [
   { value: 'online', label: 'В сети' },
   { value: 'idle', label: 'Не активен' },
   { value: 'dnd', label: 'Не беспокоить', hint: 'Уведомления отключены' },
-  { value: 'invisible', label: 'Невидимый', hint: 'Вы будете отображаться не в сети' }
+  { value: 'invisible', label: 'Невидимый', hint: 'Вы отображаетесь не в сети' }
 ];
 
 export function UserProfilePopout() {
@@ -20,6 +31,7 @@ export function UserProfilePopout() {
     userPopout,
     setUserPopout,
     setProfileModalUserId,
+    openSettingsTab,
     users,
     currentUser,
     setCurrentUser,
@@ -30,9 +42,14 @@ export function UserProfilePopout() {
     setActiveDm,
     addMessage
   } = useAppStore();
+
   const popoutRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
   const [customStatusInput, setCustomStatusInput] = useState('');
+  const [editingBubble, setEditingBubble] = useState(false);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
   const [quickDmText, setQuickDmText] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
   const [rolePickerOpen, setRolePickerOpen] = useState(false);
@@ -52,6 +69,11 @@ export function UserProfilePopout() {
 
   useEffect(() => {
     setRolePickerOpen(false);
+    setStatusMenuOpen(false);
+    setTopMenuOpen(false);
+    setEditingBubble(false);
+    setCopiedId(false);
+    setQuickDmText('');
     if (isSelf && currentUser) {
       setCustomStatusInput(currentUser.customStatus || '');
     }
@@ -64,12 +86,25 @@ export function UserProfilePopout() {
         setUserPopout(null);
       }
     };
-    const timer = setTimeout(() => window.addEventListener('click', handleClick), 0);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingBubble) {
+          setEditingBubble(false);
+        } else {
+          setUserPopout(null);
+        }
+      }
+    };
+    const timer = setTimeout(() => {
+      window.addEventListener('click', handleClick);
+      window.addEventListener('keydown', handleEsc);
+    }, 0);
     return () => {
       clearTimeout(timer);
       window.removeEventListener('click', handleClick);
+      window.removeEventListener('keydown', handleEsc);
     };
-  }, [userPopout, setUserPopout]);
+  }, [userPopout, setUserPopout, editingBubble]);
 
   useLayoutEffect(() => {
     if (!userPopout || !popoutRef.current) {
@@ -77,8 +112,8 @@ export function UserProfilePopout() {
       return;
     }
     const { rect, position } = userPopout;
-    const width = popoutRef.current.offsetWidth || 340;
-    const height = popoutRef.current.offsetHeight || 460;
+    const width = popoutRef.current.offsetWidth || 310;
+    const height = popoutRef.current.offsetHeight || 440;
     const margin = 12;
 
     let finalX = 0;
@@ -101,7 +136,7 @@ export function UserProfilePopout() {
     finalX = Math.max(margin, Math.min(finalX, window.innerWidth - width - margin));
     finalY = Math.max(margin, Math.min(finalY, window.innerHeight - height - margin));
     setCoords({ left: finalX, top: finalY });
-  }, [userPopout, rolePickerOpen, isSelf]);
+  }, [userPopout, rolePickerOpen, statusMenuOpen, editingBubble, isSelf]);
 
   if (!userPopout || !resolvedMember) return null;
   const { rect, position } = userPopout;
@@ -115,6 +150,11 @@ export function UserProfilePopout() {
   const bannerSrc = resolveAssetUrl(resolvedMember.bannerUrl);
   const avatarSrc = resolveAssetUrl(resolvedMember.avatarUrl);
   const status: UserStatus = resolvedMember.status || 'online';
+
+  const theme = buildProfileThemeStyle(
+    resolvedMember.profileThemePrimary,
+    resolvedMember.profileThemeAccent
+  );
 
   // Server roles for this member
   const activeServer = activeServerId && activeServerId !== 'home'
@@ -137,8 +177,8 @@ export function UserProfilePopout() {
   );
   const showRolesSection = memberRoles.length > 0 || (canManageRoles && sortedServerRoles.length > 0);
 
-  const fallbackWidth = 340;
-  const fallbackHeight = isSelf ? 520 : 440;
+  const fallbackWidth = 310;
+  const fallbackHeight = isSelf ? 480 : 420;
   let finalX = position === 'left' ? rect.left - fallbackWidth - 12 : position === 'right' ? rect.right + 12 : rect.left;
   let finalY = position === 'top' ? rect.top - fallbackHeight - 12 : rect.top;
   finalX = Math.max(12, Math.min(finalX, window.innerWidth - fallbackWidth - 12));
@@ -154,6 +194,7 @@ export function UserProfilePopout() {
       const { user } = await api.updateProfile({ status: nextStatus });
       setCurrentUser(user);
       socketClient.setStatus(nextStatus);
+      setStatusMenuOpen(false);
     } catch (err) {
       console.error('Failed to update status:', err);
     } finally {
@@ -161,12 +202,12 @@ export function UserProfilePopout() {
     }
   };
 
-  const handleCustomStatusKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || !currentUser) return;
-    e.preventDefault();
+  const saveCustomStatus = async (value: string) => {
+    if (!currentUser) return;
     try {
-      const { user } = await api.updateProfile({ customStatus: customStatusInput.trim() });
+      const { user } = await api.updateProfile({ customStatus: value.trim() });
       setCurrentUser(user);
+      setEditingBubble(false);
     } catch (err) {
       console.error('Failed to update custom status:', err);
     }
@@ -189,31 +230,85 @@ export function UserProfilePopout() {
     }
   };
 
+  const handleCopyUserId = async () => {
+    if (!resolvedMember.id) return;
+    try {
+      await navigator.clipboard.writeText(resolvedMember.id);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const showBubble = isSelf || Boolean(customStatus);
+
   return createPortal(
     <div
       ref={popoutRef}
-      className="fixed z-[260] w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto scrollbar-thin bg-[var(--bg-floating)] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] animate-popout-in"
-      style={{ left: renderedX, top: renderedY }}
-      onClick={(e) => e.stopPropagation()}
+      className={cn(
+        'fixed z-[260] w-[310px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto scrollbar-thin rounded-[14px] shadow-[0_18px_50px_rgba(0,0,0,0.7)] border-2 animate-popout-in',
+        !theme.hasTheme && 'bg-[var(--bg-floating)] border-[var(--border-subtle)]'
+      )}
+      style={{
+        left: renderedX,
+        top: renderedY,
+        ...(theme.hasTheme ? theme.cardStyle : {})
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (topMenuOpen) setTopMenuOpen(false);
+      }}
     >
-      {/* Banner */}
-      <div className="h-[68px] relative" style={{ backgroundColor: bannerColor }}>
+      {/* Tall Banner */}
+      <div className="h-[105px] relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
         {bannerSrc && (
           <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />
         )}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/35 pointer-events-none" />
+
+        {/* Top-right ... menu */}
         {resolvedMember.id && (
-          <button
-            type="button"
-            title="Открыть полный профиль"
-            onClick={() => {
-              setProfileModalUserId(resolvedMember.id);
-              setUserPopout(null);
-            }}
-            className="absolute top-2 right-2 p-1.5 rounded-full bg-black/45 hover:bg-black/75 text-white cursor-pointer transition-colors"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
+          <div className="absolute top-2.5 right-2.5 z-20" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setTopMenuOpen((v) => !v)}
+              title="Действия"
+              className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+            {topMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-48 bg-[#111214] border border-white/[0.08] rounded-lg shadow-2xl p-1 flex flex-col gap-0.5 text-xs animate-popout-in">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    setProfileModalUserId(resolvedMember.id);
+                    setUserPopout(null);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+                >
+                  <UserIcon className="w-3.5 h-3.5" />
+                  Открыть полный профиль
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCopyUserId();
+                    setTopMenuOpen(false);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Копировать ID
+                </button>
+              </div>
+            )}
+          </div>
         )}
+
+        {/* Avatar */}
         <div
           onClick={() => {
             if (!resolvedMember.id) return;
@@ -222,7 +317,7 @@ export function UserProfilePopout() {
           }}
           title={resolvedMember.id ? 'Открыть полный профиль' : undefined}
           className={cn(
-            'absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[var(--bg-floating)] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm group',
+            'absolute -bottom-10 left-4 w-[82px] h-[82px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-md group z-10',
             resolvedMember.id && 'cursor-pointer'
           )}
         >
@@ -239,173 +334,297 @@ export function UserProfilePopout() {
           <StatusBadge
             status={status}
             size={22}
-            cutoutColor="var(--bg-floating)"
+            cutoutColor="#111216"
             className="absolute -bottom-0.5 -right-0.5"
           />
         </div>
-      </div>
 
-      {/* Content */}
-      <div className="px-4 pb-4 pt-12">
-        <div className="flex items-center gap-2">
-          <div className="font-bold text-white text-xl leading-tight truncate">{displayName}</div>
-          {resolvedMember.isAdmin && (
-            <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-discord-blue/30 text-[#99a5ff] font-bold flex-shrink-0">
-              Админ
-            </span>
-          )}
-        </div>
-        <div className="text-sm text-discord-gray-300 flex items-center gap-1.5">
-          <span>@{username}</span>
-          {pronouns && (
-            <>
-              <span className="text-discord-gray-500">•</span>
-              <span className="text-discord-gray-400">{pronouns}</span>
-            </>
-          )}
-        </div>
-
-        {customStatus && !isSelf && (
-          <div className="mt-2 text-sm text-gray-200 bg-[#1e1f22] px-2.5 py-1.5 rounded border border-[#2b2d31]">
-            {customStatus}
-          </div>
-        )}
-
-        <div className="w-full h-[1px] bg-discord-gray-700/50 my-3"></div>
-
-        <div className="bg-[var(--bg-secondary)] p-3 rounded-lg border border-[var(--border-subtle)]">
-          {bio && (
-            <div className="mb-3">
-              <div className="text-xs font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>
-              <div className="text-sm text-gray-300 whitespace-pre-wrap">{bio}</div>
+        {/* Thought Bubble (Status Bubble) */}
+        {showBubble && (
+          <div className="absolute left-[106px] right-3 -bottom-8 z-20 flex items-start gap-1">
+            {/* Two trailing thought-bubble dots */}
+            <div className="flex flex-col items-center gap-0.5 mt-2 flex-shrink-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#18191e]/95 border border-white/[0.08] shadow" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#18191e]/95 border border-white/[0.08] -ml-2" />
             </div>
-          )}
 
-          {showRolesSection && (
-            <div className="mb-3 relative">
-              <div className="text-xs font-bold text-discord-gray-400 uppercase mb-1.5">
-                {memberRoles.length === 1 ? 'Роль' : 'Роли'}
-              </div>
-              <div className="flex flex-wrap gap-1.5 items-center">
-                {memberRoles.map((role) => (
-                  <div
-                    key={role.id}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#2b2d31] text-xs font-medium text-gray-200 group"
-                  >
-                    {canManageRoles ? (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleRole(role.id)}
-                        title="Снять роль"
-                        className="w-3 h-3 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer"
-                        style={{ backgroundColor: role.color }}
-                      >
-                        <X className="w-2.5 h-2.5 text-[#111214] opacity-0 group-hover:opacity-100 transition-opacity" />
-                      </button>
-                    ) : (
-                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
-                    )}
-                    <span>{role.name}</span>
-                  </div>
-                ))}
-
-                {canManageRoles && availableRoles.length > 0 && (
+            {isSelf && editingBubble ? (
+              <div className="flex-1 bg-[#18191e] border border-discord-blue/70 rounded-xl px-2.5 py-1.5 shadow-xl flex items-center gap-1.5">
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={128}
+                  value={customStatusInput}
+                  onChange={(e) => setCustomStatusInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      saveCustomStatus(customStatusInput);
+                    } else if (e.key === 'Escape') {
+                      setEditingBubble(false);
+                    }
+                  }}
+                  placeholder="Задать статус..."
+                  className="w-full bg-transparent text-xs text-white placeholder-[#6d6f78] outline-none"
+                />
+                {customStatusInput && (
                   <button
                     type="button"
-                    onClick={() => setRolePickerOpen((v) => !v)}
-                    title="Выдать роль"
-                    className="w-6 h-5 rounded bg-[#2b2d31] hover:bg-[#3f4147] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                    title="Очистить статус"
+                    onClick={() => {
+                      setCustomStatusInput('');
+                      saveCustomStatus('');
+                    }}
+                    className="text-discord-gray-400 hover:text-red-400 cursor-pointer flex-shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
+            ) : (
+              <div
+                onClick={() => {
+                  if (isSelf) {
+                    setCustomStatusInput(customStatus);
+                    setEditingBubble(true);
+                  }
+                }}
+                title={isSelf ? 'Нажмите, чтобы изменить статус' : undefined}
+                className={cn(
+                  'bg-[#18191e]/95 border border-white/[0.08] rounded-xl px-3 py-1.5 shadow-lg text-xs leading-snug max-w-full',
+                  isSelf && 'cursor-pointer hover:border-white/20 transition-colors'
+                )}
+              >
+                {customStatus ? (
+                  <span className="text-gray-100 break-words line-clamp-2">{customStatus}</span>
+                ) : (
+                  <span className="text-discord-gray-400 flex items-center gap-1">
+                    <Plus className="w-3 h-3" />
+                    Добавить статус
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
-              {rolePickerOpen && availableRoles.length > 0 && (
-                <div className="mt-2 bg-[#111214] rounded-md border border-discord-gray-700/60 p-1 flex flex-col gap-0.5 max-h-[140px] overflow-y-auto scrollbar-thin shadow-lg">
-                  {availableRoles.map((role) => (
-                    <button
-                      key={role.id}
-                      type="button"
-                      onClick={() => handleToggleRole(role.id)}
-                      className="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-gray-200 hover:bg-[#2b2d31] text-left cursor-pointer transition-colors"
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
-                      <span className="truncate">{role.name}</span>
-                    </button>
-                  ))}
-                </div>
+      {/* Content */}
+      <div className={cn('px-4 pb-4', showBubble ? 'pt-12' : 'pt-11')}>
+        {/* Name, username, pronouns, tag */}
+        <div className="font-bold text-white text-[20px] leading-tight truncate">{displayName}</div>
+        <div className="text-[13px] text-gray-300 flex items-center gap-1.5 flex-wrap mt-0.5">
+          <span>{username}</span>
+          {pronouns && (
+            <>
+              <span className="text-discord-gray-400">•</span>
+              <span className="text-gray-300">{pronouns}</span>
+            </>
+          )}
+          <ProfileTagBadge emoji={resolvedMember.profileTagEmoji} text={resolvedMember.profileTagText} />
+        </div>
+
+        {/* Auto-earned badges strip */}
+        <div className="mt-2">
+          <ProfileBadges user={resolvedMember} servers={servers} />
+        </div>
+
+        {isSelf ? (
+          <div className="mt-3 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setUserPopout(null);
+                openSettingsTab('profiles');
+              }}
+              style={theme.accentButtonStyle}
+              className={cn(
+                'w-full py-2 px-3 rounded-[8px] text-sm font-medium text-white flex items-center justify-center gap-2 border transition-opacity hover:opacity-90 cursor-pointer',
+                !theme.hasTheme && 'bg-discord-blue hover:bg-discord-blue-hover border-transparent'
+              )}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Редактировать профиль
+            </button>
+
+            {/* Grouped Discord Menu Card */}
+            <div className="bg-black/25 rounded-[10px] border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden text-sm">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setStatusMenuOpen((v) => !v)}
+                  className="w-full px-3 py-2.5 flex items-center justify-between hover:bg-white/[0.06] transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 text-gray-100">
+                    <StatusBadge status={currentUser?.status || 'online'} size={14} cutoutColor="#18191e" />
+                    <span>{STATUS_LABELS[currentUser?.status || 'online']}</span>
+                  </span>
+                  {statusMenuOpen ? (
+                    <ChevronDown className="w-4 h-4 text-discord-gray-400" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-discord-gray-400" />
+                  )}
+                </button>
+
+                {statusMenuOpen && (
+                  <div className="px-1.5 pb-1.5 flex flex-col gap-0.5 bg-black/20">
+                    {STATUS_OPTIONS.map((opt) => {
+                      const active = currentUser?.status === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={savingStatus}
+                          onClick={() => handleStatusChange(opt.value)}
+                          className={cn(
+                            'flex items-center gap-2.5 px-2 py-1.5 rounded text-left transition-colors cursor-pointer',
+                            active ? 'bg-discord-blue/30 text-white' : 'text-gray-300 hover:bg-white/[0.06]'
+                          )}
+                        >
+                          <StatusBadge status={opt.value} size={13} cutoutColor="#141519" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium leading-tight">{opt.label}</div>
+                            {opt.hint && (
+                              <div className="text-[10px] text-discord-gray-400 leading-tight">{opt.hint}</div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {resolvedMember.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileModalUserId(resolvedMember.id);
+                    setUserPopout(null);
+                  }}
+                  className="w-full px-3 py-2.5 flex items-center justify-between hover:bg-white/[0.06] text-gray-200 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <UserIcon className="w-4 h-4 text-discord-gray-400" />
+                    <span>Полный профиль</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-discord-gray-400" />
+                </button>
+              )}
+
+              {resolvedMember.id && (
+                <button
+                  type="button"
+                  onClick={handleCopyUserId}
+                  className="w-full px-3 py-2.5 flex items-center justify-between hover:bg-white/[0.06] text-gray-200 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    {copiedId ? (
+                      <Check className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-4 h-4 text-discord-gray-400" />
+                    )}
+                    <span>{copiedId ? 'ID скопирован' : 'Копировать ID пользователя'}</span>
+                  </span>
+                </button>
               )}
             </div>
-          )}
-
-          {isSelf ? (
-            <>
-              <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">
-                Статус — {STATUS_LABELS[currentUser?.status || 'online']}
+          </div>
+        ) : (
+          <div className="mt-3 bg-black/25 rounded-[10px] border border-white/[0.06] p-3 flex flex-col gap-3">
+            {bio && (
+              <div>
+                <div className="text-[11px] font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>
+                <div className="text-sm text-gray-200 whitespace-pre-wrap leading-snug">{bio}</div>
               </div>
-              <div className="flex flex-col gap-0.5 mb-3">
-                {STATUS_OPTIONS.map((opt) => {
-                  const active = currentUser?.status === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      disabled={savingStatus}
-                      onClick={() => handleStatusChange(opt.value)}
-                      className={cn(
-                        'flex items-center gap-2.5 px-2 py-1.5 rounded text-left transition-colors cursor-pointer',
-                        active ? 'bg-discord-blue/25 text-white' : 'text-gray-300 hover:bg-[#2b2d31]'
-                      )}
+            )}
+
+            {showRolesSection && (
+              <div className="relative">
+                <div className="text-[11px] font-bold text-discord-gray-400 uppercase mb-1.5">
+                  {memberRoles.length === 1 ? 'Роль' : 'Роли'}
+                </div>
+                <div className="flex flex-wrap gap-1.5 items-center">
+                  {memberRoles.map((role) => (
+                    <div
+                      key={role.id}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/35 border border-white/[0.06] text-xs font-medium text-gray-200 group"
                     >
-                      <StatusBadge status={opt.value} size={14} cutoutColor="#1e1f22" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium leading-tight">{opt.label}</div>
-                        {opt.hint && (
-                          <div className="text-[11px] text-discord-gray-400 leading-tight">{opt.hint}</div>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                      {canManageRoles ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleRole(role.id)}
+                          title="Снять роль"
+                          className="w-3 h-3 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer"
+                          style={{ backgroundColor: role.color }}
+                        >
+                          <X className="w-2.5 h-2.5 text-[#111214] opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </button>
+                      ) : (
+                        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
+                      )}
+                      <span>{role.name}</span>
+                    </div>
+                  ))}
 
+                  {canManageRoles && availableRoles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRolePickerOpen((v) => !v)}
+                      title="Выдать роль"
+                      className="w-6 h-5 rounded bg-black/35 hover:bg-white/15 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {rolePickerOpen && availableRoles.length > 0 && (
+                  <div className="mt-2 bg-[#111214] rounded-md border border-white/[0.08] p-1 flex flex-col gap-0.5 max-h-[140px] overflow-y-auto scrollbar-thin shadow-lg">
+                    {availableRoles.map((role) => (
+                      <button
+                        key={role.id}
+                        type="button"
+                        onClick={() => handleToggleRole(role.id)}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-gray-200 hover:bg-white/10 text-left cursor-pointer transition-colors"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
+                        <span className="truncate">{role.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {resolvedMember.id && (
               <input
                 type="text"
-                value={customStatusInput}
-                onChange={(e) => setCustomStatusInput(e.target.value)}
-                onKeyDown={handleCustomStatusKeyDown}
-                placeholder="Задать статус... (Enter)"
-                maxLength={128}
-                className="w-full bg-[#111214] text-sm text-gray-200 p-2 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue transition-colors"
+                value={quickDmText}
+                onChange={(e) => setQuickDmText(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key !== 'Enter') return;
+                  const text = quickDmText.trim();
+                  if (!text) return;
+                  e.preventDefault();
+                  try {
+                    const { dm } = await api.openDirectDm(resolvedMember.id);
+                    upsertDm(dm);
+                    setActiveDm(dm.id);
+                    addMessage(dm.id, text);
+                    socketClient.sendMessage(dm.id, text);
+                    setQuickDmText('');
+                    setUserPopout(null);
+                  } catch (err) {
+                    console.error('Quick DM failed:', err);
+                  }
+                }}
+                placeholder={`Написать @${username}`}
+                className="w-full bg-black/35 text-sm text-gray-100 placeholder-discord-gray-400 p-2 rounded-[6px] border border-white/[0.08] outline-none focus:border-discord-blue transition-colors"
               />
-            </>
-          ) : (
-            <input
-              type="text"
-              value={quickDmText}
-              onChange={(e) => setQuickDmText(e.target.value)}
-              onKeyDown={async (e) => {
-                if (e.key !== 'Enter' || !quickDmText.trim() || !resolvedMember.id) return;
-                e.preventDefault();
-                const text = quickDmText.trim();
-                try {
-                  const { dm } = await api.openDirectDm(resolvedMember.id);
-                  upsertDm(dm);
-                  setActiveDm(dm.id);
-                  addMessage(dm.id, text);
-                  socketClient.sendMessage(dm.id, text);
-                  setQuickDmText('');
-                  setUserPopout(null);
-                } catch (err) {
-                  console.error('Quick DM failed:', err);
-                }
-              }}
-              placeholder={`Написать @${displayName}`}
-              className="w-full bg-[#111214] text-sm text-gray-200 p-2.5 rounded border border-discord-gray-900/50 outline-none focus:border-discord-gray-500 transition-colors"
-            />
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </div>,
     document.body

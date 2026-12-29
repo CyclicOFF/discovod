@@ -1007,4 +1007,36 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const getClearedBody = await getClearedRes.json();
     assert.equal(getClearedBody.note, '');
   });
+
+  test('Profile Nitro theme colors and short profile tag persist and validate hex', async () => {
+    const badRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ profileThemePrimary: 'not-a-color' })
+    });
+    assert.equal(badRes.status, 400);
+
+    const okRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        profileThemePrimary: '#4f46e5',
+        profileThemeAccent: '#7c3aed',
+        profileTagEmoji: '💜',
+        profileTagText: '<3'
+      })
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = await okRes.json();
+    assert.equal(okBody.user.profileThemePrimary, '#4f46e5');
+    assert.equal(okBody.user.profileThemeAccent, '#7c3aed');
+    assert.equal(okBody.user.profileTagEmoji, '💜');
+    assert.equal(okBody.user.profileTagText, '<3');
+  });
 });

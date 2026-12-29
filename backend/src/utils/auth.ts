@@ -114,7 +114,12 @@ export function toPublicUser(row: UserRow): UserPublic {
     status: row.status,
     customStatus: row.custom_status,
     isAdmin: Boolean(row.is_admin),
-    createdAt: Number(row.created_at)
+    createdAt: Number(row.created_at),
+    has2fa: Boolean(row.totp_enabled),
+    profileThemePrimary: row.profile_theme_primary || null,
+    profileThemeAccent: row.profile_theme_accent || null,
+    profileTagEmoji: row.profile_tag_emoji || null,
+    profileTagText: row.profile_tag_text || null
   };
 }
 

@@ -67,6 +67,18 @@ if (!userColSet.has('totp_enabled')) {
 if (!userColSet.has('totp_backup_codes')) {
   db.exec('ALTER TABLE users ADD COLUMN totp_backup_codes TEXT;');
 }
+if (!userColSet.has('profile_theme_primary')) {
+  db.exec('ALTER TABLE users ADD COLUMN profile_theme_primary TEXT;');
+}
+if (!userColSet.has('profile_theme_accent')) {
+  db.exec('ALTER TABLE users ADD COLUMN profile_theme_accent TEXT;');
+}
+if (!userColSet.has('profile_tag_emoji')) {
+  db.exec('ALTER TABLE users ADD COLUMN profile_tag_emoji TEXT;');
+}
+if (!userColSet.has('profile_tag_text')) {
+  db.exec('ALTER TABLE users ADD COLUMN profile_tag_text TEXT;');
+}
 
 // Active user sessions table
 db.exec(`
