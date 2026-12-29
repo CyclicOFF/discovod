@@ -20,6 +20,7 @@ import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
+import { MarkdownContent } from '../chat/MarkdownContent';
 import {
   HexColorInput,
   NAME_COLOR_PRESETS,
@@ -1460,8 +1461,8 @@ export function UserSettingsModal() {
                           )}
                           <div className="bg-black/25 rounded-[10px] border border-white/[0.06] p-3">
                             <div className="text-[11px] font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>
-                            <div className="text-sm text-gray-200 whitespace-pre-wrap">
-                              {profileBio.trim() || 'Пока пусто'}
+                            <div className="text-sm text-gray-200 whitespace-pre-wrap break-words">
+                              {profileBio.trim() ? <MarkdownContent content={profileBio.trim()} /> : 'Пока пусто'}
                             </div>
                           </div>
                         </div>

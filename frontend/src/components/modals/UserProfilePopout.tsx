@@ -520,6 +520,12 @@ export function UserProfilePopout() {
           </button>
         )}
 
+        {bio && (
+          <div className="mt-2.5 text-[13px] text-gray-200 whitespace-pre-wrap leading-relaxed break-words">
+            <MarkdownContent content={bio} />
+          </div>
+        )}
+
         {isSelf ? (
           <div className="mt-3 flex flex-col gap-2.5">
             <button
@@ -623,12 +629,6 @@ export function UserProfilePopout() {
           </div>
         ) : (
           <div className="mt-3 flex flex-col gap-3">
-            {bio && (
-              <div className="text-[13px] text-gray-200 whitespace-pre-wrap leading-relaxed break-words">
-                <MarkdownContent content={bio} />
-              </div>
-            )}
-
             {showRolesSection && (
               <div className="relative">
                 <div className="flex flex-wrap gap-1.5 items-center">

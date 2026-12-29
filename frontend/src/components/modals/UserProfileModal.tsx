@@ -5,6 +5,7 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
+import { MarkdownContent } from '../chat/MarkdownContent';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
 
@@ -251,7 +252,9 @@ export function UserProfileModal() {
               {user.bio && (
                 <div>
                   <div className="text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Обо мне</div>
-                  <div className="text-sm text-gray-200 whitespace-pre-wrap leading-relaxed">{user.bio}</div>
+                  <div className="text-sm text-gray-200 whitespace-pre-wrap leading-relaxed break-words">
+                    <MarkdownContent content={user.bio} />
+                  </div>
                 </div>
               )}
 
