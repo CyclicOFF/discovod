@@ -801,4 +801,167 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const listBackupsBody = await listBackupsRes.json();
     assert.ok(listBackupsBody.backups.some((b) => b.filename === createBackupBody.backup.filename));
   });
+
+  test('Stage 18: System messages (join & pin), forwarded messages, and favorite GIFs work end-to-end', async () => {
+    // 1. Create a new server + invite, have secondUser join -> member_join system message created
+    const srvRes = await fetch(`${baseUrl}/api/servers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ name: 'Stage 18 Server' })
+    });
+    assert.equal(srvRes.status, 201);
+    const { server: s18 } = await srvRes.json();
+    const firstTextCh = s18.channels.find((c) => c.type === 'text');
+    assert.ok(firstTextCh);
+
+    const invRes = await fetch(`${baseUrl}/api/servers/${s18.id}/invites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ maxUses: 5 })
+    });
+    assert.equal(invRes.status, 201);
+    const { invite } = await invRes.json();
+
+    const joinRes = await fetch(`${baseUrl}/api/servers/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secondToken}`
+      },
+      body: JSON.stringify({ code: invite.code })
+    });
+    assert.equal(joinRes.status, 200);
+
+    const msgsRes = await fetch(`${baseUrl}/api/channels/${firstTextCh.id}/messages`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(msgsRes.status, 200);
+    const msgsBody = await msgsRes.json();
+    const joinMsg = msgsBody.messages.find((m) => m.systemInfo?.type === 'member_join');
+    assert.ok(joinMsg);
+    assert.equal(joinMsg.systemInfo.actorName, 'Friend One');
+
+    // 2. Forwarded message + GIF attachment + Pin system message over WS
+    const { fwdMsg, pinSysMsg, gifMsg } = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(adminToken)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('Timed out waiting for Stage 18 WS events'));
+      }, 5000);
+
+      let capturedFwd = null;
+      let capturedPinSys = null;
+      let capturedGif = null;
+
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      ws.on('message', (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          ws.send(
+            JSON.stringify({
+              action: 'SEND_MESSAGE',
+              payload: {
+                channelId: firstTextCh.id,
+                content: 'Смотри что прислали',
+                forwardedFrom: {
+                  authorName: 'Friend One',
+                  channelName: '#основной',
+                  originalTimestamp: 'Сегодня, в 12:00',
+                  content: 'Оригинальный текст'
+                }
+              }
+            })
+          );
+          ws.send(
+            JSON.stringify({
+              action: 'SEND_MESSAGE',
+              payload: {
+                channelId: firstTextCh.id,
+                content: '',
+                attachments: [
+                  {
+                    id: 'gif-1',
+                    url: 'https://media.tenor.com/example.gif',
+                    name: 'demo.gif',
+                    size: 0,
+                    mimeType: 'image/gif'
+                  }
+                ]
+              }
+            })
+          );
+        } else if (ev.type === 'MESSAGE_CREATE' && ev.payload?.channelId === firstTextCh.id) {
+          const m = ev.payload.message;
+          if (m.forwardedFrom && !capturedFwd) {
+            capturedFwd = m;
+            ws.send(
+              JSON.stringify({
+                action: 'PIN_MESSAGE',
+                payload: {
+                  channelId: firstTextCh.id,
+                  messageId: m.id,
+                  pinned: true
+                }
+              })
+            );
+          } else if (m.attachments?.[0]?.mimeType === 'image/gif' && !capturedGif) {
+            capturedGif = m;
+          } else if (m.systemInfo?.type === 'message_pin') {
+            capturedPinSys = m;
+          }
+          if (capturedFwd && capturedPinSys && capturedGif) {
+            clearTimeout(timer);
+            ws.close();
+            resolve({ fwdMsg: capturedFwd, pinSysMsg: capturedPinSys, gifMsg: capturedGif });
+          }
+        }
+      });
+    });
+
+    assert.equal(fwdMsg.forwardedFrom.authorName, 'Friend One');
+    assert.equal(fwdMsg.forwardedFrom.content, 'Оригинальный текст');
+    assert.equal(pinSysMsg.systemInfo.targetMessageId, fwdMsg.id);
+    assert.equal(gifMsg.attachments[0].url, 'https://media.tenor.com/example.gif');
+
+    // 3. Favorite GIFs CRUD
+    const gifUrl = 'https://media.tenor.com/fav-demo.gif';
+    const addFavRes = await fetch(`${baseUrl}/api/gifs/favorites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ url: gifUrl, previewUrl: gifUrl, title: 'Fav Demo' })
+    });
+    assert.equal(addFavRes.status, 201);
+
+    const listFavRes = await fetch(`${baseUrl}/api/gifs/favorites`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(listFavRes.status, 200);
+    const listFavBody = await listFavRes.json();
+    assert.equal(listFavBody.favorites.length, 1);
+    assert.equal(listFavBody.favorites[0].url, gifUrl);
+
+    const delFavRes = await fetch(`${baseUrl}/api/gifs/favorites`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ url: gifUrl })
+    });
+    assert.equal(delFavRes.status, 200);
+    const delFavBody = await delFavRes.json();
+    assert.equal(delFavBody.favorites.length, 0);
+  });
 });

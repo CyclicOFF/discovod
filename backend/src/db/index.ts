@@ -5,12 +5,15 @@ import type {
   AuditLogEntry,
   BookmarkedMessage,
   DmChannel,
+  FavoriteGif,
   Message,
   MessageAttachment,
   MessageCallInfo,
   MessageEmbed,
+  MessageForwardedFrom,
   MessageReaction,
   MessageRow,
+  MessageSystemInfo,
   Permission,
   ServerBanPublic,
   ServerCategory,
@@ -270,6 +273,27 @@ if (!colSet.has('call_info')) {
   db.exec('ALTER TABLE messages ADD COLUMN call_info TEXT;');
   console.log('[Database] Migrated messages table: added call_info column');
 }
+if (!colSet.has('system_info')) {
+  db.exec('ALTER TABLE messages ADD COLUMN system_info TEXT;');
+  console.log('[Database] Migrated messages table: added system_info column');
+}
+if (!colSet.has('forwarded_from')) {
+  db.exec('ALTER TABLE messages ADD COLUMN forwarded_from TEXT;');
+  console.log('[Database] Migrated messages table: added forwarded_from column');
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_favorite_gifs (
+    user_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    preview_url TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, url),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_fav_gifs_user ON user_favorite_gifs(user_id, created_at DESC);
+`);
 
 // Custom emojis & stickers tables
 db.exec(`
@@ -634,7 +658,9 @@ export function rowToMessage(row: MessageRow, reactions: MessageReaction[] = [])
     attachments: safeParseJsonArray<MessageAttachment>(row.attachments),
     embeds: safeParseJsonArray<MessageEmbed>(row.embeds),
     poll: row.poll ? (() => { try { return JSON.parse(row.poll); } catch { return null; } })() : null,
-    callInfo: row.call_info ? (() => { try { return JSON.parse(row.call_info); } catch { return null; } })() : null
+    callInfo: row.call_info ? (() => { try { return JSON.parse(row.call_info); } catch { return null; } })() : null,
+    systemInfo: row.system_info ? (() => { try { return JSON.parse(row.system_info) as MessageSystemInfo; } catch { return null; } })() : null,
+    forwardedFrom: row.forwarded_from ? (() => { try { return JSON.parse(row.forwarded_from) as MessageForwardedFrom; } catch { return null; } })() : null
   };
 }
 
@@ -913,9 +939,9 @@ export function saveMessage(msg: Message): void {
     INSERT INTO messages (
       id, channel_id, author_id, author_name, author_color, author_avatar,
       content, timestamp, created_at, is_group_start, edited_at, reply_to_id, pinned,
-      attachments, embeds, poll, call_info
+      attachments, embeds, poll, call_info, system_info, forwarded_from
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     msg.id,
     msg.channelId,
@@ -933,7 +959,9 @@ export function saveMessage(msg: Message): void {
     msg.attachments && msg.attachments.length > 0 ? JSON.stringify(msg.attachments) : null,
     msg.embeds && msg.embeds.length > 0 ? JSON.stringify(msg.embeds) : null,
     msg.poll ? JSON.stringify(msg.poll) : null,
-    msg.callInfo ? JSON.stringify(msg.callInfo) : null
+    msg.callInfo ? JSON.stringify(msg.callInfo) : null,
+    msg.systemInfo ? JSON.stringify(msg.systemInfo) : null,
+    msg.forwardedFrom ? JSON.stringify(msg.forwardedFrom) : null
   );
 }
 
@@ -1190,4 +1218,34 @@ export function revokeOtherSessions(userId: string, keepSessionId: string): stri
     keepSessionId
   );
   return ids;
+}
+
+export function getUserFavoriteGifs(userId: string): FavoriteGif[] {
+  const rows = db
+    .prepare('SELECT url, preview_url, title, created_at FROM user_favorite_gifs WHERE user_id = ? ORDER BY created_at DESC LIMIT 100')
+    .all(userId) as Array<{ url: string; preview_url: string; title: string; created_at: number }>;
+  return rows.map((r) => ({
+    url: r.url,
+    previewUrl: r.preview_url,
+    title: r.title,
+    createdAt: Number(r.created_at)
+  }));
+}
+
+export function addUserFavoriteGif(
+  userId: string,
+  url: string,
+  previewUrl: string,
+  title: string
+): FavoriteGif {
+  const now = Date.now();
+  db.prepare(`
+    INSERT OR REPLACE INTO user_favorite_gifs (user_id, url, preview_url, title, created_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(userId, url, previewUrl, title.slice(0, 120), now);
+  return { url, previewUrl, title: title.slice(0, 120), createdAt: now };
+}
+
+export function removeUserFavoriteGif(userId: string, url: string): void {
+  db.prepare('DELETE FROM user_favorite_gifs WHERE user_id = ? AND url = ?').run(userId, url);
 }

@@ -1,6 +1,15 @@
 import { useAppStore } from '../store/useAppStore';
 import type { Message, VoiceParticipant } from '../store/useAppStore';
-import type { DmChannel, MessageAttachment, ServerFull, ServerSound, UserPublic, UserStatus } from './api';
+import type {
+  DmChannel,
+  FavoriteGif,
+  MessageAttachment,
+  MessageForwardedFrom,
+  ServerFull,
+  ServerSound,
+  UserPublic,
+  UserStatus
+} from './api';
 import { resolveAssetUrl } from './api';
 import { playNotificationSound, showDesktopNotification, startRingtone, stopRingtone } from './sound';
 
@@ -22,6 +31,7 @@ export type ServerEvent =
         readStates: Record<string, number>;
         voiceStates: Record<string, VoiceParticipant[]>;
         bookmarkedIds?: string[];
+        favoriteGifs?: FavoriteGif[];
       };
     }
   | { type: 'VOICE_STATES_SYNC'; payload: { voiceStates: Record<string, VoiceParticipant[]> } }
@@ -211,6 +221,9 @@ class SocketClient {
         if (event.payload.bookmarkedIds) {
           store.setBookmarkedIds(event.payload.bookmarkedIds);
         }
+        if (event.payload.favoriteGifs) {
+          store.setFavoriteGifs(event.payload.favoriteGifs);
+        }
         break;
 
       case 'VOICE_STATES_SYNC':
@@ -362,7 +375,8 @@ class SocketClient {
     content: string,
     replyToId?: string | null,
     attachments?: MessageAttachment[],
-    poll?: { question: string; options: string[]; allowMultiple?: boolean } | null
+    poll?: { question: string; options: string[]; allowMultiple?: boolean } | null,
+    forwardedFrom?: MessageForwardedFrom | null
   ) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({
@@ -372,7 +386,8 @@ class SocketClient {
           content,
           replyToId: replyToId || null,
           attachments: attachments || [],
-          poll: poll || null
+          poll: poll || null,
+          forwardedFrom: forwardedFrom || null
         }
       }));
     }

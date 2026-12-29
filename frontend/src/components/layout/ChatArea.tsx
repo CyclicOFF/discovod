@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Forward,
   Hash,
   HelpCircle,
   Loader2,
@@ -46,6 +47,7 @@ import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
 import { DateDivider } from '../chat/DateDivider';
 import { EmojiPicker } from '../chat/EmojiPicker';
+import { GifPicker } from '../chat/GifPicker';
 import { MessageItem } from '../chat/MessageItem';
 import { HomeUsersView } from '../home/HomeUsersView';
 import { StreamVideo, VoiceRoomView } from '../voice/VoiceRoomView';
@@ -86,6 +88,7 @@ export function ChatArea() {
     mediaVersion,
     bookmarkedIds,
     toggleBookmark,
+    unreadDividerAt,
     slowmodeUntil,
     setSlowmodeCooldown,
     setActiveServer,
@@ -116,6 +119,11 @@ export function ChatArea() {
   const [bookmarksList, setBookmarksList] = useState<BookmarkedMessage[]>([]);
   const [bookmarksLoading, setBookmarksLoading] = useState(false);
   const [slowmodeNow, setSlowmodeNow] = useState(() => Date.now());
+  const [gifPickerOpen, setGifPickerOpen] = useState(false);
+  const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardComment, setForwardComment] = useState('');
+  const [forwardedTargets, setForwardedTargets] = useState<Record<string, boolean>>({});
 
   // Search panel
   const [searchQuery, setSearchQuery] = useState('');
@@ -1249,40 +1257,68 @@ export function ChatArea() {
             </p>
           </div>
 
-          {messages.map((msg) => {
-            if (msg.type === 'divider') {
-              return <DateDivider key={msg.id} date={msg.date!} />;
-            }
-            const threadMsgs = messagesByChannel[`thread:${msg.id}`] || [];
-            return (
-              <MessageItem
-                key={msg.id}
-                message={msg}
-                repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
-                isHighlighted={highlightedId === msg.id}
-                isEditing={editingMessageId === msg.id}
-                canModerate={canModerate}
-                onStartEdit={(id) => setEditingMessageId(id)}
-                onCancelEdit={() => setEditingMessageId(null)}
-                onSaveEdit={handleSaveEdit}
-                onReply={(m) => {
-                  setReplyTo(m);
-                  inputRef.current?.focus();
-                }}
-                onTogglePin={handleTogglePin}
-                onToggleReaction={handleToggleReaction}
-                onVotePoll={handleVotePoll}
-                onOpenThread={(m) => {
-                  setSearchOpen(false);
-                  setActiveThreadId(m.id);
-                }}
-                threadCount={threadMsgs.length}
-                onDelete={handleDeleteMessage}
-                onJumpToMessage={(id) => jumpToMessage(id)}
-                onContextMenu={handleContextMenu}
-              />
-            );
-          })}
+          {(() => {
+            const dividerCutoff = activeChannelId ? (unreadDividerAt[activeChannelId] || 0) : 0;
+            const firstUnread = dividerCutoff > 0
+              ? messages.find(
+                  (m) =>
+                    m.type !== 'divider' &&
+                    (m.createdAt || 0) > dividerCutoff &&
+                    (!m.authorId || m.authorId !== currentUser?.id)
+                )
+              : undefined;
+            const firstUnreadId = firstUnread?.id;
+
+            return messages.map((msg) => {
+              if (msg.type === 'divider') {
+                return <DateDivider key={msg.id} date={msg.date!} />;
+              }
+              const threadMsgs = messagesByChannel[`thread:${msg.id}`] || [];
+              return (
+                <React.Fragment key={msg.id}>
+                  {msg.id === firstUnreadId && (
+                    <div className="flex items-center gap-2 px-4 my-2 select-none">
+                      <div className="flex-1 h-[1px] bg-[#f23f43]" />
+                      <span className="px-1.5 py-0.5 rounded bg-[#f23f43] text-[10px] font-bold uppercase text-white leading-none tracking-wider">
+                        НОВОЕ
+                      </span>
+                    </div>
+                  )}
+                  <MessageItem
+                    message={msg}
+                    repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
+                    isHighlighted={highlightedId === msg.id}
+                    isEditing={editingMessageId === msg.id}
+                    canModerate={canModerate}
+                    onStartEdit={(id) => setEditingMessageId(id)}
+                    onCancelEdit={() => setEditingMessageId(null)}
+                    onSaveEdit={handleSaveEdit}
+                    onReply={(m) => {
+                      setReplyTo(m);
+                      inputRef.current?.focus();
+                    }}
+                    onForward={(m) => {
+                      setForwardingMessage(m);
+                      setForwardSearch('');
+                      setForwardComment('');
+                      setForwardedTargets({});
+                    }}
+                    onTogglePin={handleTogglePin}
+                    onToggleReaction={handleToggleReaction}
+                    onVotePoll={handleVotePoll}
+                    onOpenThread={(m) => {
+                      setSearchOpen(false);
+                      setActiveThreadId(m.id);
+                    }}
+                    threadCount={threadMsgs.length}
+                    onDelete={handleDeleteMessage}
+                    onJumpToMessage={(id) => jumpToMessage(id)}
+                    onContextMenu={handleContextMenu}
+                  />
+                </React.Fragment>
+              );
+            });
+          })()}
 
           <div ref={messagesEndRef} className="h-4 flex-shrink-0"></div>
         </div>
@@ -1476,12 +1512,53 @@ export function ChatArea() {
                 )}
               </div>
             )}
+            {/* GIF picker */}
+            <div className="relative flex-shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setInputEmojiOpen(false);
+                  setStickerOpen(false);
+                  setGifPickerOpen((v) => !v);
+                }}
+                className={cn(
+                  'px-1.5 py-0.5 rounded border text-[11px] font-bold tracking-wide cursor-pointer transition-colors',
+                  gifPickerOpen
+                    ? 'bg-discord-blue border-discord-blue text-white'
+                    : 'border-discord-gray-400/60 text-discord-gray-300 hover:text-white hover:border-white'
+                )}
+                title="Отправить GIF"
+              >
+                GIF
+              </button>
+              {gifPickerOpen && activeChannelId && (
+                <div className="absolute right-0 bottom-10 max-w-[calc(100vw-24px)] z-[220] animate-popout-in">
+                  <GifPicker
+                    onSelect={(gif) => {
+                      const att = {
+                        id: `gif-${Date.now()}`,
+                        url: gif.url,
+                        name: gif.title || 'gif.gif',
+                        size: 0,
+                        mimeType: 'image/gif'
+                      };
+                      addMessage(activeChannelId, '', null, [att]);
+                      socketClient.sendMessage(activeChannelId, '', null, [att]);
+                      setGifPickerOpen(false);
+                    }}
+                    onClose={() => setGifPickerOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
             <div className="relative flex-shrink-0">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setStickerOpen(false);
+                  setGifPickerOpen(false);
                   setInputEmojiOpen((v) => !v);
                 }}
                 className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center"
@@ -1767,6 +1844,19 @@ export function ChatArea() {
           <div
             className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
             onClick={() => {
+              setForwardingMessage(ctxMessage);
+              setForwardSearch('');
+              setForwardComment('');
+              setForwardedTargets({});
+              setContextMenu(null);
+            }}
+          >
+            <span className="font-medium">Переслать</span>
+            <Forward className="w-4 h-4" />
+          </div>
+          <div
+            className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+            onClick={() => {
               setSearchOpen(false);
               setActiveThreadId(ctxMessage.id);
               setContextMenu(null);
@@ -1834,6 +1924,114 @@ export function ChatArea() {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* Forward Message Modal */}
+      {forwardingMessage && (
+        <div
+          className="fixed inset-0 z-[270] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
+          onClick={() => setForwardingMessage(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[460px] bg-[#222328] rounded-xl p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)] border border-white/[0.08] flex flex-col max-h-[82vh] animate-modal-in"
+          >
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Forward className="w-4 h-4 text-discord-blue" />
+                Переслать сообщение
+              </h3>
+              <button
+                type="button"
+                onClick={() => setForwardingMessage(null)}
+                className="text-discord-gray-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="mb-3 p-2.5 rounded bg-[#18191c] border border-white/[0.06] text-xs text-gray-300">
+              <div className="font-semibold text-white mb-0.5">{forwardingMessage.author?.name || 'Пользователь'}</div>
+              <div className="line-clamp-2 break-words">
+                {forwardingMessage.content || (forwardingMessage.attachments?.length ? '[Вложение]' : '[Сообщение]')}
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={forwardComment}
+              onChange={(e) => setForwardComment(e.target.value)}
+              placeholder="Добавить комментарий (необязательно)"
+              className="w-full h-9 px-3 mb-2 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 placeholder-[#6d6f78] outline-none focus:ring-2 focus:ring-discord-blue/60"
+            />
+
+            <input
+              type="text"
+              value={forwardSearch}
+              onChange={(e) => setForwardSearch(e.target.value)}
+              placeholder="Поиск канала или личного чата..."
+              className="w-full h-9 px-3 mb-3 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 placeholder-[#6d6f78] outline-none focus:ring-2 focus:ring-discord-blue/60"
+            />
+
+            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05] pr-1">
+              {(() => {
+                const q = forwardSearch.trim().toLowerCase();
+                const targets: Array<{ id: string; label: string; sub: string }> = [];
+                for (const s of servers) {
+                  for (const ch of s.channels) {
+                    if (ch.type !== 'text') continue;
+                    targets.push({ id: ch.id, label: `#${ch.name}`, sub: s.name });
+                  }
+                }
+                for (const d of dms) {
+                  const otherId = d.memberIds.find((id) => id !== currentUser?.id);
+                  const other = users.find((u) => u.id === otherId) || d.members?.find((m) => m.id === otherId);
+                  const label = d.type === 'group' ? (d.name || 'Групповой чат') : (other?.displayName || 'Личный чат');
+                  targets.push({ id: d.id, label, sub: 'Личные сообщения' });
+                }
+                const filtered = q
+                  ? targets.filter((t) => t.label.toLowerCase().includes(q) || t.sub.toLowerCase().includes(q))
+                  : targets;
+
+                return filtered.map((t) => {
+                  const sent = Boolean(forwardedTargets[t.id]);
+                  return (
+                    <div key={t.id} className="flex items-center justify-between py-2 gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-gray-100 truncate">{t.label}</div>
+                        <div className="text-[11px] text-discord-gray-400 truncate">{t.sub}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sent}
+                        onClick={() => {
+                          const fwd = {
+                            authorName: forwardingMessage.author?.name || 'Пользователь',
+                            authorAvatar: forwardingMessage.author?.avatarUrl || null,
+                            channelName: isDm ? channelName : `#${channelName}`,
+                            originalTimestamp: forwardingMessage.timestamp || null,
+                            content: forwardingMessage.content || '',
+                            attachments: forwardingMessage.attachments || []
+                          };
+                          socketClient.sendMessage(t.id, forwardComment.trim(), null, [], null, fwd);
+                          setForwardedTargets((prev) => ({ ...prev, [t.id]: true }));
+                        }}
+                        className={cn(
+                          'px-3 py-1 rounded text-xs font-medium transition-colors flex-shrink-0 cursor-pointer',
+                          sent
+                            ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 cursor-default'
+                            : 'bg-discord-blue hover:bg-[#4752C4] text-white'
+                        )}
+                      >
+                        {sent ? 'Отправлено' : 'Отправить'}
+                      </button>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
         </div>
       )}
     </div>

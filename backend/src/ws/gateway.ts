@@ -11,6 +11,7 @@ import {
   getServerFull,
   getServersForUser,
   getUserBookmarkedIds,
+  getUserFavoriteGifs,
   getUserReadStates,
   markChannelRead,
   removeMessage,
@@ -23,7 +24,17 @@ import {
   updateMessageEmbeds,
   validateAndTouchSession
 } from '../db/index.js';
-import type { ClientAction, Message, MessageAttachment, MessagePoll, ServerEvent, UserRow, UserStatus, VoiceParticipant } from '../types.js';
+import type {
+  ClientAction,
+  Message,
+  MessageAttachment,
+  MessageForwardedFrom,
+  MessagePoll,
+  ServerEvent,
+  UserRow,
+  UserStatus,
+  VoiceParticipant
+} from '../types.js';
 import { extractClientIp, parseDeviceLabel, toPublicUser, verifyToken } from '../utils/auth.js';
 import { fetchEmbedsForText } from '../utils/embeds.js';
 import { hasPermission } from '../utils/permissions.js';
@@ -49,6 +60,7 @@ export interface GatewayController {
   broadcastServerDelete: (serverId: string, userIds: string[]) => void;
   broadcastDmUpdate: (dmId: string) => void;
   broadcastDmDelete: (dmId: string, userIds: string[]) => void;
+  broadcastMessageCreate: (channelId: string, message: Message) => void;
   disconnectSessions: (userId: string, sessionIds: string[]) => void;
 }
 
@@ -228,6 +240,13 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     );
   }
 
+  function broadcastMessageCreate(channelId: string, message: Message) {
+    broadcast({
+      type: 'MESSAGE_CREATE',
+      payload: { channelId, message }
+    });
+  }
+
   function disconnectSessions(userId: string, sessionIds: string[]) {
     if (sessionIds.length === 0) return;
     const targetSet = new Set(sessionIds);
@@ -306,6 +325,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     const userDms = getDmsForUser(user.id);
     const readStates = getUserReadStates(user.id);
     const bookmarkedIds = getUserBookmarkedIds(user.id);
+    const favoriteGifs = getUserFavoriteGifs(user.id);
 
     const initEvent: ServerEvent = {
       type: 'INIT_STATE',
@@ -316,7 +336,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         dms: userDms,
         readStates,
         voiceStates: serializeVoiceStates(),
-        bookmarkedIds
+        bookmarkedIds,
+        favoriteGifs
       }
     };
     ws.send(JSON.stringify(initEvent));
@@ -364,16 +385,43 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   function handleClientAction(ws: WebSocket, client: ClientMetadata, action: ClientAction) {
     switch (action.action) {
       case 'SEND_MESSAGE': {
-        const { channelId, content, replyToId, attachments, poll } = action.payload ?? {};
+        const { channelId, content, replyToId, attachments, poll, forwardedFrom } = action.payload ?? {};
         const cleanContent = typeof content === 'string' ? content.trim() : '';
         const cleanAttachments: MessageAttachment[] = Array.isArray(attachments)
           ? attachments
-              .filter(
-                (a): a is MessageAttachment =>
-                  Boolean(a && typeof a.url === 'string' && a.url.startsWith('/uploads/') && typeof a.name === 'string')
-              )
+              .filter((a): a is MessageAttachment => {
+                if (!a || typeof a.url !== 'string' || typeof a.name !== 'string') return false;
+                if (a.url.startsWith('/uploads/')) return true;
+                return a.mimeType === 'image/gif' && /^https:\/\/[^\s]+$/i.test(a.url);
+              })
               .slice(0, 5)
           : [];
+
+        let cleanForwardedFrom: MessageForwardedFrom | null = null;
+        if (forwardedFrom && typeof forwardedFrom.authorName === 'string') {
+          const fwdAttachments = Array.isArray(forwardedFrom.attachments)
+            ? forwardedFrom.attachments
+                .filter(
+                  (a): a is MessageAttachment =>
+                    Boolean(
+                      a &&
+                        typeof a.url === 'string' &&
+                        (a.url.startsWith('/uploads/') || (a.mimeType === 'image/gif' && /^https:\/\/[^\s]+$/i.test(a.url))) &&
+                        typeof a.name === 'string'
+                    )
+                )
+                .slice(0, 5)
+            : [];
+          cleanForwardedFrom = {
+            authorName: forwardedFrom.authorName.trim().slice(0, 64) || 'Пользователь',
+            authorAvatar: typeof forwardedFrom.authorAvatar === 'string' ? forwardedFrom.authorAvatar : null,
+            channelName: typeof forwardedFrom.channelName === 'string' ? forwardedFrom.channelName.slice(0, 64) : null,
+            originalTimestamp:
+              typeof forwardedFrom.originalTimestamp === 'string' ? forwardedFrom.originalTimestamp.slice(0, 64) : null,
+            content: typeof forwardedFrom.content === 'string' ? forwardedFrom.content.slice(0, 4000) : '',
+            attachments: fwdAttachments
+          };
+        }
 
         let cleanPoll: MessagePoll | null = null;
         if (poll && typeof poll.question === 'string' && Array.isArray(poll.options)) {
@@ -395,7 +443,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           }
         }
 
-        if (!channelId || (!cleanContent && cleanAttachments.length === 0 && !cleanPoll)) return;
+        if (!channelId || (!cleanContent && cleanAttachments.length === 0 && !cleanPoll && !cleanForwardedFrom)) return;
 
         const nowDate = new Date();
         const nowTs = nowDate.getTime();
@@ -456,7 +504,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           reactions: [],
           attachments: cleanAttachments,
           embeds: [],
-          poll: cleanPoll
+          poll: cleanPoll,
+          forwardedFrom: cleanForwardedFrom
         };
 
         saveMessage(newMsg);
@@ -540,6 +589,33 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
             message: updated
           }
         });
+
+        if (Boolean(pinned) && !existing.pinned) {
+          const nowDate = new Date();
+          const nowTs = nowDate.getTime();
+          const timeString = `Сегодня, в ${nowDate.getHours().toString().padStart(2, '0')}:${nowDate.getMinutes().toString().padStart(2, '0')}`;
+          const sysMsg: Message = {
+            id: `sys-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
+            channelId,
+            authorId: client.userId,
+            author: {
+              id: client.userId,
+              name: client.displayName,
+              avatarUrl: client.avatarUrl || undefined
+            },
+            content: '',
+            timestamp: timeString,
+            createdAt: nowTs,
+            isGroupStart: true,
+            systemInfo: {
+              type: 'message_pin',
+              actorName: client.displayName,
+              targetMessageId: messageId
+            }
+          };
+          saveMessage(sysMsg);
+          broadcastMessageCreate(channelId, sysMsg);
+        }
         break;
       }
 
@@ -888,6 +964,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     broadcastServerDelete,
     broadcastDmUpdate,
     broadcastDmDelete,
+    broadcastMessageCreate,
     disconnectSessions
   };
 }

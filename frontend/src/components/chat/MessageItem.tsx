@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BarChart2, Bookmark, Check, CornerUpLeft, Download, FileText, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, SmilePlus, Trash2, X } from 'lucide-react';
+import { ArrowRight, BarChart2, Bookmark, Check, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, SmilePlus, Star, Trash2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
@@ -32,6 +32,7 @@ export interface MessageProps {
   onVotePoll?: (messageId: string, optionId: string) => void;
   onOpenThread?: (message: Message) => void;
   threadCount?: number;
+  onForward?: (message: Message) => void;
   onDelete: (messageId: string) => void;
   onJumpToMessage: (messageId: string) => void;
   onContextMenu?: (e: React.MouseEvent, id: string) => void;
@@ -54,11 +55,12 @@ export function MessageItem({
   onVotePoll,
   onOpenThread,
   threadCount = 0,
+  onForward,
   onDelete,
   onJumpToMessage,
   onContextMenu
 }: MessageProps) {
-  const { setUserPopout, users, servers, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark } = useAppStore();
+  const { setUserPopout, users, servers, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif } = useAppStore();
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -144,6 +146,48 @@ export function MessageItem({
 
   const showHeader = Boolean(message.isGroupStart || message.replyToId);
   const reactions = message.reactions || [];
+
+  // Compact Discord-style system messages (join, pin)
+  if (message.systemInfo) {
+    const sys = message.systemInfo;
+    return (
+      <div
+        data-message-id={message.id}
+        className="flex items-center gap-3 px-4 py-1.5 my-0.5 hover:bg-black/10 transition-colors animate-message-in min-w-0 text-sm"
+      >
+        <div className="w-[44px] flex justify-center flex-shrink-0">
+          {sys.type === 'member_join' ? (
+            <ArrowRight className="w-4 h-4 text-emerald-400" />
+          ) : (
+            <Pin className="w-4 h-4 text-discord-gray-400" />
+          )}
+        </div>
+        <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 min-w-0 text-discord-gray-300">
+          <span className="font-semibold text-white">{sys.actorName}</span>
+          {sys.type === 'member_join' ? (
+            <span>присоединился(-лась) к серверу.</span>
+          ) : (
+            <>
+              <span>закрепил(а)</span>
+              {sys.targetMessageId ? (
+                <button
+                  type="button"
+                  onClick={() => onJumpToMessage(sys.targetMessageId!)}
+                  className="text-white font-semibold hover:underline cursor-pointer"
+                >
+                  сообщение
+                </button>
+              ) : (
+                <span>сообщение</span>
+              )}
+              <span>в этом канале.</span>
+            </>
+          )}
+          <span className="text-xs text-discord-gray-400 ml-1">{message.timestamp}</span>
+        </div>
+      </div>
+    );
+  }
 
   // System call log message (Discord style)
   if (message.callInfo) {
@@ -297,6 +341,16 @@ export function MessageItem({
           >
             <CornerUpLeft className="w-4 h-4" />
           </button>
+          {onForward && (
+            <button
+              type="button"
+              onClick={() => onForward(message)}
+              title="Переслать"
+              className="w-7 h-7 rounded hover:bg-white/10 active:scale-95 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-all"
+            >
+              <Forward className="w-4 h-4" />
+            </button>
+          )}
           {onOpenThread && (
             <button
               type="button"
@@ -481,10 +535,47 @@ export function MessageItem({
                   className="text-gray-200 leading-[1.375rem] whitespace-pre-wrap break-words"
                   style={{ fontSize }}
                 >
-                  <MarkdownContent content={content} />
+                  {content && <MarkdownContent content={content} />}
                   {message.editedAt && (
                     <span className="text-[10px] text-discord-gray-400 ml-1.5 select-none">(изменено)</span>
                   )}
+                </div>
+              )}
+
+              {message.forwardedFrom && (
+                <div className="mt-1.5 border-l-[3px] border-discord-gray-400/60 bg-black/15 rounded-r-md pl-3 pr-3 py-2 max-w-[520px]">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-discord-gray-400 mb-1">
+                    <Forward className="w-3 h-3" />
+                    <span>Переслано</span>
+                  </div>
+                  {message.forwardedFrom.content && (
+                    <div className="text-sm text-gray-200 whitespace-pre-wrap break-words">
+                      <MarkdownContent content={message.forwardedFrom.content} />
+                    </div>
+                  )}
+                  {message.forwardedFrom.attachments && message.forwardedFrom.attachments.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      {message.forwardedFrom.attachments.map((att) =>
+                        att.mimeType?.startsWith('image/') ? (
+                          <img
+                            key={att.id}
+                            src={resolveAssetUrl(att.url) || att.url}
+                            alt={att.name}
+                            className="max-h-36 rounded border border-[#1e1f22]"
+                          />
+                        ) : (
+                          <span key={att.id} className="text-xs text-[#00a8fc] underline">
+                            {att.name}
+                          </span>
+                        )
+                      )}
+                    </div>
+                  )}
+                  <div className="mt-1.5 text-[11px] text-discord-gray-400 flex items-center gap-1.5 flex-wrap">
+                    <span className="font-medium text-gray-300">{message.forwardedFrom.authorName}</span>
+                    {message.forwardedFrom.channelName && <span>• {message.forwardedFrom.channelName}</span>}
+                    {message.forwardedFrom.originalTimestamp && <span>• {message.forwardedFrom.originalTimestamp}</span>}
+                  </div>
                 </div>
               )}
             </div>
@@ -498,14 +589,32 @@ export function MessageItem({
           {message.attachments.map((att) => {
             const url = resolveAssetUrl(att.url) || att.url;
             if (att.mimeType?.startsWith('image/')) {
+              const isGif = att.mimeType === 'image/gif' || url.toLowerCase().includes('.gif');
+              const isFavGif = isGif && favoriteGifs.some((f) => f.url === att.url || f.url === url);
               return (
-                <div key={att.id} className="max-w-[420px]">
+                <div key={att.id} className="relative inline-block max-w-[420px] group/gif self-start">
                   <img
                     src={url}
                     alt={att.name}
                     onClick={() => setLightboxUrl({ url, name: att.name })}
                     className="max-w-full max-h-[320px] rounded-md object-contain cursor-zoom-in border border-[#1e1f22] bg-[#1e1f22]"
                   />
+                  {isGif && (
+                    <button
+                      type="button"
+                      title={isFavGif ? 'Убрать GIF из избранного' : 'Сохранить GIF в избранное'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFavoriteGif({ url: att.url, previewUrl: att.url, title: att.name || 'GIF' });
+                      }}
+                      className={cn(
+                        'absolute top-2 right-2 p-1.5 rounded-md bg-black/70 hover:bg-black/90 transition-opacity cursor-pointer',
+                        isFavGif ? 'text-amber-400 opacity-100' : 'text-gray-200 opacity-0 group-hover/gif:opacity-100'
+                      )}
+                    >
+                      <Star className={cn('w-4 h-4', isFavGif && 'fill-amber-400')} />
+                    </button>
+                  )}
                 </div>
               );
             }

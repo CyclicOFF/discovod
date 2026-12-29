@@ -273,6 +273,28 @@ export interface MessageCallInfo {
   callerName: string;
 }
 
+export interface MessageSystemInfo {
+  type: 'member_join' | 'message_pin';
+  actorName: string;
+  targetMessageId?: string;
+}
+
+export interface MessageForwardedFrom {
+  authorName: string;
+  authorAvatar?: string | null;
+  channelName?: string | null;
+  originalTimestamp?: string | null;
+  content: string;
+  attachments?: MessageAttachment[];
+}
+
+export interface FavoriteGif {
+  url: string;
+  previewUrl: string;
+  title: string;
+  createdAt: number;
+}
+
 export interface MessageRow {
   id: string;
   channel_id: string;
@@ -291,6 +313,8 @@ export interface MessageRow {
   embeds: string | null;
   poll?: string | null;
   call_info?: string | null;
+  system_info?: string | null;
+  forwarded_from?: string | null;
 }
 
 export interface Message {
@@ -317,6 +341,8 @@ export interface Message {
   embeds?: MessageEmbed[];
   poll?: MessagePoll | null;
   callInfo?: MessageCallInfo | null;
+  systemInfo?: MessageSystemInfo | null;
+  forwardedFrom?: MessageForwardedFrom | null;
 }
 
 export interface VoiceParticipant {
@@ -348,6 +374,7 @@ export type ClientAction =
           options: string[];
           allowMultiple?: boolean;
         } | null;
+        forwardedFrom?: MessageForwardedFrom | null;
       };
     }
   | {
@@ -460,6 +487,7 @@ export type ServerEvent =
         readStates: Record<string, number>;
         voiceStates: Record<string, VoiceParticipant[]>;
         bookmarkedIds?: string[];
+        favoriteGifs?: FavoriteGif[];
       };
     }
   | {

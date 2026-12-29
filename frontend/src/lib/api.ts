@@ -177,6 +177,35 @@ export interface MessageCallInfo {
   callerName: string;
 }
 
+export interface MessageSystemInfo {
+  type: 'member_join' | 'message_pin';
+  actorName: string;
+  targetMessageId?: string;
+}
+
+export interface MessageForwardedFrom {
+  authorName: string;
+  authorAvatar?: string | null;
+  channelName?: string | null;
+  originalTimestamp?: string | null;
+  content: string;
+  attachments?: MessageAttachment[];
+}
+
+export interface GifItem {
+  id: string;
+  title: string;
+  url: string;
+  previewUrl: string;
+}
+
+export interface FavoriteGif {
+  url: string;
+  previewUrl: string;
+  title: string;
+  createdAt: number;
+}
+
 export interface ServerFull {
   id: string;
   name: string;
@@ -785,6 +814,28 @@ export const api = {
   removeBookmark(messageId: string) {
     return request<{ ok: boolean }>(`/users/me/bookmarks/${encodeURIComponent(messageId)}`, {
       method: 'DELETE'
+    });
+  },
+
+  searchGifs(query: string, limit = 24) {
+    return request<{ gifs: GifItem[] }>(`/gifs/search?q=${encodeURIComponent(query)}&limit=${limit}`);
+  },
+
+  getFavoriteGifs() {
+    return request<{ favorites: FavoriteGif[] }>('/gifs/favorites');
+  },
+
+  addFavoriteGif(payload: { url: string; previewUrl?: string; title?: string }) {
+    return request<{ favorite: FavoriteGif; favorites: FavoriteGif[] }>('/gifs/favorites', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  removeFavoriteGif(url: string) {
+    return request<{ ok: boolean; favorites: FavoriteGif[] }>('/gifs/favorites', {
+      method: 'DELETE',
+      body: JSON.stringify({ url })
     });
   },
 

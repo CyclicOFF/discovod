@@ -1,6 +1,19 @@
 import { create } from 'zustand';
 import { api, clearStoredToken, getStoredToken, setStoredToken } from '../lib/api';
-import type { DmChannel, MessageAttachment, MessageCallInfo, MessageEmbed, MessagePoll, Permission, ServerFull, UserPublic, UserStatus } from '../lib/api';
+import type {
+  DmChannel,
+  FavoriteGif,
+  MessageAttachment,
+  MessageCallInfo,
+  MessageEmbed,
+  MessageForwardedFrom,
+  MessagePoll,
+  MessageSystemInfo,
+  Permission,
+  ServerFull,
+  UserPublic,
+  UserStatus
+} from '../lib/api';
 import { playDeafenSound, playMuteSound } from '../lib/sound';
 
 const APPEARANCE_KEY = 'discovod_appearance';
@@ -175,6 +188,28 @@ export interface Message {
   embeds?: MessageEmbed[];
   poll?: MessagePoll | null;
   callInfo?: MessageCallInfo | null;
+  systemInfo?: MessageSystemInfo | null;
+  forwardedFrom?: MessageForwardedFrom | null;
+}
+
+function computeUnreadDivider(
+  state: {
+    messagesByChannel: Record<string, Message[]>;
+    readStates: Record<string, number>;
+    currentUser: UserPublic | null;
+  },
+  channelId: string
+): number {
+  const prevRead = state.readStates[channelId] || 0;
+  if (prevRead <= 0) return 0;
+  const msgs = state.messagesByChannel[channelId] || [];
+  const hasUnread = msgs.some(
+    (m) =>
+      m.type !== 'divider' &&
+      (m.createdAt || 0) > prevRead &&
+      (!m.authorId || m.authorId !== state.currentUser?.id)
+  );
+  return hasUnread ? prevRead : 0;
 }
 
 export interface TypingEntry {
@@ -281,6 +316,12 @@ interface AppState {
   readStates: Record<string, number>;
   setReadStates: (readStates: Record<string, number>) => void;
   markChannelAsRead: (channelId: string) => void;
+  unreadDividerAt: Record<string, number>;
+  clearUnreadDivider: (channelId: string) => void;
+
+  favoriteGifs: FavoriteGif[];
+  setFavoriteGifs: (gifs: FavoriteGif[]) => void;
+  toggleFavoriteGif: (gif: { url: string; previewUrl?: string; title?: string }) => Promise<void>;
 
   bookmarkedIds: Record<string, boolean>;
   setBookmarkedIds: (ids: string[]) => void;
@@ -392,7 +433,9 @@ export const useAppStore = create<AppState>((set) => ({
       serverSettings: null,
       userPopout: null,
       voiceChatChannelId: null,
-      watchedStreamUserId: null
+      watchedStreamUserId: null,
+      unreadDividerAt: {},
+      favoriteGifs: []
     });
   },
 
@@ -526,12 +569,14 @@ export const useAppStore = create<AppState>((set) => ({
   setActiveDm: (dmId) =>
     set((state) => {
       if (dmId) {
+        const dividerAt = computeUnreadDivider(state, dmId);
         api.markChannelRead(dmId).catch(() => {});
         return {
           activeServerId: 'home',
           activeDmId: dmId,
           activeChannelId: dmId,
           mobileNavOpen: false,
+          unreadDividerAt: { ...state.unreadDividerAt, [dmId]: dividerAt },
           readStates: { ...state.readStates, [dmId]: Date.now() }
         };
       }
@@ -648,11 +693,13 @@ export const useAppStore = create<AppState>((set) => ({
       const target = state.servers.find((s) => s.id === id);
       const nextCh = pickDefaultChannelId(target);
       if (nextCh) {
+        const dividerAt = computeUnreadDivider(state, nextCh);
         api.markChannelRead(nextCh).catch(() => {});
         return {
           activeServerId: id,
           activeDmId: null,
           activeChannelId: nextCh,
+          unreadDividerAt: { ...state.unreadDividerAt, [nextCh]: dividerAt },
           readStates: { ...state.readStates, [nextCh]: Date.now() }
         };
       }
@@ -660,10 +707,12 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   setActiveChannel: (id) =>
     set((state) => {
+      const dividerAt = computeUnreadDivider(state, id);
       api.markChannelRead(id).catch(() => {});
       return {
         activeChannelId: id,
         mobileNavOpen: false,
+        unreadDividerAt: { ...state.unreadDividerAt, [id]: dividerAt },
         readStates: { ...state.readStates, [id]: Date.now() }
       };
     }),
@@ -687,6 +736,10 @@ export const useAppStore = create<AppState>((set) => ({
     const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
     const combined = [...uniqueOlder, ...existing];
     return {
+      unreadDividerAt: {
+        ...state.unreadDividerAt,
+        [channelId]: 0
+      },
       messagesByChannel: {
         ...state.messagesByChannel,
         [channelId]: combined
@@ -736,6 +789,10 @@ export const useAppStore = create<AppState>((set) => ({
     };
 
     return {
+      unreadDividerAt: {
+        ...state.unreadDividerAt,
+        [channelId]: 0
+      },
       messagesByChannel: {
         ...state.messagesByChannel,
         [channelId]: [...channelMsgs, newMessage]
@@ -773,6 +830,10 @@ export const useAppStore = create<AppState>((set) => ({
     const finalMsg = { ...message, isGroupStart };
 
     return {
+      unreadDividerAt: {
+        ...state.unreadDividerAt,
+        [channelId]: 0
+      },
       messagesByChannel: {
         ...state.messagesByChannel,
         [channelId]: [...channelMsgs, finalMsg]
@@ -790,6 +851,10 @@ export const useAppStore = create<AppState>((set) => ({
       isGroupStart: updated[idx].isGroupStart
     };
     return {
+      unreadDividerAt: {
+        ...state.unreadDividerAt,
+        [channelId]: 0
+      },
       messagesByChannel: {
         ...state.messagesByChannel,
         [channelId]: updated
@@ -800,6 +865,10 @@ export const useAppStore = create<AppState>((set) => ({
   deleteMessage: (channelId, messageId) => set((state) => {
     const channelMsgs = state.messagesByChannel[channelId] || [];
     return {
+      unreadDividerAt: {
+        ...state.unreadDividerAt,
+        [channelId]: 0
+      },
       messagesByChannel: {
         ...state.messagesByChannel,
         [channelId]: channelMsgs.filter((m) => m.id !== messageId)
@@ -820,6 +889,46 @@ export const useAppStore = create<AppState>((set) => ({
         }
       };
     }),
+
+  unreadDividerAt: {},
+  clearUnreadDivider: (channelId) =>
+    set((state) => ({
+      unreadDividerAt: { ...state.unreadDividerAt, [channelId]: 0 }
+    })),
+
+  favoriteGifs: [],
+  setFavoriteGifs: (gifs) => set({ favoriteGifs: gifs }),
+  toggleFavoriteGif: async (gif) => {
+    const state = useAppStore.getState();
+    const exists = state.favoriteGifs.some((f) => f.url === gif.url);
+    const prev = state.favoriteGifs;
+    if (exists) {
+      set({ favoriteGifs: prev.filter((f) => f.url !== gif.url) });
+      try {
+        await api.removeFavoriteGif(gif.url);
+      } catch {
+        set({ favoriteGifs: prev });
+      }
+    } else {
+      const optimistic: FavoriteGif = {
+        url: gif.url,
+        previewUrl: gif.previewUrl || gif.url,
+        title: gif.title || '',
+        createdAt: Date.now()
+      };
+      set({ favoriteGifs: [optimistic, ...prev] });
+      try {
+        const res = await api.addFavoriteGif({
+          url: gif.url,
+          previewUrl: gif.previewUrl || gif.url,
+          title: gif.title || ''
+        });
+        set({ favoriteGifs: res.favorites });
+      } catch {
+        set({ favoriteGifs: prev });
+      }
+    }
+  },
 
   bookmarkedIds: {},
   setBookmarkedIds: (ids) => {

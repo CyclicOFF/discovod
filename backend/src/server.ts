@@ -8,6 +8,7 @@ import { createRateLimiter } from './middleware/rateLimit.js';
 import { createAuthRouter } from './routes/auth.js';
 import { channelsRouter } from './routes/channels.js';
 import { createDmsRouter } from './routes/dms.js';
+import { gifsRouter } from './routes/gifs.js';
 import { invitesRouter } from './routes/invites.js';
 import { createServersRouter } from './routes/servers.js';
 import { createUsersRouter } from './routes/users.js';
@@ -54,6 +55,7 @@ app.use('/api/invites', invitesRouter);
 app.use('/api/users', createUsersRouter(gateway));
 app.use('/api/servers', createServersRouter(gateway));
 app.use('/api/dms', createDmsRouter(gateway));
+app.use('/api/gifs', gifsRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/voice', voiceRouter);
 

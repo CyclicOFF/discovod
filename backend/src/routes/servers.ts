@@ -4,9 +4,9 @@ import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
-import { addAuditLog, db, getServerAuditLogs, getServerBans, getServerFull, getServersForUser, searchMessages } from '../db/index.js';
+import { addAuditLog, db, getServerAuditLogs, getServerBans, getServerFull, getServersForUser, saveMessage, searchMessages } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
-import type { Permission, ServerInvitePublic } from '../types.js';
+import type { Message, Permission, ServerInvitePublic } from '../types.js';
 import { ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
 import type { GatewayController } from '../ws/gateway.js';
 
@@ -286,6 +286,37 @@ export function createServersRouter(gateway: GatewayController): Router {
 
     const server = getServerFull(invite.server_id)!;
     gateway.broadcastServerUpdate(invite.server_id);
+
+    if (!alreadyMember) {
+      const firstText = server.channels.find((c) => c.type === 'text');
+      if (firstText) {
+        const nowDate = new Date();
+        const nowTs = nowDate.getTime();
+        const timeString = `Сегодня, в ${nowDate.getHours().toString().padStart(2, '0')}:${nowDate.getMinutes().toString().padStart(2, '0')}`;
+        const actorName = user.display_name || user.username;
+        const sysMsg: Message = {
+          id: `sys-${nowTs}-${Math.random().toString(36).slice(2, 6)}`,
+          channelId: firstText.id,
+          authorId: user.id,
+          author: {
+            id: user.id,
+            name: actorName,
+            avatarUrl: user.avatar_url || undefined
+          },
+          content: '',
+          timestamp: timeString,
+          createdAt: nowTs,
+          isGroupStart: true,
+          systemInfo: {
+            type: 'member_join',
+            actorName
+          }
+        };
+        saveMessage(sysMsg);
+        gateway.broadcastMessageCreate(firstText.id, sysMsg);
+      }
+    }
+
     res.json({ server });
   });
 
