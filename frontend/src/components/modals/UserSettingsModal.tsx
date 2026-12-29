@@ -19,7 +19,7 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
-import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
+import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
 import {
   HexColorInput,
   NAME_COLOR_PRESETS,
@@ -100,8 +100,6 @@ export function UserSettingsModal() {
   const [profileCustomStatus, setProfileCustomStatus] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [profileBannerColor, setProfileBannerColor] = useState('#5865F2');
-  const [profileTagEmoji, setProfileTagEmoji] = useState('');
-  const [profileTagText, setProfileTagText] = useState('');
   const [profileThemePrimary, setProfileThemePrimary] = useState('');
   const [profileThemeAccent, setProfileThemeAccent] = useState('');
   const [profileNameEffect, setProfileNameEffect] = useState<NameEffect | ''>('');
@@ -122,8 +120,6 @@ export function UserSettingsModal() {
     setProfileCustomStatus(currentUser.customStatus || '');
     setProfileBio(currentUser.bio || '');
     setProfileBannerColor(currentUser.bannerColor || '#5865F2');
-    setProfileTagEmoji(currentUser.profileTagEmoji || '');
-    setProfileTagText(currentUser.profileTagText || '');
     setProfileThemePrimary(currentUser.profileThemePrimary || '');
     setProfileThemeAccent(currentUser.profileThemeAccent || '');
     setProfileNameEffect(currentUser.nameEffect || '');
@@ -148,8 +144,6 @@ export function UserSettingsModal() {
         profileCustomStatus !== (currentUser.customStatus || '') ||
         profileBio !== (currentUser.bio || '') ||
         profileBannerColor.toLowerCase() !== (currentUser.bannerColor || '#5865F2').toLowerCase() ||
-        profileTagEmoji !== (currentUser.profileTagEmoji || '') ||
-        profileTagText !== (currentUser.profileTagText || '') ||
         profileThemePrimary.toLowerCase() !== (currentUser.profileThemePrimary || '').toLowerCase() ||
         profileThemeAccent.toLowerCase() !== (currentUser.profileThemeAccent || '').toLowerCase() ||
         profileNameEffect !== (currentUser.nameEffect || '') ||
@@ -295,8 +289,6 @@ export function UserSettingsModal() {
         customStatus: profileCustomStatus.trim(),
         bio: profileBio.trim(),
         bannerColor: profileBannerColor,
-        profileTagEmoji: profileTagEmoji.trim() || null,
-        profileTagText: profileTagText.trim() || null,
         profileThemePrimary: profileThemePrimary.trim() || null,
         profileThemeAccent: profileThemeAccent.trim() || null,
         nameEffect: profileNameEffect || null,
@@ -1213,43 +1205,6 @@ export function UserSettingsModal() {
                   </div>
 
                   <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
-                    <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">
-                      Тег профиля (рядом с ником)
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        maxLength={8}
-                        value={profileTagEmoji}
-                        onChange={(e) => setProfileTagEmoji(e.target.value)}
-                        placeholder="💜"
-                        className="w-16 bg-[#1e1f22] text-center text-gray-200 p-2 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue"
-                        title="Эмодзи"
-                      />
-                      <input
-                        type="text"
-                        maxLength={4}
-                        value={profileTagText}
-                        onChange={(e) => setProfileTagText(e.target.value)}
-                        placeholder="<3 (до 4 симв.)"
-                        className="flex-1 bg-[#1e1f22] text-gray-200 p-2 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue"
-                      />
-                      {(profileTagEmoji || profileTagText) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProfileTagEmoji('');
-                            setProfileTagText('');
-                          }}
-                          className="text-xs text-discord-gray-400 hover:text-white px-2 cursor-pointer"
-                        >
-                          Сброс
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-bold text-discord-gray-400 uppercase">
                         Цвета темы профиля (Nitro)
@@ -1497,7 +1452,6 @@ export function UserSettingsModal() {
                           <div className="text-xs text-gray-300 mb-2 flex items-center gap-1.5 flex-wrap mt-0.5">
                             <span>{username}</span>
                             {profilePronouns.trim() && <span>• {profilePronouns.trim()}</span>}
-                            <ProfileTagBadge emoji={profileTagEmoji} text={profileTagText} />
                           </div>
                           {currentUser && (
                             <div className="mb-3">

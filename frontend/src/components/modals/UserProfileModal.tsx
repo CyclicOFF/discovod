@@ -4,7 +4,7 @@ import { Calendar, Check, MessageSquare, Pencil, Server, X } from 'lucide-react'
 import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
-import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
+import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
 
@@ -197,7 +197,6 @@ export function UserProfileModal() {
                 secondaryColor={user.nameColorSecondary}
               />
             </h2>
-            <ProfileTagBadge emoji={user.profileTagEmoji} text={user.profileTagText} />
           </div>
           <div className="text-sm text-discord-gray-300 flex items-center gap-1.5 mt-0.5 flex-wrap">
             <span>{user.username}</span>

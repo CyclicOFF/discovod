@@ -63,25 +63,6 @@ export function buildProfileThemeStyle(
   };
 }
 
-export function ProfileTagBadge({
-  emoji,
-  text
-}: {
-  emoji?: string | null;
-  text?: string | null;
-}) {
-  const cleanEmoji = emoji?.trim() || '';
-  const cleanText = text?.trim() || '';
-  if (!cleanEmoji && !cleanText) return null;
-
-  return (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-white/[0.08] border border-white/[0.08] text-[11px] font-semibold text-gray-100 leading-none flex-shrink-0">
-      {cleanEmoji && <span className="leading-none">{cleanEmoji}</span>}
-      {cleanText && <span>{cleanText}</span>}
-    </span>
-  );
-}
-
 export function ProfileBadges({
   user,
   servers

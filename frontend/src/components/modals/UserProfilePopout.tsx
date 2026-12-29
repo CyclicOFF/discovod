@@ -19,7 +19,7 @@ import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { MarkdownContent } from '../chat/MarkdownContent';
-import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
+import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 
@@ -485,7 +485,6 @@ export function UserProfilePopout() {
               <span className="text-gray-300">{pronouns}</span>
             </>
           )}
-          <ProfileTagBadge emoji={resolvedMember.profileTagEmoji} text={resolvedMember.profileTagText} />
           <ProfileBadges user={resolvedMember} servers={servers} />
         </div>
 
