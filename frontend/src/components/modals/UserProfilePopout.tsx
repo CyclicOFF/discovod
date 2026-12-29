@@ -197,13 +197,36 @@ export function UserProfilePopout() {
     : [];
   const visibleRoles = rolesExpanded || memberRoles.length <= 4 ? memberRoles : memberRoles.slice(0, 4);
   const hiddenRoleCount = memberRoles.length - visibleRoles.length;
-  const availableRoles = serverMember
-    ? sortedServerRoles.filter((r) => !serverMember.roleIds.includes(r.id))
-    : [];
-  const canManageRoles = Boolean(
-    activeServer && serverMember && hasServerPermission(activeServer, currentUser?.id, 'MANAGE_ROLES')
+  const getHighestRolePos = (userId?: string | null): number => {
+    if (!activeServer || !userId) return -1;
+    const m = activeServer.members.find((x) => x.userId === userId);
+    if (!m || m.roleIds.length === 0) return -1;
+    let maxPos = -1;
+    for (const rId of m.roleIds) {
+      const r = activeServer.roles.find((x) => x.id === rId);
+      if (r && r.position > maxPos) maxPos = r.position;
+    }
+    return maxPos;
+  };
+  const isActorOwner = Boolean(activeServer && activeServer.ownerId === currentUser?.id);
+  const isTargetOwner = Boolean(activeServer && serverMember && activeServer.ownerId === serverMember.userId);
+  const actorHighestPos = getHighestRolePos(currentUser?.id);
+  const targetHighestPos = getHighestRolePos(serverMember?.userId);
+  const actorOutranksTarget = Boolean(
+    activeServer && serverMember && (isActorOwner || (!isTargetOwner && (isSelf || actorHighestPos > targetHighestPos)))
   );
-  const showRolesSection = memberRoles.length > 0 || (canManageRoles && sortedServerRoles.length > 0);
+  const canManageRoles = Boolean(
+    activeServer &&
+      serverMember &&
+      actorOutranksTarget &&
+      hasServerPermission(activeServer, currentUser?.id, 'MANAGE_ROLES')
+  );
+  const canManageSpecificRole = (rolePosition: number) =>
+    canManageRoles && (isActorOwner || rolePosition < actorHighestPos);
+  const availableRoles = serverMember
+    ? sortedServerRoles.filter((r) => !serverMember.roleIds.includes(r.id) && canManageSpecificRole(r.position))
+    : [];
+  const showRolesSection = memberRoles.length > 0 || (canManageRoles && availableRoles.length > 0);
 
   const fallbackWidth = 310;
   const fallbackHeight = isSelf ? 480 : 420;
@@ -691,7 +714,7 @@ export function UserProfilePopout() {
                     >
                       <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
                       <span>{role.name}</span>
-                      {canManageRoles && (
+                      {canManageSpecificRole(role.position) && (
                         <button
                           type="button"
                           onClick={() => handleToggleRole(role.id)}

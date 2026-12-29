@@ -20,11 +20,13 @@ import {
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
+import { useAvatarTileColor } from '../../lib/avatarColor';
 import { socketClient } from '../../lib/socket';
 import { cn } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { MessageItem } from '../chat/MessageItem';
+import { ScreenShareModal } from '../modals/ScreenShareModal';
 import { SoundboardPopover } from './SoundboardPopover';
 
 export function StreamVideo({
@@ -39,10 +41,21 @@ export function StreamVideo({
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
-    if (ref.current && ref.current.srcObject !== stream) {
-      ref.current.srcObject = stream;
-      ref.current.play().catch(() => {});
+    const el = ref.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
     }
+    el.play().catch(() => {});
+    const vTrack = stream.getVideoTracks()[0];
+    if (!vTrack) return;
+    const handleUnmute = () => {
+      el.play().catch(() => {});
+    };
+    vTrack.addEventListener('unmute', handleUnmute);
+    return () => {
+      vTrack.removeEventListener('unmute', handleUnmute);
+    };
   }, [stream]);
 
   return (
@@ -56,6 +69,186 @@ export function StreamVideo({
   );
 }
 
+interface VoiceParticipantTileProps {
+  participant: { userId: string; muted: boolean; deafened: boolean; camera?: boolean; screen?: boolean };
+  compact?: boolean;
+  isConnectedHere: boolean;
+  isFocused: boolean;
+  onToggleFocus: () => void;
+  onWatchStream: () => void;
+  onStopWatchStream: () => void;
+}
+
+function VoiceParticipantTile({
+  participant: p,
+  compact = false,
+  isConnectedHere,
+  onToggleFocus,
+  onWatchStream,
+  onStopWatchStream
+}: VoiceParticipantTileProps) {
+  const {
+    users,
+    currentUser,
+    speakingUserIds,
+    watchedStreamUserId,
+    mediaVersion,
+    userVolumes
+  } = useAppStore();
+
+  const user = users.find((u) => u.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
+  const name = user?.displayName || 'Участник';
+  const avatarSrc = resolveAssetUrl(user?.avatarUrl);
+  const isSpeaking = Boolean(speakingUserIds[p.userId]);
+  const isSelf = p.userId === currentUser?.id;
+  const tileBgColor = useAvatarTileColor(avatarSrc || null, p.userId, user?.bannerColor);
+
+  const screenStream = mediaVersion >= 0 ? voiceManager.getScreenStreamForUser(p.userId) : null;
+  const cameraStream = mediaVersion >= 0 ? voiceManager.getCameraStreamForUser(p.userId) : null;
+  const isWatchingThis = !isSelf && Boolean(p.screen) && watchedStreamUserId === p.userId;
+  const activeStream = (isSelf && screenStream) || (isWatchingThis && screenStream) ? screenStream : cameraStream;
+
+  return (
+    <div
+      onClick={onToggleFocus}
+      onDoubleClick={(e) => {
+        if (!activeStream) return;
+        e.stopPropagation();
+        const el = e.currentTarget;
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else {
+          el.requestFullscreen?.().catch(() => {});
+        }
+      }}
+      className={cn(
+        'rounded-xl relative flex flex-col items-center justify-center overflow-hidden border-2 transition-colors shadow-lg cursor-pointer select-none group',
+        compact ? 'w-44 aspect-video flex-shrink-0' : 'aspect-video',
+        isSpeaking ? 'border-green-500' : 'border-white/[0.06]'
+      )}
+      style={{ backgroundColor: tileBgColor }}
+    >
+      {activeStream ? (
+        <StreamVideo
+          stream={activeStream}
+          muted={isSelf}
+          className={(isSelf && screenStream) || isWatchingThis ? 'object-contain' : 'object-cover'}
+        />
+      ) : (
+        <>
+          <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/35" />
+          <div
+            className={cn(
+              'relative z-10 rounded-full bg-discord-blue flex items-center justify-center font-bold text-white overflow-hidden shadow-md transition-shadow',
+              compact ? 'w-11 h-11 text-lg' : 'w-20 h-20 text-3xl',
+              isSpeaking && 'ring-4 ring-green-500/80'
+            )}
+          >
+            {avatarSrc ? (
+              <img src={avatarSrc} alt={name} className="w-full h-full object-cover" />
+            ) : (
+              name.charAt(0).toUpperCase()
+            )}
+          </div>
+        </>
+      )}
+
+      {!isSelf && p.screen && !isWatchingThis && (
+        <div className="absolute inset-0 z-10 bg-black/45 flex flex-col items-center justify-center gap-2 p-2">
+          {isConnectedHere && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onWatchStream();
+              }}
+              className={cn(
+                'flex items-center gap-1.5 rounded-md bg-discord-blue hover:bg-[#4752C4] text-white font-medium shadow-lg transition-colors cursor-pointer',
+                compact ? 'px-2.5 py-1 text-[11px]' : 'px-4 py-2 text-xs'
+              )}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Смотреть стрим
+            </button>
+          )}
+        </div>
+      )}
+
+      {isWatchingThis && !screenStream && (
+        <div className="absolute inset-0 z-10 bg-black/60 flex items-center justify-center text-xs text-gray-200 gap-2">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Подключение к стриму...</span>
+        </div>
+      )}
+
+      {p.screen && (
+        <span className="absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-red-600 text-[10px] font-bold uppercase text-white shadow">
+          LIVE
+        </span>
+      )}
+
+      <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+        {!isSelf && isWatchingThis && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-black/75 text-white text-[11px]"
+            title="Громкость участника / стрима"
+          >
+            <Volume2 className="w-3.5 h-3.5 text-discord-gray-300 flex-shrink-0" />
+            <input
+              type="range"
+              min={0}
+              max={200}
+              value={userVolumes[p.userId] ?? 100}
+              onChange={(e) => voiceManager.updatePeerVolume(p.userId, Number(e.target.value))}
+              className="w-16 accent-discord-blue cursor-pointer"
+            />
+          </div>
+        )}
+        {isWatchingThis && (
+          <button
+            type="button"
+            title="Прекратить просмотр"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStopWatchStream();
+            }}
+            className="flex items-center gap-1 px-2 py-1 rounded-md bg-black/75 hover:bg-red-600/90 text-white text-[11px] font-medium cursor-pointer"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            {!compact && <span>Прекратить просмотр</span>}
+          </button>
+        )}
+        {activeStream && (
+          <button
+            type="button"
+            title="Во весь экран"
+            onClick={(e) => {
+              e.stopPropagation();
+              const container = e.currentTarget.parentElement?.parentElement;
+              if (!container) return;
+              if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+              } else {
+                container.requestFullscreen?.().catch(() => {});
+              }
+            }}
+            className="p-1.5 rounded-md bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      <div className="absolute bottom-2 left-2 z-20 px-2 py-0.5 rounded bg-black/65 text-white text-xs font-medium flex items-center gap-1.5 max-w-[70%]">
+        <span className="truncate">{name}</span>
+        {p.muted && <MicOff className="w-3 h-3 text-red-400 flex-shrink-0" />}
+        {p.deafened && <Headphones className="w-3 h-3 text-red-400 flex-shrink-0" />}
+      </div>
+    </div>
+  );
+}
+
 export function VoiceRoomView({ channelId, channelName }: { channelId: string; channelName: string }) {
   const {
     voiceStates,
@@ -63,7 +256,6 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
     voiceChatChannelId,
     setVoiceChatChannelId,
     watchedStreamUserId,
-    speakingUserIds,
     users,
     servers,
     activeServerId,
@@ -72,10 +264,8 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
     isDeafened,
     isCameraOn,
     isScreenSharing,
-    mediaVersion,
     toggleMute,
     toggleDeafen,
-    userVolumes,
     messagesByChannel,
     readStates,
     typingByChannel,
@@ -84,31 +274,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
   } = useAppStore();
 
   const [focusedUserId, setFocusedUserId] = useState<string | null>(null);
-  const [shareMenuOpen, setShareMenuOpen] = useState(false);
-  const [shareRes, setShareRes] = useState<'720p' | '1080p' | 'source'>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('discovod_share_prefs') || '{}');
-      return saved.res === '720p' || saved.res === 'source' ? saved.res : '1080p';
-    } catch {
-      return '1080p';
-    }
-  });
-  const [shareFps, setShareFps] = useState<15 | 30 | 60>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('discovod_share_prefs') || '{}');
-      return saved.fps === 15 || saved.fps === 60 ? saved.fps : 30;
-    } catch {
-      return 30;
-    }
-  });
-  const [shareAudio, setShareAudio] = useState<boolean>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('discovod_share_prefs') || '{}');
-      return saved.audio !== false;
-    } catch {
-      return true;
-    }
-  });
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   // Side text chat state
   const [chatInput, setChatInput] = useState('');
@@ -181,168 +347,27 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
     }
   };
 
-  const renderTile = (p: (typeof participants)[number], compact = false) => {
-    const user = users.find((u) => u.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
-    const name = user?.displayName || 'Участник';
-    const avatarSrc = resolveAssetUrl(user?.avatarUrl);
-    const isSpeaking = Boolean(speakingUserIds[p.userId]);
-    const isSelf = p.userId === currentUser?.id;
-    const bgColor = user?.bannerColor || '#2b2d31';
-
-    const screenStream = mediaVersion >= 0 ? voiceManager.getScreenStreamForUser(p.userId) : null;
-    const cameraStream = mediaVersion >= 0 ? voiceManager.getCameraStreamForUser(p.userId) : null;
-    const isWatchingThis = !isSelf && Boolean(p.screen) && watchedStreamUserId === p.userId;
-    const activeStream = (isSelf && screenStream) || (isWatchingThis && screenStream) ? screenStream : cameraStream;
-
-    return (
-      <div
-        key={p.userId}
-        onClick={() => setFocusedUserId((prev) => (prev === p.userId ? null : p.userId))}
-        onDoubleClick={(e) => {
-          if (!activeStream) return;
-          e.stopPropagation();
-          const el = e.currentTarget;
-          if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-          } else {
-            el.requestFullscreen?.().catch(() => {});
-          }
-        }}
-        className={cn(
-          'rounded-xl relative flex flex-col items-center justify-center overflow-hidden border-2 transition-colors shadow-lg cursor-pointer select-none group',
-          compact ? 'w-44 aspect-video flex-shrink-0' : 'aspect-video',
-          isSpeaking ? 'border-green-500' : 'border-[#2b2d31]'
-        )}
-        style={{ backgroundColor: bgColor }}
-      >
-        {activeStream ? (
-          <StreamVideo
-            stream={activeStream}
-            muted={isSelf}
-            className={(isSelf && screenStream) || isWatchingThis ? 'object-contain' : 'object-cover'}
-          />
-        ) : (
-          <>
-            <div className="absolute inset-0 bg-black/45" />
-            <div
-              className={cn(
-                'relative z-10 rounded-full bg-discord-blue flex items-center justify-center font-bold text-white overflow-hidden shadow-md transition-shadow',
-                compact ? 'w-11 h-11 text-lg' : 'w-20 h-20 text-3xl',
-                isSpeaking && 'ring-4 ring-green-500/80'
-              )}
-            >
-              {avatarSrc ? (
-                <img src={avatarSrc} alt={name} className="w-full h-full object-cover" />
-              ) : (
-                name.charAt(0).toUpperCase()
-              )}
-            </div>
-          </>
-        )}
-
-        {/* Watch Stream overlay for remote screen sharer when not currently watched */}
-        {!isSelf && p.screen && !isWatchingThis && (
-          <div className="absolute inset-0 z-10 bg-black/45 flex flex-col items-center justify-center gap-2 p-2">
-            {isConnectedHere && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  voiceManager.watchStream(p.userId);
-                  setFocusedUserId(p.userId);
-                }}
-                className={cn(
-                  'flex items-center gap-1.5 rounded-md bg-discord-blue hover:bg-[#4752C4] text-white font-medium shadow-lg transition-colors cursor-pointer',
-                  compact ? 'px-2.5 py-1 text-[11px]' : 'px-4 py-2 text-xs'
-                )}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                Смотреть стрим
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Connecting placeholder while waiting for WebRTC screen track */}
-        {isWatchingThis && !screenStream && (
-          <div className="absolute inset-0 z-10 bg-black/60 flex items-center justify-center text-xs text-gray-200 gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Подключение к стриму...</span>
-          </div>
-        )}
-
-        {p.screen && (
-          <span className="absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded bg-red-600 text-[10px] font-bold uppercase text-white shadow">
-            LIVE
-          </span>
-        )}
-
-        {/* Hover action buttons */}
-        <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-          {!isSelf && isWatchingThis && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-black/75 text-white text-[11px]"
-              title="Громкость участника / стрима"
-            >
-              <Volume2 className="w-3.5 h-3.5 text-discord-gray-300 flex-shrink-0" />
-              <input
-                type="range"
-                min={0}
-                max={200}
-                value={userVolumes[p.userId] ?? 100}
-                onChange={(e) => voiceManager.updatePeerVolume(p.userId, Number(e.target.value))}
-                className="w-16 accent-discord-blue cursor-pointer"
-              />
-            </div>
-          )}
-          {isWatchingThis && (
-            <button
-              type="button"
-              title="Прекратить просмотр"
-              onClick={(e) => {
-                e.stopPropagation();
-                voiceManager.stopWatchingStream();
-                if (focusedUserId === p.userId) setFocusedUserId(null);
-              }}
-              className="flex items-center gap-1 px-2 py-1 rounded-md bg-black/75 hover:bg-red-600/90 text-white text-[11px] font-medium cursor-pointer"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              {!compact && <span>Прекратить просмотр</span>}
-            </button>
-          )}
-          {activeStream && (
-            <button
-              type="button"
-              title="Во весь экран"
-              onClick={(e) => {
-                e.stopPropagation();
-                const container = e.currentTarget.parentElement?.parentElement;
-                if (!container) return;
-                if (document.fullscreenElement) {
-                  document.exitFullscreen().catch(() => {});
-                } else {
-                  container.requestFullscreen?.().catch(() => {});
-                }
-              }}
-              className="p-1.5 rounded-md bg-black/65 hover:bg-black/85 text-white cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className="absolute bottom-2 left-2 z-20 px-2 py-0.5 rounded bg-black/65 text-white text-xs font-medium flex items-center gap-1.5 max-w-[70%]">
-          <span className="truncate">{name}</span>
-          {p.muted && <MicOff className="w-3 h-3 text-red-400 flex-shrink-0" />}
-          {p.deafened && <Headphones className="w-3 h-3 text-red-400 flex-shrink-0" />}
-        </div>
-      </div>
-    );
-  };
+  const renderTile = (p: (typeof participants)[number], compact = false) => (
+    <VoiceParticipantTile
+      key={p.userId}
+      participant={p}
+      compact={compact}
+      isConnectedHere={isConnectedHere}
+      isFocused={focusedUserId === p.userId}
+      onToggleFocus={() => setFocusedUserId((prev) => (prev === p.userId ? null : p.userId))}
+      onWatchStream={() => {
+        voiceManager.watchStream(p.userId);
+        setFocusedUserId(p.userId);
+      }}
+      onStopWatchStream={() => {
+        voiceManager.stopWatchingStream();
+        if (focusedUserId === p.userId) setFocusedUserId(null);
+      }}
+    />
+  );
 
   return (
-    <div className="flex-1 flex min-w-0 bg-[#111214] relative overflow-hidden" onClick={() => setShareMenuOpen(false)}>
+    <div className="flex-1 flex min-w-0 bg-[#111214] relative overflow-hidden">
       {/* Main Voice Stage */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Header */}
@@ -501,97 +526,29 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               {isCameraOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
             </button>
 
-            <div className="relative" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (isScreenSharing) {
-                    voiceManager.stopScreenShare();
-                  } else {
-                    setShareMenuOpen((v) => !v);
-                  }
-                }}
-                title={isScreenSharing ? 'Остановить трансляцию' : 'Демонстрация экрана'}
-                className={cn(
-                  'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
-                  isScreenSharing ? 'bg-green-600 hover:bg-green-700 text-white' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
-                )}
-              >
-                {isScreenSharing ? <MonitorOff className="w-5 h-5" /> : <MonitorUp className="w-5 h-5" />}
-              </button>
-
-              {shareMenuOpen && !isScreenSharing && (
-                <div className="absolute bottom-16 left-1/2 -translate-x-1/2 w-[275px] bg-[#2b2d31] border border-white/[0.08] rounded-xl shadow-2xl p-4 z-50 animate-popout-in">
-                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2.5">
-                    Разрешение
-                  </div>
-                  <div className="flex gap-1.5 mb-3">
-                    {([
-                      { id: '720p', label: '720p' },
-                      { id: '1080p', label: '1080p' },
-                      { id: 'source', label: 'Макс' }
-                    ] as const).map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => setShareRes(r.id)}
-                        className={cn(
-                          'flex-1 py-1.5 rounded text-xs font-medium cursor-pointer transition-colors',
-                          shareRes === r.id ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-gray-300 hover:text-white'
-                        )}
-                      >
-                        {r.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">
-                    Частота кадров
-                  </div>
-                  <div className="flex gap-1.5 mb-3.5">
-                    {([15, 30, 60] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setShareFps(f)}
-                        className={cn(
-                          'flex-1 py-1.5 rounded text-xs font-medium cursor-pointer transition-colors',
-                          shareFps === f ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-gray-300 hover:text-white'
-                        )}
-                      >
-                        {f} FPS
-                      </button>
-                    ))}
-                  </div>
-                  <label className="flex items-center justify-between text-xs text-gray-200 mb-4 cursor-pointer select-none bg-[#1e1f22] px-3 py-2 rounded">
-                    <span>Передавать звук</span>
-                    <input
-                      type="checkbox"
-                      checked={shareAudio}
-                      onChange={(e) => setShareAudio(e.target.checked)}
-                      className="accent-discord-blue w-4 h-4 cursor-pointer"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      try {
-                        localStorage.setItem(
-                          'discovod_share_prefs',
-                          JSON.stringify({ res: shareRes, fps: shareFps, audio: shareAudio })
-                        );
-                      } catch {
-                        // ignore
-                      }
-                      setShareMenuOpen(false);
-                      voiceManager.startScreenShare({ resolution: shareRes, fps: shareFps, audio: shareAudio });
-                    }}
-                    className="w-full py-2 rounded bg-green-600 hover:bg-green-700 text-white text-sm font-medium cursor-pointer transition-colors"
-                  >
-                    Начать трансляцию
-                  </button>
-                </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isScreenSharing) {
+                  voiceManager.stopScreenShare();
+                } else {
+                  setShareModalOpen(true);
+                }
+              }}
+              title={isScreenSharing ? 'Остановить трансляцию' : 'Демонстрация экрана'}
+              className={cn(
+                'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                isScreenSharing ? 'bg-green-600 hover:bg-green-700 text-white' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
               )}
-            </div>
+            >
+              {isScreenSharing ? <MonitorOff className="w-5 h-5" /> : <MonitorUp className="w-5 h-5" />}
+            </button>
+
+            <ScreenShareModal
+              isOpen={shareModalOpen && !isScreenSharing}
+              channelName={channelName}
+              onClose={() => setShareModalOpen(false)}
+            />
 
             <SoundboardPopover size="md" align="up" />
 

@@ -181,6 +181,20 @@ export function MembersSidebar() {
   const canKick = hasServerPermission(activeServer, currentUser?.id, 'KICK_MEMBERS');
   const canBan = hasServerPermission(activeServer, currentUser?.id, 'BAN_MEMBERS');
 
+  const getHighestRolePos = (userId?: string | null): number => {
+    if (!userId) return -1;
+    const m = activeServer.members.find((x) => x.userId === userId);
+    if (!m || m.roleIds.length === 0) return -1;
+    let maxPos = -1;
+    for (const rId of m.roleIds) {
+      const role = activeServer.roles.find((r) => r.id === rId);
+      if (role && role.position > maxPos) maxPos = role.position;
+    }
+    return maxPos;
+  };
+  const isActorOwner = activeServer.ownerId === currentUser?.id;
+  const actorHighestPos = getHighestRolePos(currentUser?.id);
+
   const handleMemberContextMenu = (e: React.MouseEvent<HTMLDivElement>, userId: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -194,6 +208,11 @@ export function MembersSidebar() {
   const ctxEntry = contextMenu ? entries.find((e) => e.user.id === contextMenu.userId) : undefined;
   const ctxIsOwner = ctxEntry ? activeServer.ownerId === ctxEntry.user.id : false;
   const ctxIsSelf = ctxEntry ? ctxEntry.user.id === currentUser?.id : false;
+  const ctxTargetHighestPos = ctxEntry ? getHighestRolePos(ctxEntry.user.id) : -1;
+  const ctxOutranksTarget = isActorOwner || (!ctxIsOwner && (ctxIsSelf || actorHighestPos > ctxTargetHighestPos));
+  const ctxManageableRoles = canManageRoles && ctxOutranksTarget
+    ? sortedRoles.filter((r) => isActorOwner || r.position < actorHighestPos)
+    : [];
 
   const handleToggleRole = async (userId: string, roleId: string, currentRoleIds: string[]) => {
     const nextRoleIds = currentRoleIds.includes(roleId)
@@ -306,14 +325,14 @@ export function MembersSidebar() {
             <UserIcon className="w-4 h-4" />
           </button>
 
-          {canManageRoles && sortedRoles.length > 0 && (
+          {ctxManageableRoles.length > 0 && (
             <>
               <div className="my-1 border-b border-[#2b2d31]" />
               <div className="px-2.5 py-1 text-[11px] font-bold uppercase text-discord-gray-400">
                 Роли
               </div>
               <div className="flex flex-col gap-0.5 max-h-[200px] overflow-y-auto scrollbar-thin">
-                {sortedRoles.map((role) => {
+                {ctxManageableRoles.map((role) => {
                   const hasRole = ctxEntry.roleIds.includes(role.id);
                   return (
                     <button
@@ -341,7 +360,7 @@ export function MembersSidebar() {
             </>
           )}
 
-          {!ctxIsOwner && !ctxIsSelf && (canKick || canBan) && (
+          {!ctxIsOwner && !ctxIsSelf && ctxOutranksTarget && (canKick || canBan) && (
             <>
               <div className="my-1 border-b border-[#2b2d31]" />
               {canKick && (

@@ -25,6 +25,7 @@ import {
   Minimize2,
   MonitorOff,
   MonitorUp,
+  MoreHorizontal,
   Pencil,
   PhoneCall,
   PhoneOff,
@@ -43,6 +44,7 @@ import {
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
+import { useAvatarTileColor } from '../../lib/avatarColor';
 import type { BookmarkedMessage, ServerSticker } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
 import { cn } from '../../lib/utils';
@@ -54,7 +56,127 @@ import { EmojiPicker } from '../chat/EmojiPicker';
 import { GifPicker } from '../chat/GifPicker';
 import { MessageItem } from '../chat/MessageItem';
 import { HomeUsersView } from '../home/HomeUsersView';
+import { ScreenShareModal } from '../modals/ScreenShareModal';
 import { StreamVideo, VoiceRoomView } from '../voice/VoiceRoomView';
+
+interface DmCallTileProps {
+  participant: { userId: string; muted: boolean; deafened: boolean; camera?: boolean; screen?: boolean };
+  inThisCall: boolean;
+  isFocused: boolean;
+  onToggleFocus: (hasStream: boolean) => void;
+  onWatchStream: () => void;
+  onStopWatchStream: () => void;
+  onToggleFullscreen: (el: HTMLElement | null) => void;
+}
+
+function DmCallParticipantTile({
+  participant: p,
+  inThisCall,
+  isFocused,
+  onToggleFocus,
+  onWatchStream,
+  onStopWatchStream,
+  onToggleFullscreen
+}: DmCallTileProps) {
+  const { users, currentUser, speakingUserIds, watchedStreamUserId, mediaVersion } = useAppStore();
+  const u = users.find((x) => x.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
+  const pName = u?.displayName || 'Участник';
+  const pAvatar = resolveAssetUrl(u?.avatarUrl);
+  const tileBgColor = useAvatarTileColor(pAvatar || null, p.userId, u?.bannerColor);
+  const isSpeaking = Boolean(speakingUserIds[p.userId]);
+  const isSelf = p.userId === currentUser?.id;
+  const screenStream = mediaVersion >= 0 ? voiceManager.getScreenStreamForUser(p.userId) : null;
+  const cameraStream = mediaVersion >= 0 ? voiceManager.getCameraStreamForUser(p.userId) : null;
+  const isWatchingThis = !isSelf && Boolean(p.screen) && watchedStreamUserId === p.userId;
+  const stream = (isSelf && screenStream) || (isWatchingThis && screenStream) ? screenStream : cameraStream;
+  const showWatchTile = !isSelf && Boolean(p.screen) && !isWatchingThis;
+
+  return (
+    <div
+      onClick={() => onToggleFocus(Boolean(stream))}
+      onDoubleClick={(e) => {
+        if (!stream) return;
+        e.stopPropagation();
+        onToggleFullscreen(e.currentTarget);
+      }}
+      style={!stream ? { backgroundColor: tileBgColor } : undefined}
+      className={cn(
+        'relative overflow-hidden bg-[#1a1b1f] border-2 flex items-center justify-center transition-colors group',
+        stream || showWatchTile
+          ? cn('w-56 aspect-video rounded-xl cursor-pointer', isFocused && 'ring-2 ring-discord-blue')
+          : 'w-20 h-20 rounded-full',
+        isSpeaking ? 'border-emerald-500' : 'border-white/[0.08]'
+      )}
+      title={stream ? `${pName} (клик — развернуть, двойной клик — полный экран)` : pName}
+    >
+      {stream ? (
+        <StreamVideo stream={stream} muted={isSelf} />
+      ) : pAvatar ? (
+        <img src={pAvatar} alt={pName} className="w-full h-full object-cover" />
+      ) : (
+        <span className="text-xl font-bold text-white">{pName.charAt(0).toUpperCase()}</span>
+      )}
+      {showWatchTile && (
+        <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-1.5">
+          <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
+            LIVE
+          </span>
+          {inThisCall && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onWatchStream();
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-discord-blue hover:bg-[#4752C4] text-[11px] font-medium text-white cursor-pointer"
+            >
+              <Eye className="w-3 h-3" />
+              Смотреть стрим
+            </button>
+          )}
+        </div>
+      )}
+      {stream && p.screen && (
+        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
+          LIVE
+        </span>
+      )}
+      {stream && (
+        <>
+          <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[65%]">
+            {pName}
+          </div>
+          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            {isWatchingThis && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStopWatchStream();
+                }}
+                title="Прекратить просмотр"
+                className="p-1 rounded bg-red-600/85 hover:bg-red-600 text-white cursor-pointer"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFullscreen(e.currentTarget.parentElement?.parentElement || null);
+              }}
+              title="Во весь экран"
+              className="p-1 rounded bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 const STANDARD_EMOJI_SHORTCODES: Array<{ code: string; value: string }> = [
   { code: 'fire', value: '🔥' },
@@ -109,7 +231,6 @@ export function ChatArea() {
     voiceStates,
     activeVoiceChannelId,
     watchedStreamUserId,
-    speakingUserIds,
     isCameraOn,
     isScreenSharing,
     mediaVersion,
@@ -194,6 +315,8 @@ export function ChatArea() {
 
   // Focused DM call video/screen share
   const [focusedCallUserId, setFocusedCallUserId] = useState<string | null>(null);
+  const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
+  const [dmShareModalOpen, setDmShareModalOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -329,6 +452,7 @@ export function ChatArea() {
       setStickerOpen(false);
       setPinsOpen(false);
       setBookmarksOpen(false);
+      setHeaderMoreOpen(false);
     };
     window.addEventListener('click', handleClick);
     return () => window.removeEventListener('click', handleClick);
@@ -918,21 +1042,6 @@ export function ChatArea() {
                 )}
               </>
             )}
-            <button
-              type="button"
-              onClick={() => activeChannelId && toggleMuteChannel(activeChannelId)}
-              title={activeChannelId && mutedChannels[activeChannelId] ? 'Включить уведомления канала' : 'Отключить уведомления канала'}
-              className={cn(
-                'flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
-                activeChannelId && mutedChannels[activeChannelId] && 'text-red-400 hover:text-red-300'
-              )}
-            >
-              {activeChannelId && mutedChannels[activeChannelId] ? (
-                <BellOff className="w-5 h-5" />
-              ) : (
-                <Bell className="w-5 h-5" />
-              )}
-            </button>
             <div className="relative">
               <button
                 type="button"
@@ -986,38 +1095,24 @@ export function ChatArea() {
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen(false);
-                setActiveThreadId(null);
-                setMediaOpen((v) => !v);
-              }}
-              title="Медиа, файлы и ссылки"
-              className={cn(
-                'flex items-center hover:text-gray-200 cursor-pointer transition-colors',
-                mediaOpen && 'text-white'
-              )}
-            >
-              <ImageIcon className="w-5 h-5" />
-            </button>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={openBookmarks}
-                title="Входящие (Упоминания, Непрочитанные, Закладки)"
-                className={cn(
-                  'relative flex items-center hover:text-gray-200 cursor-pointer transition-colors',
-                  bookmarksOpen && 'text-white'
-                )}
-              >
-                <Inbox className="w-5 h-5" />
-                {inboxStats.unreadChannels.length > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#f23f43]" />
-                )}
-              </button>
+            {!isDm && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={openBookmarks}
+                  title="Входящие (Упоминания, Непрочитанные, Закладки)"
+                  className={cn(
+                    'relative flex items-center hover:text-gray-200 cursor-pointer transition-colors',
+                    bookmarksOpen && 'text-white'
+                  )}
+                >
+                  <Inbox className="w-5 h-5" />
+                  {inboxStats.unreadChannels.length > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#f23f43]" />
+                  )}
+                </button>
 
-              {bookmarksOpen && (
+                {bookmarksOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
                   className="absolute right-0 top-9 w-[410px] max-w-[calc(100vw-24px)] max-h-[470px] bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col z-50 animate-popout-in"
@@ -1171,7 +1266,8 @@ export function ChatArea() {
                   </div>
                 </div>
               )}
-            </div>
+              </div>
+            )}
             {!isDm && (
               <button
                 type="button"
@@ -1208,51 +1304,126 @@ export function ChatArea() {
                 </>
               )}
             </form>
-            {activeDm && activeDm.type === 'group' && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = window.prompt('Новое название группы:', activeDm.name || '');
-                  if (next === null) return;
-                  try {
-                    const res = await api.renameGroupDm(activeDm.id, next.trim() || null);
-                    upsertDm(res.dm);
-                  } catch (err) {
-                    console.error(err);
-                  }
-                }}
-                title="Переименовать группу"
-                className="text-discord-gray-400 hover:text-white cursor-pointer"
-              >
-                <Pencil className="w-4 h-4" />
-              </button>
-            )}
-            {activeDm && activeDm.type === 'group' && currentUser && (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api.removeDmMember(activeDm.id, currentUser.id);
-                    removeDm(activeDm.id);
-                  } catch (err) {
-                    console.error(err);
-                  }
-                }}
-                title="Покинуть группу"
-                className="text-red-400 hover:text-red-300 cursor-pointer text-xs font-medium"
-              >
-                Выйти
-              </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setHelpModalOpen(true)}
-              title="Горячие клавиши и уведомления"
-              className="flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95"
-            >
-              <HelpCircle className="w-5 h-5" />
-            </button>
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setHeaderMoreOpen((v) => !v)}
+                title="Дополнительные действия"
+                className={cn(
+                  'flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95 p-1 rounded hover:bg-white/[0.06]',
+                  headerMoreOpen && 'text-white bg-white/[0.06]'
+                )}
+              >
+                <MoreHorizontal className="w-5 h-5" />
+              </button>
+
+              {headerMoreOpen && (
+                <div className="absolute right-0 top-9 w-60 bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] p-1.5 flex flex-col gap-0.5 text-sm z-50 animate-popout-in">
+                  {activeChannelId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleMuteChannel(activeChannelId);
+                        setHeaderMoreOpen(false);
+                      }}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                    >
+                      {mutedChannels[activeChannelId] ? (
+                        <Bell className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        <BellOff className="w-4 h-4 text-discord-gray-400" />
+                      )}
+                      <span>
+                        {mutedChannels[activeChannelId] ? 'Включить уведомления' : 'Отключить уведомления'}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMoreOpen(false);
+                      setSearchOpen(false);
+                      setActiveThreadId(null);
+                      setMediaOpen((v) => !v);
+                    }}
+                    className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                  >
+                    <ImageIcon className="w-4 h-4 text-discord-gray-400" />
+                    <span>Медиа, файлы и ссылки</span>
+                  </button>
+
+                  {isDm && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        setHeaderMoreOpen(false);
+                        openBookmarks(e);
+                      }}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                    >
+                      <Inbox className="w-4 h-4 text-discord-gray-400" />
+                      <span>Входящие и закладки</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMoreOpen(false);
+                      setHelpModalOpen(true);
+                    }}
+                    className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                  >
+                    <HelpCircle className="w-4 h-4 text-discord-gray-400" />
+                    <span>Горячие клавиши и помощь</span>
+                  </button>
+
+                  {activeDm && activeDm.type === 'group' && (
+                    <>
+                      <div className="my-1 border-b border-white/[0.06]" />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setHeaderMoreOpen(false);
+                          const next = window.prompt('Новое название группы:', activeDm.name || '');
+                          if (next === null) return;
+                          try {
+                            const res = await api.renameGroupDm(activeDm.id, next.trim() || null);
+                            upsertDm(res.dm);
+                          } catch (err) {
+                            console.error(err);
+                          }
+                        }}
+                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4 text-discord-gray-400" />
+                        <span>Переименовать группу</span>
+                      </button>
+                      {currentUser && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setHeaderMoreOpen(false);
+                            try {
+                              await api.removeDmMember(activeDm.id, currentUser.id);
+                              removeDm(activeDm.id);
+                            } catch (err) {
+                              console.error(err);
+                            }
+                          }}
+                          className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                          <span>Покинуть группу</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1343,108 +1514,26 @@ export function ChatArea() {
               )}
 
               <div className="flex items-center justify-center gap-3 flex-wrap">
-                {callParticipants.map((p) => {
-                  const u = users.find((x) => x.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
-                  const pName = u?.displayName || 'Участник';
-                  const pAvatar = resolveAssetUrl(u?.avatarUrl);
-                  const isSpeaking = Boolean(speakingUserIds[p.userId]);
-                  const isSelf = p.userId === currentUser?.id;
-                  const screenStream = mediaVersion >= 0 ? voiceManager.getScreenStreamForUser(p.userId) : null;
-                  const cameraStream = mediaVersion >= 0 ? voiceManager.getCameraStreamForUser(p.userId) : null;
-                  const isWatchingThis = !isSelf && Boolean(p.screen) && watchedStreamUserId === p.userId;
-                  const stream = (isSelf && screenStream) || (isWatchingThis && screenStream) ? screenStream : cameraStream;
-                  const showWatchTile = !isSelf && Boolean(p.screen) && !isWatchingThis;
-                  const isFocused = focusedCallUserId === p.userId && Boolean(stream);
-                  return (
-                    <div
-                      key={p.userId}
-                      onClick={() => {
-                        if (stream) setFocusedCallUserId((prev) => (prev === p.userId ? null : p.userId));
-                      }}
-                      onDoubleClick={(e) => {
-                        if (!stream) return;
-                        e.stopPropagation();
-                        toggleFullscreen(e.currentTarget);
-                      }}
-                      className={cn(
-                        'relative overflow-hidden bg-[#1a1b1f] border-2 flex items-center justify-center transition-colors group',
-                        stream || showWatchTile
-                          ? cn('w-56 aspect-video rounded-xl cursor-pointer', isFocused && 'ring-2 ring-discord-blue')
-                          : 'w-20 h-20 rounded-full',
-                        isSpeaking ? 'border-emerald-500' : 'border-white/[0.08]'
-                      )}
-                      title={stream ? `${pName} (клик — развернуть, двойной клик — полный экран)` : pName}
-                    >
-                      {stream ? (
-                        <StreamVideo stream={stream} muted={isSelf} />
-                      ) : pAvatar ? (
-                        <img src={pAvatar} alt={pName} className="w-full h-full object-cover" />
-                      ) : (
-                        <span className="text-xl font-bold text-white">{pName.charAt(0).toUpperCase()}</span>
-                      )}
-                      {showWatchTile && (
-                        <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-1.5">
-                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
-                            LIVE
-                          </span>
-                          {inThisCall && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                voiceManager.watchStream(p.userId);
-                                setFocusedCallUserId(p.userId);
-                              }}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded bg-discord-blue hover:bg-[#4752C4] text-[11px] font-medium text-white cursor-pointer"
-                            >
-                              <Eye className="w-3 h-3" />
-                              Смотреть стрим
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {stream && p.screen && (
-                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
-                          LIVE
-                        </span>
-                      )}
-                      {stream && (
-                        <>
-                          <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[65%]">
-                            {pName}
-                          </div>
-                          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            {isWatchingThis && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  voiceManager.stopWatchingStream();
-                                  if (focusedCallUserId === p.userId) setFocusedCallUserId(null);
-                                }}
-                                title="Прекратить просмотр"
-                                className="p-1 rounded bg-red-600/85 hover:bg-red-600 text-white cursor-pointer"
-                              >
-                                <EyeOff className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleFullscreen(e.currentTarget.parentElement?.parentElement || null);
-                              }}
-                              title="Во весь экран"
-                              className="p-1 rounded bg-black/65 hover:bg-black/85 text-white cursor-pointer"
-                            >
-                              <Maximize2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
+                {callParticipants.map((p) => (
+                  <DmCallParticipantTile
+                    key={p.userId}
+                    participant={p}
+                    inThisCall={inThisCall}
+                    isFocused={focusedCallUserId === p.userId}
+                    onToggleFocus={(hasStream) => {
+                      if (hasStream) setFocusedCallUserId((prev) => (prev === p.userId ? null : p.userId));
+                    }}
+                    onWatchStream={() => {
+                      voiceManager.watchStream(p.userId);
+                      setFocusedCallUserId(p.userId);
+                    }}
+                    onStopWatchStream={() => {
+                      voiceManager.stopWatchingStream();
+                      if (focusedCallUserId === p.userId) setFocusedCallUserId(null);
+                    }}
+                    onToggleFullscreen={toggleFullscreen}
+                  />
+                ))}
               </div>
               <div className="flex items-center justify-center gap-2">
                 {inThisCall ? (
@@ -1463,9 +1552,7 @@ export function ChatArea() {
                     <button
                       type="button"
                       onClick={() =>
-                        isScreenSharing
-                          ? voiceManager.stopScreenShare()
-                          : voiceManager.startScreenShare({ resolution: '1080p', fps: 30 })
+                        isScreenSharing ? voiceManager.stopScreenShare() : setDmShareModalOpen(true)
                       }
                       title={isScreenSharing ? 'Остановить трансляцию экрана' : 'Демонстрация экрана'}
                       className={cn(
@@ -1475,6 +1562,11 @@ export function ChatArea() {
                     >
                       {isScreenSharing ? <MonitorOff className="w-4 h-4" /> : <MonitorUp className="w-4 h-4" />}
                     </button>
+                    <ScreenShareModal
+                      isOpen={dmShareModalOpen && !isScreenSharing}
+                      channelName={`Звонок с ${channelName}`}
+                      onClose={() => setDmShareModalOpen(false)}
+                    />
                     <button
                       type="button"
                       onClick={() => voiceManager.leaveChannel()}

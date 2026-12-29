@@ -32,6 +32,9 @@ interface PeerEntry {
   remoteStream?: MediaStream;
   cameraSenders: RTCRtpSender[];
   screenSenders: RTCRtpSender[];
+  pendingCandidates: RTCIceCandidateInit[];
+  makingOffer: boolean;
+  polite: boolean;
 }
 
 class VoiceManager {
@@ -42,6 +45,7 @@ class VoiceManager {
   private remoteScreenStreams = new Map<string, MediaStream>();
   private peerStreamKinds = new Map<string, Record<string, 'camera' | 'screen'>>();
   private screenWatchers = new Set<string>();
+  private watchRetryTimer: ReturnType<typeof setInterval> | null = null;
   private audioCtx: AudioContext | null = null;
   private localAnalyser: AnalyserNode | null = null;
   private peers = new Map<string, PeerEntry>();
@@ -168,15 +172,39 @@ class VoiceManager {
     }
 
     const deviceId = store.audioSettings.inputDeviceId;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+    const acquireMic = async (): Promise<MediaStream | null> => {
+      const attempts: MediaStreamConstraints[] = [];
+      if (deviceId && deviceId !== 'default') {
+        attempts.push({
+          audio: {
+            deviceId: { ideal: deviceId },
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+      }
+      attempts.push({
         audio: {
-          deviceId: deviceId && deviceId !== 'default' ? { ideal: deviceId } : undefined,
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true
         }
       });
+      attempts.push({ audio: true });
+
+      for (const constraints of attempts) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+          console.warn('[Voice] getUserMedia attempt failed:', constraints, err);
+        }
+      }
+      return null;
+    };
+
+    const stream = await acquireMic();
+    if (stream) {
       this.localStream = stream;
       const ctx = this.ensureAudioContext();
       if (ctx) {
@@ -186,8 +214,8 @@ class VoiceManager {
         src.connect(analyser);
         this.localAnalyser = analyser;
       }
-    } catch (err) {
-      console.warn('[Voice] Microphone unavailable, joining in listen-only mode:', err);
+    } else {
+      console.warn('[Voice] Microphone unavailable, joining in listen-only mode');
       this.localStream = null;
       this.localAnalyser = null;
     }
@@ -222,7 +250,15 @@ class VoiceManager {
     playVoiceLeaveSound();
   }
 
+  private clearWatchRetryTimer() {
+    if (this.watchRetryTimer) {
+      clearInterval(this.watchRetryTimer);
+      this.watchRetryTimer = null;
+    }
+  }
+
   private cleanupMediaAndPeers() {
+    this.clearWatchRetryTimer();
     if (this.localCameraStream) {
       this.localCameraStream.getTracks().forEach((t) => t.stop());
       this.localCameraStream = null;
@@ -244,6 +280,7 @@ class VoiceManager {
   private async renegotiatePeer(peerUserId: string, channelId: string) {
     const entry = this.peers.get(peerUserId);
     if (!entry) return;
+    entry.makingOffer = true;
     try {
       const offer = await entry.pc.createOffer();
       await entry.pc.setLocalDescription(offer);
@@ -254,6 +291,8 @@ class VoiceManager {
       });
     } catch (err) {
       console.error('[Voice] Renegotiate failed:', err);
+    } finally {
+      entry.makingOffer = false;
     }
   }
 
@@ -386,11 +425,29 @@ class VoiceManager {
       this.stopWatchingStream();
     }
 
+    this.clearWatchRetryTimer();
     store.setWatchedStreamUserId(streamerUserId);
     socketClient.sendWebRtcSignal(streamerUserId, chId, { type: 'stream-watch' });
+
+    let attempts = 0;
+    this.watchRetryTimer = setInterval(() => {
+      const cur = useAppStore.getState();
+      if (
+        cur.activeVoiceChannelId !== chId ||
+        cur.watchedStreamUserId !== streamerUserId ||
+        this.remoteScreenStreams.has(streamerUserId) ||
+        attempts >= 3
+      ) {
+        this.clearWatchRetryTimer();
+        return;
+      }
+      attempts++;
+      socketClient.sendWebRtcSignal(streamerUserId, chId, { type: 'stream-watch' });
+    }, 2000);
   }
 
   stopWatchingStream() {
+    this.clearWatchRetryTimer();
     const store = useAppStore.getState();
     const prev = store.watchedStreamUserId;
     const chId = store.activeVoiceChannelId;
@@ -512,13 +569,24 @@ class VoiceManager {
       (audioEl as any).setSinkId(audioSettings.outputDeviceId).catch(() => {});
     }
 
-    const entry: PeerEntry = { pc, audioEl, cameraSenders: [], screenSenders: [] };
+    const myId = useAppStore.getState().currentUser?.id || '';
+    const entry: PeerEntry = {
+      pc,
+      audioEl,
+      cameraSenders: [],
+      screenSenders: [],
+      pendingCandidates: [],
+      makingOffer: false,
+      polite: myId < peerUserId
+    };
     this.peers.set(peerUserId, entry);
 
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => {
         pc.addTrack(track, this.localStream!);
       });
+    } else {
+      pc.addTransceiver('audio', { direction: 'recvonly' });
     }
     if (this.localCameraStream) {
       this.localCameraStream.getTracks().forEach((track) => {
@@ -541,34 +609,41 @@ class VoiceManager {
     };
 
     pc.ontrack = (ev) => {
-      const stream = ev.streams[0];
-      if (!stream) return;
-
-      const knownKind = this.peerStreamKinds.get(peerUserId)?.[stream.id];
+      const incomingStream = ev.streams[0];
+      const streamId = incomingStream?.id;
+      const knownKind = streamId ? this.peerStreamKinds.get(peerUserId)?.[streamId] : undefined;
 
       if (ev.track.kind === 'video') {
+        const videoStream = new MediaStream([ev.track]);
         const store = useAppStore.getState();
         let kind: 'camera' | 'screen' = knownKind || 'camera';
         if (!knownKind) {
           const p = (store.voiceStates[channelId] || []).find((x) => x.userId === peerUserId);
-          if (p?.screen && !p?.camera && store.watchedStreamUserId === peerUserId) {
+          if (
+            p?.screen &&
+            store.watchedStreamUserId === peerUserId &&
+            (!p.camera || this.remoteCameraStreams.has(peerUserId))
+          ) {
             kind = 'screen';
           }
         }
 
         if (kind === 'screen') {
-          this.remoteScreenStreams.set(peerUserId, stream);
+          this.remoteScreenStreams.set(peerUserId, videoStream);
+          if (store.watchedStreamUserId === peerUserId) {
+            this.clearWatchRetryTimer();
+          }
         } else {
-          this.remoteCameraStreams.set(peerUserId, stream);
+          this.remoteCameraStreams.set(peerUserId, videoStream);
         }
         store.bumpMediaVersion();
 
         ev.track.onended = () => {
-          if (this.remoteScreenStreams.get(peerUserId) === stream) {
+          if (this.remoteScreenStreams.get(peerUserId) === videoStream) {
             this.remoteScreenStreams.delete(peerUserId);
             useAppStore.getState().bumpMediaVersion();
           }
-          if (this.remoteCameraStreams.get(peerUserId) === stream) {
+          if (this.remoteCameraStreams.get(peerUserId) === videoStream) {
             this.remoteCameraStreams.delete(peerUserId);
             useAppStore.getState().bumpMediaVersion();
           }
@@ -577,6 +652,7 @@ class VoiceManager {
       }
 
       if (knownKind === 'screen') {
+        const screenAudioStream = new MediaStream([ev.track]);
         if (!entry.screenAudioEl) {
           const sa = document.createElement('audio');
           sa.autoplay = true;
@@ -584,12 +660,13 @@ class VoiceManager {
           document.body.appendChild(sa);
           entry.screenAudioEl = sa;
         }
-        entry.screenAudioEl.srcObject = stream;
+        entry.screenAudioEl.srcObject = screenAudioStream;
         entry.screenAudioEl.muted = useAppStore.getState().isDeafened;
         entry.screenAudioEl.play().catch(() => {});
         return;
       }
 
+      const stream = incomingStream || new MediaStream([ev.track]);
       entry.remoteStream = stream;
       audioEl.srcObject = stream;
       audioEl.play().catch(() => {});
@@ -708,10 +785,12 @@ class VoiceManager {
     if (signal.type === 'stream-watch') {
       this.screenWatchers.add(fromUserId);
       const entry = this.peers.get(fromUserId);
-      if (this.localScreenStream && entry && entry.screenSenders.length === 0) {
-        const senders: RTCRtpSender[] = [];
-        this.localScreenStream.getTracks().forEach((t) => senders.push(entry.pc.addTrack(t, this.localScreenStream!)));
-        entry.screenSenders = senders;
+      if (this.localScreenStream && entry) {
+        if (entry.screenSenders.length === 0) {
+          const senders: RTCRtpSender[] = [];
+          this.localScreenStream.getTracks().forEach((t) => senders.push(entry.pc.addTrack(t, this.localScreenStream!)));
+          entry.screenSenders = senders;
+        }
         await this.renegotiatePeer(fromUserId, channelId);
       }
       return;
@@ -739,19 +818,44 @@ class VoiceManager {
       entry = this.createPeerConnection(fromUserId, channelId);
     }
 
+    const flushPendingCandidates = async (target: PeerEntry) => {
+      if (target.pendingCandidates.length === 0) return;
+      const queued = target.pendingCandidates.splice(0, target.pendingCandidates.length);
+      for (const c of queued) {
+        try {
+          await target.pc.addIceCandidate(new RTCIceCandidate(c));
+        } catch {
+          // ignore stale candidate
+        }
+      }
+    };
+
     try {
       if (signal.type === 'offer' && signal.sdp) {
+        const offerCollision = entry.makingOffer || entry.pc.signalingState !== 'stable';
+        if (!entry.polite && offerCollision) {
+          return;
+        }
         if (signal.streamKinds) {
           this.peerStreamKinds.set(fromUserId, signal.streamKinds);
         }
         await entry.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+        await flushPendingCandidates(entry);
         const answer = await entry.pc.createAnswer();
         await entry.pc.setLocalDescription(answer);
         socketClient.sendWebRtcSignal(fromUserId, channelId, { type: 'answer', sdp: answer });
       } else if (signal.type === 'answer' && signal.sdp) {
+        if (signal.streamKinds) {
+          this.peerStreamKinds.set(fromUserId, signal.streamKinds);
+        }
         await entry.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+        await flushPendingCandidates(entry);
       } else if (signal.type === 'ice' && signal.candidate) {
-        await entry.pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        if (!entry.pc.remoteDescription) {
+          entry.pendingCandidates.push(signal.candidate);
+        } else {
+          await entry.pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        }
       }
     } catch (err) {
       console.error('[Voice] Signal error:', err);

@@ -1204,4 +1204,109 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     });
     assert.equal(delWhRes.status, 200);
   });
+
+  test('Role hierarchy prevents lower role from modifying higher role member', async () => {
+    const invRes = await fetch(`${baseUrl}/api/invites`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(invRes.status, 201);
+    const { invite } = await invRes.json();
+
+    // Register a third user and join the server
+    const reg3Res = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: `highuser${Date.now()}`,
+        displayName: 'High User',
+        password: 'Password123!',
+        inviteCode: invite.code
+      })
+    });
+    assert.equal(reg3Res.status, 201);
+    const { token: thirdToken, user: thirdUser } = await reg3Res.json();
+
+    const srvInvRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/invites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({})
+    });
+    assert.equal(srvInvRes.status, 201);
+    const { invite: srvInvite } = await srvInvRes.json();
+
+    const join3Res = await fetch(`${baseUrl}/api/servers/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${thirdToken}`
+      },
+      body: JSON.stringify({ code: srvInvite.code })
+    });
+    assert.equal(join3Res.status, 200);
+
+    // Owner creates HighRole and LowRole
+    const highRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/roles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'HighRole', color: '#ff0000', permissions: ['MANAGE_ROLES'] })
+    });
+    assert.equal(highRes.status, 201);
+    const { roleId: highRoleId } = await highRes.json();
+
+    const lowRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/roles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'LowRole', color: '#00ff00', permissions: ['MANAGE_ROLES'] })
+    });
+    assert.equal(lowRes.status, 201);
+    const { roleId: lowRoleId } = await lowRes.json();
+
+    // Order: HighRole above LowRole
+    const reorderRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/roles/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ roleIds: [highRoleId, lowRoleId] })
+    });
+    assert.equal(reorderRes.status, 200);
+
+    // Owner assigns LowRole to secondUser and HighRole to thirdUser
+    const assignLow = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${secondUser.id}/roles`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ roleIds: [lowRoleId] })
+    });
+    assert.equal(assignLow.status, 200);
+
+    const assignHigh = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${thirdUser.id}/roles`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ roleIds: [highRoleId] })
+    });
+    assert.equal(assignHigh.status, 200);
+
+    // secondUser (LowRole) tries to strip HighRole from thirdUser -> 403
+    const stripAttempt = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${thirdUser.id}/roles`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secondToken}` },
+      body: JSON.stringify({ roleIds: [] })
+    });
+    assert.equal(stripAttempt.status, 403);
+
+    // secondUser (LowRole) tries to self-assign HighRole -> 403
+    const selfEscalate = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${secondUser.id}/roles`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secondToken}` },
+      body: JSON.stringify({ roleIds: [lowRoleId, highRoleId] })
+    });
+    assert.equal(selfEscalate.status, 403);
+
+    // thirdUser (HighRole) can remove LowRole from secondUser -> 200
+    const validDowngrade = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${secondUser.id}/roles`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${thirdToken}` },
+      body: JSON.stringify({ roleIds: [] })
+    });
+    assert.equal(validDowngrade.status, 200);
+  });
 });

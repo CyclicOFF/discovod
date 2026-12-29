@@ -92,6 +92,18 @@ function generateServerInviteCode(): string {
   return `SRV-${raw}`;
 }
 
+function getMemberHighestRolePosition(serverId: string, userId: string): number {
+  const row = db
+    .prepare(
+      `SELECT MAX(r.position) AS maxPos
+       FROM member_roles mr
+       JOIN roles r ON r.id = mr.role_id AND r.server_id = mr.server_id
+       WHERE mr.server_id = ? AND mr.user_id = ?`
+    )
+    .get(serverId, userId) as { maxPos: number | null } | undefined;
+  return typeof row?.maxPos === 'number' ? row.maxPos : -1;
+}
+
 function safeRemoveFile(url: string | null | undefined) {
   if (!url || !url.startsWith('/uploads/')) return;
   const resolved = path.resolve(UPLOADS_DIR, url.slice('/uploads/'.length));
@@ -1338,19 +1350,65 @@ export function createServersRouter(gateway: GatewayController): Router {
       return;
     }
 
+    const srv = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as { owner_id: string } | undefined;
+    if (!srv) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+
     const roleIds: string[] = Array.isArray(req.body?.roleIds)
       ? Array.from(new Set((req.body.roleIds as unknown[]).filter((x): x is string => typeof x === 'string')))
       : [];
 
-    const validRoleRows = db.prepare('SELECT id FROM roles WHERE server_id = ?').all(serverId) as Array<{ id: string }>;
-    const validSet = new Set(validRoleRows.map((r) => r.id));
+    const validRoleRows = db.prepare('SELECT id, position FROM roles WHERE server_id = ?').all(serverId) as Array<{
+      id: string;
+      position: number;
+    }>;
+    const rolePosMap = new Map(validRoleRows.map((r) => [r.id, r.position]));
+
+    if (req.user!.id !== srv.owner_id) {
+      if (targetUserId === srv.owner_id) {
+        res.status(403).json({ error: 'Нельзя изменять роли владельца сервера' });
+        return;
+      }
+      const actorHighest = getMemberHighestRolePosition(serverId, req.user!.id);
+      if (targetUserId !== req.user!.id) {
+        const targetHighest = getMemberHighestRolePosition(serverId, targetUserId);
+        if (actorHighest <= targetHighest) {
+          res.status(403).json({ error: 'Нельзя изменять роли участника с равной или более высокой ролью' });
+          return;
+        }
+      }
+
+      const currentRows = db
+        .prepare('SELECT role_id FROM member_roles WHERE server_id = ? AND user_id = ?')
+        .all(serverId, targetUserId) as Array<{ role_id: string }>;
+      const currentSet = new Set(currentRows.map((r) => r.role_id));
+      const nextSet = new Set(roleIds.filter((id) => rolePosMap.has(id)));
+
+      const changedIds = new Set<string>();
+      for (const id of currentSet) {
+        if (!nextSet.has(id)) changedIds.add(id);
+      }
+      for (const id of nextSet) {
+        if (!currentSet.has(id)) changedIds.add(id);
+      }
+
+      for (const changedId of changedIds) {
+        const pos = rolePosMap.get(changedId);
+        if (typeof pos === 'number' && pos >= actorHighest) {
+          res.status(403).json({ error: 'Нельзя выдавать или снимать роли, равные или выше вашей наивысшей роли' });
+          return;
+        }
+      }
+    }
 
     db.exec('BEGIN;');
     try {
       db.prepare('DELETE FROM member_roles WHERE server_id = ? AND user_id = ?').run(serverId, targetUserId);
       const insert = db.prepare('INSERT INTO member_roles (server_id, user_id, role_id) VALUES (?, ?, ?)');
       for (const rId of roleIds) {
-        if (validSet.has(rId)) {
+        if (rolePosMap.has(rId)) {
           insert.run(serverId, targetUserId, rId);
         }
       }
@@ -1439,6 +1497,13 @@ export function createServersRouter(gateway: GatewayController): Router {
       res.status(400).json({ error: 'Нельзя исключить владельца сервера' });
       return;
     }
+    if (
+      req.user!.id !== srv.owner_id &&
+      getMemberHighestRolePosition(serverId, req.user!.id) <= getMemberHighestRolePosition(serverId, targetUserId)
+    ) {
+      res.status(403).json({ error: 'Нельзя исключить участника с равной или более высокой ролью' });
+      return;
+    }
 
     const kickedUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
       | { display_name: string; username: string }
@@ -1471,6 +1536,13 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
     if (targetUserId === req.user!.id) {
       res.status(400).json({ error: 'Нельзя выдать тайм-аут самому себе' });
+      return;
+    }
+    if (
+      req.user!.id !== srv.owner_id &&
+      getMemberHighestRolePosition(serverId, req.user!.id) <= getMemberHighestRolePosition(serverId, targetUserId)
+    ) {
+      res.status(403).json({ error: 'Нельзя выдать тайм-аут участнику с равной или более высокой ролью' });
       return;
     }
 
@@ -1534,6 +1606,13 @@ export function createServersRouter(gateway: GatewayController): Router {
       res.status(400).json({ error: 'Нельзя заблокировать владельца сервера' });
       return;
     }
+    if (
+      req.user!.id !== srv.owner_id &&
+      getMemberHighestRolePosition(serverId, req.user!.id) <= getMemberHighestRolePosition(serverId, targetUserId)
+    ) {
+      res.status(403).json({ error: 'Нельзя заблокировать участника с равной или более высокой ролью' });
+      return;
+    }
 
     const bannedUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
       | { display_name: string; username: string }
@@ -1575,6 +1654,13 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
     if (targetUserId === req.user!.id) {
       res.status(400).json({ error: 'Нельзя выдать тайм-аут самому себе' });
+      return;
+    }
+    if (
+      req.user!.id !== srv.owner_id &&
+      getMemberHighestRolePosition(serverId, req.user!.id) <= getMemberHighestRolePosition(serverId, targetUserId)
+    ) {
+      res.status(403).json({ error: 'Нельзя выдать тайм-аут участнику с равной или более высокой ролью' });
       return;
     }
 

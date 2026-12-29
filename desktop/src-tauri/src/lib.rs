@@ -87,14 +87,63 @@ fn detect_running_game(custom_games: Option<Vec<(String, String)>>) -> Option<St
     None
 }
 
+#[cfg(target_os = "windows")]
+fn visible_window_pids() -> std::collections::HashSet<u32> {
+    use std::collections::HashSet;
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != 0 {
+                let set = &mut *(lparam as *mut HashSet<u32>);
+                set.insert(pid);
+            }
+        }
+        1
+    }
+
+    let mut pids = HashSet::new();
+    unsafe {
+        EnumWindows(Some(enum_proc), &mut pids as *mut HashSet<u32> as LPARAM);
+    }
+    pids
+}
+
 #[tauri::command]
 fn list_running_processes() -> Vec<String> {
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let mut set = std::collections::BTreeSet::new();
-    for process in sys.processes().values() {
+
+    #[cfg(target_os = "windows")]
+    let visible_pids = visible_window_pids();
+
+    let ignored = [
+        "explorer.exe",
+        "applicationframehost.exe",
+        "textinputhost.exe",
+        "shellexperiencehost.exe",
+        "searchhost.exe",
+        "systemsettings.exe",
+        "startmenuexperiencehost.exe",
+        "lockapp.exe",
+        "discovod.exe",
+        "msedgewebview2.exe",
+    ];
+
+    for (pid, process) in sys.processes() {
+        #[cfg(target_os = "windows")]
+        if !visible_pids.contains(&pid.as_u32()) {
+            continue;
+        }
         let name = process.name().to_string_lossy().to_string();
-        if name.to_ascii_lowercase().ends_with(".exe") {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".exe") && !ignored.contains(&lower.as_str()) {
             set.insert(name);
         }
     }
@@ -202,6 +251,43 @@ pub fn run() {
             }
 
             tray_builder.build(app)?;
+
+            #[cfg(target_os = "windows")]
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.with_webview(|webview| unsafe {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::{
+                        COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+                        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+                        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+                        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                    };
+                    use webview2_com::PermissionRequestedEventHandler;
+
+                    if let Ok(core) = webview.controller().CoreWebView2() {
+                        let mut token = 0i64;
+                        let handler = PermissionRequestedEventHandler::create(Box::new(
+                            |_sender, args| {
+                                if let Some(args) = args {
+                                    let mut kind = Default::default();
+                                    if args.PermissionKind(&mut kind).is_ok() {
+                                        if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                                            || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                                            || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
+                                            || kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                                        {
+                                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                                            let _ = args.SetHandled(true);
+                                        }
+                                    }
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let _ = core.add_PermissionRequested(&handler, &mut token);
+                    }
+                });
+            }
 
             Ok(())
         })

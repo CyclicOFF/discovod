@@ -63,6 +63,7 @@ export function ChannelsSidebar() {
     messagesByChannel: _messagesByChannel,
     readStates: _readStates,
     mutedChannels,
+    toggleMuteChannel,
     mutedServers,
     toggleMuteServer
   } = useAppStore();
@@ -396,6 +397,21 @@ export function ChannelsSidebar() {
               >
                 <PhoneCall className="w-4 h-4" />
                 Позвонить
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  toggleMuteChannel(dmCtx.dm.id);
+                  setDmCtx(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                {mutedChannels[dmCtx.dm.id] ? (
+                  <Bell className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <BellOff className="w-4 h-4" />
+                )}
+                {mutedChannels[dmCtx.dm.id] ? 'Включить уведомления' : 'Отключить уведомления'}
               </button>
               <div className="my-0.5 border-b border-[var(--border-subtle)]" />
               <button
