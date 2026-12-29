@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X } from 'lucide-react';
+import { Maximize2, Plus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { UserStatus } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
@@ -19,6 +19,7 @@ export function UserProfilePopout() {
   const {
     userPopout,
     setUserPopout,
+    setProfileModalUserId,
     users,
     currentUser,
     setCurrentUser,
@@ -200,11 +201,40 @@ export function UserProfilePopout() {
         {bannerSrc && (
           <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />
         )}
-        <div className="absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm">
+        {resolvedMember.id && (
+          <button
+            type="button"
+            title="Открыть полный профиль"
+            onClick={() => {
+              setProfileModalUserId(resolvedMember.id);
+              setUserPopout(null);
+            }}
+            className="absolute top-2 right-2 p-1.5 rounded-full bg-black/45 hover:bg-black/75 text-white cursor-pointer transition-colors"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <div
+          onClick={() => {
+            if (!resolvedMember.id) return;
+            setProfileModalUserId(resolvedMember.id);
+            setUserPopout(null);
+          }}
+          title={resolvedMember.id ? 'Открыть полный профиль' : undefined}
+          className={cn(
+            'absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm group',
+            resolvedMember.id && 'cursor-pointer'
+          )}
+        >
           {avatarSrc ? (
             <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover rounded-full" />
           ) : (
             displayName.charAt(0).toUpperCase()
+          )}
+          {resolvedMember.id && (
+            <div className="absolute inset-0 rounded-full bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[10px] font-bold uppercase tracking-wider text-white">
+              Профиль
+            </div>
           )}
           <StatusBadge
             status={status}

@@ -839,6 +839,17 @@ export const api = {
     });
   },
 
+  getUserNote(userId: string) {
+    return request<{ note: string }>(`/users/${encodeURIComponent(userId)}/note`);
+  },
+
+  setUserNote(userId: string, note: string) {
+    return request<{ note: string }>(`/users/${encodeURIComponent(userId)}/note`, {
+      method: 'PUT',
+      body: JSON.stringify({ note })
+    });
+  },
+
   openDirectDm(targetUserId: string) {
     return request<{ dm: DmChannel }>('/dms/direct', {
       method: 'POST',

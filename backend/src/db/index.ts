@@ -293,6 +293,16 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_fav_gifs_user ON user_favorite_gifs(user_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS user_notes (
+    owner_id TEXT NOT NULL,
+    target_user_id TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, target_user_id),
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
 // Custom emojis & stickers tables
@@ -1248,4 +1258,25 @@ export function addUserFavoriteGif(
 
 export function removeUserFavoriteGif(userId: string, url: string): void {
   db.prepare('DELETE FROM user_favorite_gifs WHERE user_id = ? AND url = ?').run(userId, url);
+}
+
+export function getUserNote(ownerId: string, targetUserId: string): string {
+  const row = db
+    .prepare('SELECT note FROM user_notes WHERE owner_id = ? AND target_user_id = ?')
+    .get(ownerId, targetUserId) as { note: string } | undefined;
+  return row ? String(row.note) : '';
+}
+
+export function setUserNote(ownerId: string, targetUserId: string, note: string): string {
+  const clean = note.slice(0, 500);
+  if (clean.trim().length === 0) {
+    db.prepare('DELETE FROM user_notes WHERE owner_id = ? AND target_user_id = ?').run(ownerId, targetUserId);
+    return '';
+  }
+  db.prepare(`
+    INSERT INTO user_notes (owner_id, target_user_id, note, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(owner_id, target_user_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at
+  `).run(ownerId, targetUserId, clean, Date.now());
+  return clean;
 }

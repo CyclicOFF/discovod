@@ -1,0 +1,353 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Calendar, Check, MessageSquare, Pencil, Server, Shield, X } from 'lucide-react';
+import { api, resolveAssetUrl } from '../../lib/api';
+import { cn } from '../../lib/utils';
+import { useAppStore } from '../../store/useAppStore';
+import { StatusBadge } from '../common/StatusBadge';
+
+export function UserProfileModal() {
+  const {
+    profileModalUserId,
+    setProfileModalUserId,
+    users,
+    currentUser,
+    servers,
+    activeServerId,
+    setActiveServer,
+    upsertDm,
+    setActiveDm,
+    setSettingsOpen
+  } = useAppStore();
+
+  const [tab, setTab] = useState<'about' | 'servers'>('about');
+  const [note, setNote] = useState('');
+  const [noteLoading, setNoteLoading] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
+  const [openingDm, setOpeningDm] = useState(false);
+  const savedNoteRef = useRef('');
+
+  const isSelf = Boolean(profileModalUserId && currentUser?.id === profileModalUserId);
+  const user = isSelf
+    ? currentUser
+    : users.find((u) => u.id === profileModalUserId) || null;
+
+  useEffect(() => {
+    if (!profileModalUserId) return;
+    setTab('about');
+    setNoteSaved(false);
+    setNoteLoading(true);
+    api
+      .getUserNote(profileModalUserId)
+      .then((res) => {
+        setNote(res.note || '');
+        savedNoteRef.current = res.note || '';
+      })
+      .catch(() => {
+        setNote('');
+        savedNoteRef.current = '';
+      })
+      .finally(() => setNoteLoading(false));
+  }, [profileModalUserId]);
+
+  useEffect(() => {
+    if (!profileModalUserId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileModalUserId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [profileModalUserId, setProfileModalUserId]);
+
+  if (!profileModalUserId || !user) return null;
+
+  const displayName = user.displayName || user.username;
+  const avatarSrc = resolveAssetUrl(user.avatarUrl);
+  const bannerSrc = resolveAssetUrl(user.bannerUrl);
+  const bannerColor = user.bannerColor || '#5865F2';
+
+  const mutualServers = servers.filter((s) => s.members.some((m) => m.userId === user.id));
+  const activeServer = activeServerId && activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
+  const serverMember = activeServer?.members.find((m) => m.userId === user.id);
+  const memberRoles = serverMember && activeServer
+    ? [...activeServer.roles]
+        .filter((r) => serverMember.roleIds.includes(r.id))
+        .sort((a, b) => b.position - a.position)
+    : [];
+
+  const registeredDate = user.createdAt
+    ? new Date(user.createdAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
+    : 'Неизвестно';
+  const joinedServerDate = serverMember?.joinedAt
+    ? new Date(serverMember.joinedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
+    : null;
+
+  const saveNoteIfChanged = async () => {
+    if (note === savedNoteRef.current) return;
+    try {
+      const res = await api.setUserNote(user.id, note);
+      savedNoteRef.current = res.note;
+      setNote(res.note);
+      setNoteSaved(true);
+      setTimeout(() => setNoteSaved(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleOpenDm = async () => {
+    if (isSelf || openingDm) return;
+    setOpeningDm(true);
+    try {
+      const { dm } = await api.openDirectDm(user.id);
+      upsertDm(dm);
+      setActiveDm(dm.id);
+      setProfileModalUserId(null);
+    } catch (err) {
+      console.error('Failed to open DM:', err);
+    } finally {
+      setOpeningDm(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[275] flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4 animate-backdrop-in"
+      onClick={() => setProfileModalUserId(null)}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[600px] bg-[#111216] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-white/[0.08] flex flex-col max-h-[88vh] animate-modal-in"
+      >
+        {/* Tall Banner */}
+        <div className="h-[140px] relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
+          {bannerSrc && <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />}
+          <button
+            type="button"
+            onClick={() => setProfileModalUserId(null)}
+            className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+            title="Закрыть"
+          >
+            <X className="w-4 h-4" />
+          </button>
+
+          {/* Avatar */}
+          <div className="absolute -bottom-14 left-6 w-[112px] h-[112px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-4xl font-bold text-white shadow-lg">
+            {avatarSrc ? (
+              <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover rounded-full" />
+            ) : (
+              displayName.charAt(0).toUpperCase()
+            )}
+            <StatusBadge
+              status={user.status || 'online'}
+              size={28}
+              cutoutColor="#111216"
+              className="absolute bottom-0 right-0"
+            />
+          </div>
+        </div>
+
+        {/* Action button row */}
+        <div className="px-6 pt-3 pb-2 flex justify-end flex-shrink-0">
+          {isSelf ? (
+            <button
+              type="button"
+              onClick={() => {
+                setProfileModalUserId(null);
+                setSettingsOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium cursor-pointer transition-colors"
+            >
+              <Pencil className="w-4 h-4" />
+              Редактировать профиль
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={openingDm}
+              onClick={handleOpenDm}
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium cursor-pointer transition-colors"
+            >
+              <MessageSquare className="w-4 h-4" />
+              Написать сообщение
+            </button>
+          )}
+        </div>
+
+        {/* Identity */}
+        <div className="px-6 pt-3 pb-3 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-2xl font-bold text-white leading-tight">{displayName}</h2>
+            {user.isAdmin && (
+              <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded bg-discord-blue/30 text-[#99a5ff] font-bold">
+                <Shield className="w-3 h-3" />
+                Админ
+              </span>
+            )}
+          </div>
+          <div className="text-sm text-discord-gray-300 flex items-center gap-1.5 mt-0.5">
+            <span>@{user.username}</span>
+            {user.pronouns && (
+              <>
+                <span className="text-discord-gray-500">•</span>
+                <span className="text-discord-gray-400">{user.pronouns}</span>
+              </>
+            )}
+          </div>
+          {user.customStatus && (
+            <div className="mt-2.5 inline-block text-sm text-gray-200 bg-[#1e1f22] px-3 py-1.5 rounded-md border border-[#2b2d31]">
+              {user.customStatus}
+            </div>
+          )}
+        </div>
+
+        {/* Tabs */}
+        <div className="px-6 border-b border-white/[0.08] flex gap-6 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('about')}
+            className={cn(
+              'pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer',
+              tab === 'about' ? 'border-white text-white' : 'border-transparent text-discord-gray-400 hover:text-gray-200'
+            )}
+          >
+            Обо мне
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('servers')}
+            className={cn(
+              'pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5',
+              tab === 'servers' ? 'border-white text-white' : 'border-transparent text-discord-gray-400 hover:text-gray-200'
+            )}
+          >
+            <span>Общие серверы</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-white/[0.08] text-[11px] tabular-nums">
+              {mutualServers.length}
+            </span>
+          </button>
+        </div>
+
+        {/* Tab body */}
+        <div className="p-6 overflow-y-auto flex-1 bg-[#18191c]">
+          {tab === 'about' ? (
+            <div className="flex flex-col gap-4">
+              {user.bio && (
+                <div>
+                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Обо мне</div>
+                  <div className="text-sm text-gray-200 whitespace-pre-wrap leading-relaxed">{user.bio}</div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="bg-[#111216] border border-white/[0.06] rounded-lg p-3">
+                  <div className="text-[11px] font-bold uppercase text-discord-gray-400 mb-1 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5" />
+                    Участник Дисковода с
+                  </div>
+                  <div className="text-sm text-gray-100 font-medium">{registeredDate}</div>
+                </div>
+                {joinedServerDate && (
+                  <div className="bg-[#111216] border border-white/[0.06] rounded-lg p-3">
+                    <div className="text-[11px] font-bold uppercase text-discord-gray-400 mb-1 flex items-center gap-1.5">
+                      <Server className="w-3.5 h-3.5" />
+                      Участник сервера с
+                    </div>
+                    <div className="text-sm text-gray-100 font-medium">{joinedServerDate}</div>
+                  </div>
+                )}
+              </div>
+
+              {memberRoles.length > 0 && (
+                <div>
+                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                    Роли на сервере {activeServer?.name}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {memberRoles.map((r) => (
+                      <span
+                        key={r.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#2b2d31] text-xs font-medium text-gray-100"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: r.color }} />
+                        {r.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-bold uppercase text-discord-gray-400">
+                    Заметка (видна только вам)
+                  </span>
+                  {noteSaved && (
+                    <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                      <Check className="w-3 h-3" />
+                      Сохранено
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  disabled={noteLoading}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  onBlur={saveNoteIfChanged}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder={noteLoading ? 'Загрузка...' : 'Нажмите, чтобы добавить заметку о пользователе...'}
+                  className="w-full bg-[#111216] border border-white/[0.06] focus:border-discord-blue rounded-lg p-3 text-sm text-gray-100 placeholder-[#6d6f78] outline-none resize-none transition-colors"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {mutualServers.length === 0 ? (
+                <div className="text-sm text-discord-gray-400 text-center py-8">
+                  Нет общих серверов.
+                </div>
+              ) : (
+                mutualServers.map((s) => {
+                  const iconSrc = resolveAssetUrl(s.iconUrl);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveServer(s.id);
+                        setProfileModalUserId(null);
+                      }}
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-[#111216] hover:bg-[#2b2d31] border border-white/[0.06] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-[12px] bg-discord-blue flex items-center justify-center text-white font-bold overflow-hidden flex-shrink-0">
+                          {iconSrc ? (
+                            <img src={iconSrc} alt={s.name} className="w-full h-full object-cover" />
+                          ) : (
+                            s.name.slice(0, 2).toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-white truncate">{s.name}</div>
+                          <div className="text-xs text-discord-gray-400">{s.members.length} участн.</div>
+                        </div>
+                      </div>
+                      <span className="text-xs text-discord-gray-400 flex-shrink-0">Перейти →</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}

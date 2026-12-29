@@ -4,7 +4,7 @@ import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
-import { addBookmark, db, getUserBookmarkedIds, getUserBookmarks, removeBookmark } from '../db/index.js';
+import { addBookmark, db, getUserBookmarkedIds, getUserBookmarks, getUserNote, removeBookmark, setUserNote } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { UserRow, UserStatus } from '../types.js';
 import { toPublicUser } from '../utils/auth.js';
@@ -255,6 +255,29 @@ export function createUsersRouter(gateway: GatewayController): Router {
   router.delete('/me/bookmarks/:messageId', (req, res) => {
     removeBookmark(req.user!.id, String(req.params.messageId));
     res.json({ ok: true });
+  });
+
+  // Private user notes
+  router.get('/:userId/note', (req, res) => {
+    const targetUserId = String(req.params.userId);
+    const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(targetUserId) as { id: string } | undefined;
+    if (!exists) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    res.json({ note: getUserNote(req.user!.id, targetUserId) });
+  });
+
+  router.put('/:userId/note', (req, res) => {
+    const targetUserId = String(req.params.userId);
+    const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(targetUserId) as { id: string } | undefined;
+    if (!exists) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    const note = typeof req.body?.note === 'string' ? req.body.note : '';
+    const saved = setUserNote(req.user!.id, targetUserId, note);
+    res.json({ note: saved });
   });
 
   return router;

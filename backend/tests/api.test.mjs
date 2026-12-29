@@ -964,4 +964,47 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const delFavBody = await delFavRes.json();
     assert.equal(delFavBody.favorites.length, 0);
   });
+
+  test('Stage 19: Private user notes are stored per owner and isolated in SQLite', async () => {
+    const putRes = await fetch(`${baseUrl}/api/users/${secondUser.id}/note`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ note: 'Лучший тиммейт' })
+    });
+    assert.equal(putRes.status, 200);
+    const putBody = await putRes.json();
+    assert.equal(putBody.note, 'Лучший тиммейт');
+
+    const getAdminRes = await fetch(`${baseUrl}/api/users/${secondUser.id}/note`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(getAdminRes.status, 200);
+    const getAdminBody = await getAdminRes.json();
+    assert.equal(getAdminBody.note, 'Лучший тиммейт');
+
+    const getOtherRes = await fetch(`${baseUrl}/api/users/${secondUser.id}/note`, {
+      headers: { Authorization: `Bearer ${secondToken}` }
+    });
+    assert.equal(getOtherRes.status, 200);
+    const getOtherBody = await getOtherRes.json();
+    assert.equal(getOtherBody.note, '');
+
+    const clearRes = await fetch(`${baseUrl}/api/users/${secondUser.id}/note`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ note: '' })
+    });
+    assert.equal(clearRes.status, 200);
+    const getClearedRes = await fetch(`${baseUrl}/api/users/${secondUser.id}/note`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const getClearedBody = await getClearedRes.json();
+    assert.equal(getClearedBody.note, '');
+  });
 });

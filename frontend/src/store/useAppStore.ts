@@ -295,6 +295,8 @@ interface AppState {
 
   userPopout: { rect: DOMRect; member: any; position?: 'right' | 'left' | 'top'; isSelf?: boolean } | null;
   setUserPopout: (popout: { rect: DOMRect; member: any; position?: 'right' | 'left' | 'top'; isSelf?: boolean } | null) => void;
+  profileModalUserId: string | null;
+  setProfileModalUserId: (userId: string | null) => void;
 
   isMuted: boolean;
   isDeafened: boolean;
@@ -432,6 +434,7 @@ export const useAppStore = create<AppState>((set) => ({
       isCreateServerOpen: false,
       serverSettings: null,
       userPopout: null,
+      profileModalUserId: null,
       voiceChatChannelId: null,
       watchedStreamUserId: null,
       unreadDividerAt: {},
@@ -662,6 +665,8 @@ export const useAppStore = create<AppState>((set) => ({
 
   userPopout: null,
   setUserPopout: (popout) => set({ userPopout: popout }),
+  profileModalUserId: null,
+  setProfileModalUserId: (userId) => set({ profileModalUserId: userId }),
 
   isMuted: false,
   isDeafened: false,

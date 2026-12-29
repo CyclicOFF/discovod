@@ -4,6 +4,7 @@ import { ChannelsSidebar } from './components/layout/ChannelsSidebar';
 import { ChatArea } from './components/layout/ChatArea';
 import { MembersSidebar } from './components/layout/MembersSidebar';
 import { UserSettingsModal } from './components/modals/UserSettingsModal';
+import { UserProfileModal } from './components/modals/UserProfileModal';
 import { UserProfilePopout } from './components/modals/UserProfilePopout';
 import { CreateServerModal } from './components/modals/CreateServerModal';
 import { ServerSettingsModal } from './components/modals/ServerSettingsModal';
@@ -106,6 +107,7 @@ function App() {
       {/* Modals and Overlays */}
       <UserSettingsModal />
       <UserProfilePopout />
+      <UserProfileModal />
       <CreateServerModal />
       <ServerSettingsModal />
       <QuickSwitcherModal />
