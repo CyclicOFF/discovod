@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   BellOff,
@@ -31,6 +32,7 @@ import { voiceManager } from '../../lib/webrtc';
 import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
+import { StyledDisplayName } from '../common/StyledDisplayName';
 import { SoundboardPopover } from '../voice/SoundboardPopover';
 
 export function ChannelsSidebar() {
@@ -51,6 +53,7 @@ export function ChannelsSidebar() {
     setServerSettings,
     setUserPopout,
     setProfileModalUserId,
+    setQuickSwitcherOpen,
     voiceStates,
     speakingUserIds,
     userVolumes,
@@ -148,6 +151,13 @@ export function ChannelsSidebar() {
       }
     };
 
+    const voiceUserIds = new Set<string>();
+    for (const participants of Object.values(voiceStates)) {
+      for (const vp of participants) {
+        voiceUserIds.add(vp.userId);
+      }
+    }
+
     const getDmOtherMember = (dm: DmChannel) => {
       if (dm.type !== 'direct') return undefined;
       const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
@@ -158,7 +168,10 @@ export function ChannelsSidebar() {
           displayName: fromUsers.displayName,
           avatarUrl: fromUsers.avatarUrl,
           status: fromUsers.status,
-          customStatus: fromUsers.customStatus
+          customStatus: fromUsers.customStatus,
+          nameEffect: fromUsers.nameEffect,
+          nameColorPrimary: fromUsers.nameColorPrimary,
+          nameColorSecondary: fromUsers.nameColorSecondary
         };
       }
       const fromDm = dm.members?.find((m) => m.id !== currentUser?.id);
@@ -168,7 +181,10 @@ export function ChannelsSidebar() {
           displayName: fromDm.displayName,
           avatarUrl: fromDm.avatarUrl,
           status: 'offline' as const,
-          customStatus: ''
+          customStatus: '',
+          nameEffect: null,
+          nameColorPrimary: null,
+          nameColorSecondary: null
         };
       }
       return undefined;
@@ -188,21 +204,31 @@ export function ChannelsSidebar() {
 
     return (
       <div className="w-[240px] bg-discord-gray-700 border-r border-white/[0.04] flex flex-col flex-shrink-0">
-        <div className="h-12 border-b border-white/[0.06] flex items-center px-3 flex-shrink-0">
+        <div className="h-12 border-b border-white/[0.06] flex items-center px-2.5 flex-shrink-0">
           <button
             type="button"
-            onClick={() => setActiveDm(null)}
-            className={cn(
-              'w-full flex items-center gap-2.5 px-2 py-1.5 rounded text-sm font-medium cursor-pointer transition-colors',
-              !activeDmId ? 'bg-discord-gray-500/60 text-white' : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200'
-            )}
+            onClick={() => setQuickSwitcherOpen(true)}
+            className="w-full h-7 px-2.5 rounded-[4px] bg-[var(--bg-tertiary)] hover:bg-black/40 text-left text-[13px] text-[var(--text-muted)] hover:text-gray-200 transition-colors cursor-pointer truncate"
           >
-            <Users className="w-4 h-4" />
-            Пользователи
+            Найти или начать беседу
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 scrollbar-thin">
+          <button
+            type="button"
+            onClick={() => setActiveDm(null)}
+            className={cn(
+              'w-full flex items-center gap-3 px-2.5 py-2 rounded-md text-[15px] font-medium cursor-pointer transition-colors mb-2',
+              !activeDmId
+                ? 'bg-[var(--bg-modifier-selected)] text-white'
+                : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
+            )}
+          >
+            <Users className="w-5 h-5" />
+            <span>Пользователи</span>
+          </button>
+
           <div className="flex items-center justify-between px-2 pt-2 pb-1">
             <span className="text-[11px] font-bold uppercase text-discord-gray-400 tracking-wider">
               Личные сообщения
@@ -235,6 +261,8 @@ export function ChannelsSidebar() {
                 !isCurrent &&
                 msgs.some((m) => (m.createdAt || 0) > lastRead && (!m.authorId || m.authorId !== currentUser?.id));
               const title = getDmTitle(dm);
+              const isOtherInVoice = Boolean(dm.type === 'direct' && other?.id && voiceUserIds.has(other.id));
+              const isOtherOnline = Boolean(other && other.status !== 'offline' && other.status !== 'invisible');
 
               return (
                 <div
@@ -283,10 +311,26 @@ export function ChannelsSidebar() {
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm truncate leading-tight">{title}</div>
+                    <div className="text-sm truncate leading-tight">
+                      {dm.type === 'direct' && isOtherOnline ? (
+                        <StyledDisplayName
+                          name={title}
+                          effect={other?.nameEffect}
+                          primaryColor={other?.nameColorPrimary}
+                          secondaryColor={other?.nameColorSecondary}
+                        />
+                      ) : (
+                        title
+                      )}
+                    </div>
                     {dm.type === 'group' ? (
                       <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
                         {dm.memberIds.length} участн.
+                      </div>
+                    ) : isOtherInVoice ? (
+                      <div className="text-[11px] text-emerald-400 flex items-center gap-1 truncate leading-tight">
+                        <Volume2 className="w-3 h-3 flex-shrink-0" />
+                        <span className="truncate">В голосовом чате</span>
                       </div>
                     ) : other?.customStatus ? (
                       <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
@@ -300,63 +344,65 @@ export function ChannelsSidebar() {
           )}
         </div>
 
-        {dmCtx && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ left: dmCtx.x, top: dmCtx.y }}
-            className="fixed z-[260] w-[200px] bg-[var(--bg-floating)] rounded-md shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setUserPopout({ rect: dmCtx.rect, member: dmCtx.otherUser, position: 'right' });
-                setDmCtx(null);
-              }}
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+        {dmCtx &&
+          createPortal(
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ left: dmCtx.x, top: dmCtx.y }}
+              className="fixed z-[280] w-[200px] bg-[var(--bg-floating)] rounded-md shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
             >
-              <UserIcon className="w-4 h-4" />
-              Профиль
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (dmCtx.otherUser.id) {
-                  setProfileModalUserId(dmCtx.otherUser.id, 'about');
-                }
-                setDmCtx(null);
-              }}
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
-            >
-              <Users className="w-4 h-4" />
-              Полный профиль
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                voiceManager.joinChannel(dmCtx.dm.id);
-                setDmCtx(null);
-              }}
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-emerald-600 hover:text-white text-left cursor-pointer"
-            >
-              <PhoneCall className="w-4 h-4" />
-              Позвонить
-            </button>
-            <div className="my-0.5 border-b border-[var(--border-subtle)]" />
-            <button
-              type="button"
-              onClick={() => {
-                if (dmCtx.otherUser.id) {
-                  navigator.clipboard.writeText(dmCtx.otherUser.id).catch(() => {});
-                }
-                setDmCtx(null);
-              }}
-              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
-            >
-              <Copy className="w-4 h-4" />
-              Копировать ID
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => {
+                  setUserPopout({ rect: dmCtx.rect, member: dmCtx.otherUser, position: 'right' });
+                  setDmCtx(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <UserIcon className="w-4 h-4" />
+                Профиль
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (dmCtx.otherUser.id) {
+                    setProfileModalUserId(dmCtx.otherUser.id, 'about');
+                  }
+                  setDmCtx(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <Users className="w-4 h-4" />
+                Полный профиль
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  voiceManager.joinChannel(dmCtx.dm.id);
+                  setDmCtx(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-emerald-600 hover:text-white text-left cursor-pointer"
+              >
+                <PhoneCall className="w-4 h-4" />
+                Позвонить
+              </button>
+              <div className="my-0.5 border-b border-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  if (dmCtx.otherUser.id) {
+                    navigator.clipboard.writeText(dmCtx.otherUser.id).catch(() => {});
+                  }
+                  setDmCtx(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <Copy className="w-4 h-4" />
+                Копировать ID
+              </button>
+            </div>,
+            document.body
+          )}
 
         {/* Create Group DM Modal */}
         {createGroupOpen && (
@@ -1202,29 +1248,31 @@ export function ChannelsSidebar() {
       )}
 
       {/* Voice user volume context menu */}
-      {voiceCtx && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{
-            left: Math.max(8, Math.min(voiceCtx.x, window.innerWidth - 220)),
-            top: Math.max(8, Math.min(voiceCtx.y, window.innerHeight - 108))
-          }}
-          className="fixed z-[260] w-[210px] bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/[0.08] p-3 animate-popout-in"
-        >
-          <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2 flex justify-between">
-            <span>Громкость</span>
-            <span className="text-white">{userVolumes[voiceCtx.userId] ?? 100}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={200}
-            value={userVolumes[voiceCtx.userId] ?? 100}
-            onChange={(e) => voiceManager.updatePeerVolume(voiceCtx.userId, Number(e.target.value))}
-            className="w-full accent-discord-blue cursor-pointer"
-          />
-        </div>
-      )}
+      {voiceCtx &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: Math.max(8, Math.min(voiceCtx.x, window.innerWidth - 220)),
+              top: Math.max(8, Math.min(voiceCtx.y, window.innerHeight - 108))
+            }}
+            className="fixed z-[280] w-[210px] bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/[0.08] p-3 animate-popout-in"
+          >
+            <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2 flex justify-between">
+              <span>Громкость</span>
+              <span className="text-white">{userVolumes[voiceCtx.userId] ?? 100}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={200}
+              value={userVolumes[voiceCtx.userId] ?? 100}
+              onChange={(e) => voiceManager.updatePeerVolume(voiceCtx.userId, Number(e.target.value))}
+              className="w-full accent-discord-blue cursor-pointer"
+            />
+          </div>,
+          document.body
+        )}
 
       <UserPanel />
     </div>
