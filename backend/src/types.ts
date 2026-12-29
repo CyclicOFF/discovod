@@ -1,4 +1,5 @@
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
+export type NameEffect = 'solid' | 'gradient' | 'neon' | 'toon' | 'pop' | 'gummy' | 'prism';
 
 export type Permission =
   | 'ADMINISTRATOR'
@@ -32,6 +33,9 @@ export interface UserRow {
   profile_theme_accent?: string | null;
   profile_tag_emoji?: string | null;
   profile_tag_text?: string | null;
+  name_effect?: NameEffect | null;
+  name_color_primary?: string | null;
+  name_color_secondary?: string | null;
 }
 
 export interface UserPublic {
@@ -55,6 +59,9 @@ export interface UserPublic {
   profileThemeAccent?: string | null;
   profileTagEmoji?: string | null;
   profileTagText?: string | null;
+  nameEffect?: NameEffect | null;
+  nameColorPrimary?: string | null;
+  nameColorSecondary?: string | null;
 }
 
 export interface UserSessionRow {

@@ -10,6 +10,7 @@ import type { Message } from '../../store/useAppStore';
 import { MarkdownContent } from './MarkdownContent';
 import { EmojiPicker } from './EmojiPicker';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
+import { StyledDisplayName } from '../common/StyledDisplayName';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
@@ -499,13 +500,15 @@ export function MessageItem({
             <div className="flex-1 min-w-0 pb-1 -ml-1">
               {showHeader && (
                 <div className="flex items-baseline gap-2 mb-0.5">
-                  <span
+                  <StyledDisplayName
+                    name={displayName}
+                    effect={liveUser?.nameEffect}
+                    primaryColor={liveUser?.nameColorPrimary}
+                    secondaryColor={liveUser?.nameColorSecondary}
+                    fallbackColor={nameColor}
                     onClick={openPopout}
                     className="font-medium hover:underline cursor-pointer"
-                    style={{ color: nameColor }}
-                  >
-                    {displayName}
-                  </span>
+                  />
                   <span className="text-[12px] text-[var(--text-muted)] font-medium">{message.timestamp}</span>
                   {message.pinned && (
                     <span className="inline-flex items-center gap-0.5 text-[10px] text-[#f0b232]">

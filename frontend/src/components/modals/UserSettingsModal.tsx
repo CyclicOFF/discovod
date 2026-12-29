@@ -16,10 +16,16 @@ import {
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
-import type { BackupFileInfo, InviteCode, UserSession } from '../../lib/api';
+import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
 import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
+import {
+  HexColorInput,
+  NAME_COLOR_PRESETS,
+  NAME_EFFECT_OPTIONS,
+  StyledDisplayName
+} from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
 import { VoiceSettingsTab } from './VoiceSettingsTab';
 
@@ -98,6 +104,9 @@ export function UserSettingsModal() {
   const [profileTagText, setProfileTagText] = useState('');
   const [profileThemePrimary, setProfileThemePrimary] = useState('');
   const [profileThemeAccent, setProfileThemeAccent] = useState('');
+  const [profileNameEffect, setProfileNameEffect] = useState<NameEffect | ''>('');
+  const [profileNameColorPrimary, setProfileNameColorPrimary] = useState('#d6eef8');
+  const [profileNameColorSecondary, setProfileNameColorSecondary] = useState('#3d4578');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -117,6 +126,9 @@ export function UserSettingsModal() {
     setProfileTagText(currentUser.profileTagText || '');
     setProfileThemePrimary(currentUser.profileThemePrimary || '');
     setProfileThemeAccent(currentUser.profileThemeAccent || '');
+    setProfileNameEffect(currentUser.nameEffect || '');
+    setProfileNameColorPrimary(currentUser.nameColorPrimary || '#d6eef8');
+    setProfileNameColorSecondary(currentUser.nameColorSecondary || '#3d4578');
   }, [currentUser]);
 
   useEffect(() => {
@@ -139,7 +151,11 @@ export function UserSettingsModal() {
         profileTagEmoji !== (currentUser.profileTagEmoji || '') ||
         profileTagText !== (currentUser.profileTagText || '') ||
         profileThemePrimary.toLowerCase() !== (currentUser.profileThemePrimary || '').toLowerCase() ||
-        profileThemeAccent.toLowerCase() !== (currentUser.profileThemeAccent || '').toLowerCase())
+        profileThemeAccent.toLowerCase() !== (currentUser.profileThemeAccent || '').toLowerCase() ||
+        profileNameEffect !== (currentUser.nameEffect || '') ||
+        (Boolean(profileNameEffect) &&
+          (profileNameColorPrimary.toLowerCase() !== (currentUser.nameColorPrimary || '#d6eef8').toLowerCase() ||
+            profileNameColorSecondary.toLowerCase() !== (currentUser.nameColorSecondary || '#3d4578').toLowerCase())))
   );
 
   const loadInvites = useCallback(async () => {
@@ -282,7 +298,10 @@ export function UserSettingsModal() {
         profileTagEmoji: profileTagEmoji.trim() || null,
         profileTagText: profileTagText.trim() || null,
         profileThemePrimary: profileThemePrimary.trim() || null,
-        profileThemeAccent: profileThemeAccent.trim() || null
+        profileThemeAccent: profileThemeAccent.trim() || null,
+        nameEffect: profileNameEffect || null,
+        nameColorPrimary: profileNameEffect ? profileNameColorPrimary : null,
+        nameColorSecondary: profileNameEffect ? profileNameColorSecondary : null
       });
       setCurrentUser(user);
       setProfileFeedback({ type: 'ok', text: 'Профиль сохранён!' });
@@ -1154,12 +1173,10 @@ export function UserSettingsModal() {
                           title={color}
                         />
                       ))}
-                      <input
-                        type="color"
+                      <HexColorInput
                         value={profileBannerColor}
-                        onChange={(e) => setProfileBannerColor(e.target.value)}
-                        className="w-8 h-8 rounded cursor-pointer bg-transparent border-0 p-0"
-                        title="Свой цвет"
+                        onChange={setProfileBannerColor}
+                        title="Свой цвет баннера"
                       />
                     </div>
                     <div className="flex items-center gap-2">
@@ -1251,25 +1268,31 @@ export function UserSettingsModal() {
                       )}
                     </div>
                     <div className="flex items-center gap-3 flex-wrap mb-3">
-                      <label className="flex items-center gap-2 bg-[#1e1f22] px-3 py-1.5 rounded border border-discord-gray-900/50 text-xs text-gray-200 cursor-pointer">
-                        <span>Основной</span>
-                        <input
-                          type="color"
-                          value={profileThemePrimary || '#4f46e5'}
-                          onChange={(e) => setProfileThemePrimary(e.target.value)}
-                          className="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0"
-                        />
-                      </label>
-                      <label className="flex items-center gap-2 bg-[#1e1f22] px-3 py-1.5 rounded border border-discord-gray-900/50 text-xs text-gray-200 cursor-pointer">
-                        <span>Акцент</span>
-                        <input
-                          type="color"
-                          value={profileThemeAccent || '#7c3aed'}
-                          onChange={(e) => setProfileThemeAccent(e.target.value)}
-                          className="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0"
-                        />
-                      </label>
+                      <HexColorInput
+                        label="Основной"
+                        value={profileThemePrimary || '#4f46e5'}
+                        onChange={(hex) => {
+                          setProfileThemePrimary(hex);
+                          if (!profileThemeAccent) setProfileThemeAccent('#7c3aed');
+                        }}
+                      />
+                      <HexColorInput
+                        label="Акцент"
+                        value={profileThemeAccent || '#7c3aed'}
+                        onChange={(hex) => {
+                          setProfileThemeAccent(hex);
+                          if (!profileThemePrimary) setProfileThemePrimary('#4f46e5');
+                        }}
+                      />
                     </div>
+                    {(profileThemePrimary || profileThemeAccent) && (
+                      <div
+                        className="h-3 w-full rounded-full mb-3 border border-white/[0.08]"
+                        style={{
+                          background: `linear-gradient(90deg, ${profileThemePrimary || '#4f46e5'}, ${profileThemeAccent || profileThemePrimary || '#7c3aed'})`
+                        }}
+                      />
+                    )}
                     <div className="flex items-center gap-2 flex-wrap">
                       {NITRO_THEME_PRESETS.map((preset) => (
                         <button
@@ -1288,6 +1311,124 @@ export function UserSettingsModal() {
                           {preset.label}
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-xs font-bold text-discord-gray-400 uppercase">
+                        Стиль отображаемого имени
+                      </span>
+                      {profileNameEffect && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileNameEffect('')}
+                          className="text-xs text-discord-gray-400 hover:text-white hover:underline cursor-pointer"
+                        >
+                          Сбросить
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="text-xs font-semibold text-gray-200 mb-2">Выбор эффекта</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+                      {NAME_EFFECT_OPTIONS.map((opt) => {
+                        const active = profileNameEffect === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setProfileNameEffect(opt.id)}
+                            className={cn(
+                              'h-14 px-2.5 rounded-lg bg-[#111216] border flex items-center justify-center text-sm font-bold transition-all cursor-pointer overflow-hidden',
+                              active
+                                ? 'border-discord-blue ring-1 ring-discord-blue bg-[#161822]'
+                                : 'border-white/[0.08] hover:border-white/25'
+                            )}
+                          >
+                            <StyledDisplayName
+                              name={opt.label}
+                              effect={opt.id}
+                              primaryColor={profileNameColorPrimary}
+                              secondaryColor={profileNameColorSecondary}
+                              className="truncate"
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="text-xs font-semibold text-gray-200 mb-2">Выбор цвета</div>
+                    <div className="flex items-center gap-2.5 flex-wrap mb-3">
+                      <div
+                        className="h-11 px-2.5 rounded-lg border border-white/[0.12] flex items-center gap-4"
+                        style={{
+                          background: `linear-gradient(90deg, ${profileNameColorPrimary}, ${profileNameColorSecondary})`
+                        }}
+                      >
+                        <input
+                          type="color"
+                          value={profileNameColorPrimary}
+                          onChange={(e) => {
+                            setProfileNameColorPrimary(e.target.value.toLowerCase());
+                            if (!profileNameEffect) setProfileNameEffect('gradient');
+                          }}
+                          title="Цвет 1"
+                          className="w-7 h-7 rounded-md cursor-pointer border-2 border-white/90 bg-transparent p-0"
+                        />
+                        <input
+                          type="color"
+                          value={profileNameColorSecondary}
+                          onChange={(e) => {
+                            setProfileNameColorSecondary(e.target.value.toLowerCase());
+                            if (!profileNameEffect) setProfileNameEffect('gradient');
+                          }}
+                          title="Цвет 2"
+                          className="w-7 h-7 rounded-md cursor-pointer border-2 border-white/90 bg-transparent p-0"
+                        />
+                      </div>
+
+                      {NAME_COLOR_PRESETS.map(([c1, c2]) => {
+                        const selected =
+                          profileNameColorPrimary.toLowerCase() === c1.toLowerCase() &&
+                          profileNameColorSecondary.toLowerCase() === c2.toLowerCase();
+                        return (
+                          <button
+                            key={`${c1}-${c2}`}
+                            type="button"
+                            onClick={() => {
+                              setProfileNameColorPrimary(c1);
+                              setProfileNameColorSecondary(c2);
+                              if (!profileNameEffect) setProfileNameEffect('gradient');
+                            }}
+                            title={`${c1} → ${c2}`}
+                            className={cn(
+                              'w-11 h-11 rounded-lg border-2 cursor-pointer transition-transform hover:scale-105',
+                              selected ? 'border-white' : 'border-white/[0.08]'
+                            )}
+                            style={{ background: `linear-gradient(135deg, ${c1}, ${c2})` }}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <HexColorInput
+                        label="Цвет 1"
+                        value={profileNameColorPrimary}
+                        onChange={(hex) => {
+                          setProfileNameColorPrimary(hex);
+                          if (!profileNameEffect) setProfileNameEffect('gradient');
+                        }}
+                      />
+                      <HexColorInput
+                        label="Цвет 2"
+                        value={profileNameColorSecondary}
+                        onChange={(hex) => {
+                          setProfileNameColorSecondary(hex);
+                          if (!profileNameEffect) setProfileNameEffect('gradient');
+                        }}
+                      />
                     </div>
                   </div>
 
@@ -1345,7 +1486,14 @@ export function UserSettingsModal() {
                           )}
                         </div>
                         <div className="px-4 pt-12">
-                          <div className="font-bold text-white text-xl leading-tight">{previewName}</div>
+                          <div className="font-bold text-white text-xl leading-tight">
+                            <StyledDisplayName
+                              name={previewName}
+                              effect={profileNameEffect || null}
+                              primaryColor={profileNameColorPrimary}
+                              secondaryColor={profileNameColorSecondary}
+                            />
+                          </div>
                           <div className="text-xs text-gray-300 mb-2 flex items-center gap-1.5 flex-wrap mt-0.5">
                             <span>{username}</span>
                             {profilePronouns.trim() && <span>• {profilePronouns.trim()}</span>}

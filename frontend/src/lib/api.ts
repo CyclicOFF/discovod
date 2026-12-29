@@ -13,6 +13,7 @@ export function resolveAssetUrl(url?: string | null): string | undefined {
 }
 
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
+export type NameEffect = 'solid' | 'gradient' | 'neon' | 'toon' | 'pop' | 'gummy' | 'prism';
 
 export interface UserPublic {
   id: string;
@@ -35,6 +36,9 @@ export interface UserPublic {
   profileThemeAccent?: string | null;
   profileTagEmoji?: string | null;
   profileTagText?: string | null;
+  nameEffect?: NameEffect | null;
+  nameColorPrimary?: string | null;
+  nameColorSecondary?: string | null;
 }
 
 export interface UserSession {
@@ -475,6 +479,9 @@ export const api = {
       profileThemeAccent: string | null;
       profileTagEmoji: string | null;
       profileTagText: string | null;
+      nameEffect: NameEffect | null;
+      nameColorPrimary: string | null;
+      nameColorSecondary: string | null;
     }>
   ) {
     return request<{ user: UserPublic }>('/users/me', {

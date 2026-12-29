@@ -20,6 +20,7 @@ import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { MarkdownContent } from '../chat/MarkdownContent';
 import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
+import { StyledDisplayName } from '../common/StyledDisplayName';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 
 const STATUS_OPTIONS: Array<{ value: Exclude<UserStatus, 'offline'>; label: string; hint?: string }> = [
@@ -468,7 +469,14 @@ export function UserProfilePopout() {
       {/* Content */}
       <div className={cn('px-4 pb-4', showBubble ? 'pt-12' : 'pt-11')}>
         {/* Name + inline identity row (username, pronouns, tag, badges) */}
-        <div className="font-bold text-white text-[20px] leading-tight truncate">{displayName}</div>
+        <div className="font-bold text-white text-[20px] leading-tight truncate">
+          <StyledDisplayName
+            name={displayName}
+            effect={resolvedMember.nameEffect}
+            primaryColor={resolvedMember.nameColorPrimary}
+            secondaryColor={resolvedMember.nameColorSecondary}
+          />
+        </div>
         <div className="text-[13px] text-gray-300 flex items-center gap-1.5 flex-wrap mt-1">
           <span>{username}</span>
           {pronouns && (

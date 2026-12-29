@@ -24,6 +24,7 @@ const ALLOWED_IMAGE_MIME: Record<string, string> = {
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const ALLOWED_STATUSES: UserStatus[] = ['online', 'idle', 'dnd', 'invisible'];
+const ALLOWED_NAME_EFFECTS = new Set(['solid', 'gradient', 'neon', 'toon', 'pop', 'gummy', 'prism']);
 
 function safeRemoveUploadedFile(url: string | null | undefined) {
   if (!url || !url.startsWith('/uploads/')) return;
@@ -112,7 +113,10 @@ export function createUsersRouter(gateway: GatewayController): Router {
       profileThemePrimary,
       profileThemeAccent,
       profileTagEmoji,
-      profileTagText
+      profileTagText,
+      nameEffect,
+      nameColorPrimary,
+      nameColorSecondary
     } = req.body ?? {};
 
     const updates: string[] = [];
@@ -224,6 +228,46 @@ export function createUsersRouter(gateway: GatewayController): Router {
         const clean = typeof profileTagText === 'string' ? profileTagText.trim().slice(0, 4) : '';
         updates.push('profile_tag_text = ?');
         params.push(clean || null);
+      }
+    }
+
+    if (nameEffect !== undefined) {
+      if (nameEffect === null || nameEffect === '') {
+        updates.push('name_effect = NULL');
+      } else if (typeof nameEffect !== 'string' || !ALLOWED_NAME_EFFECTS.has(nameEffect)) {
+        res.status(400).json({ error: 'Недопустимый эффект имени' });
+        return;
+      } else {
+        updates.push('name_effect = ?');
+        params.push(nameEffect);
+      }
+    }
+
+    if (nameColorPrimary !== undefined) {
+      if (nameColorPrimary === null || nameColorPrimary === '') {
+        updates.push('name_color_primary = NULL');
+      } else {
+        const clean = typeof nameColorPrimary === 'string' ? nameColorPrimary.trim() : '';
+        if (!HEX_COLOR_REGEX.test(clean)) {
+          res.status(400).json({ error: 'Основной цвет имени должен быть в формате #RRGGBB' });
+          return;
+        }
+        updates.push('name_color_primary = ?');
+        params.push(clean);
+      }
+    }
+
+    if (nameColorSecondary !== undefined) {
+      if (nameColorSecondary === null || nameColorSecondary === '') {
+        updates.push('name_color_secondary = NULL');
+      } else {
+        const clean = typeof nameColorSecondary === 'string' ? nameColorSecondary.trim() : '';
+        if (!HEX_COLOR_REGEX.test(clean)) {
+          res.status(400).json({ error: 'Второй цвет имени должен быть в формате #RRGGBB' });
+          return;
+        }
+        updates.push('name_color_secondary = ?');
+        params.push(clean);
       }
     }
 

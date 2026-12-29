@@ -4,6 +4,7 @@ import { cn } from '../../lib/utils';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerRole, UserPublic } from '../../lib/api';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { StyledDisplayName } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
 
 interface MemberEntry {
@@ -48,8 +49,14 @@ function MemberRow({
       </div>
 
       <div className="flex-1 min-w-0">
-        <div className="font-medium truncate leading-tight text-[15px]" style={{ color: isOffline ? '#949ba4' : color }}>
-          {user.displayName}
+        <div className="font-medium truncate leading-tight text-[15px]">
+          <StyledDisplayName
+            name={user.displayName}
+            effect={isOffline ? null : user.nameEffect}
+            primaryColor={user.nameColorPrimary}
+            secondaryColor={user.nameColorSecondary}
+            fallbackColor={isOffline ? '#949ba4' : color}
+          />
         </div>
         {user.customStatus && (
           <div className="text-[11px] text-discord-gray-300 truncate leading-tight mt-0.5">

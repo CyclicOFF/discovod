@@ -5,6 +5,7 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
 import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
+import { StyledDisplayName } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
 
 export function UserProfileModal() {
@@ -188,7 +189,14 @@ export function UserProfileModal() {
         {/* Identity */}
         <div className="px-6 pt-3 pb-3 flex-shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-2xl font-bold text-white leading-tight">{displayName}</h2>
+            <h2 className="text-2xl font-bold text-white leading-tight">
+              <StyledDisplayName
+                name={displayName}
+                effect={user.nameEffect}
+                primaryColor={user.nameColorPrimary}
+                secondaryColor={user.nameColorSecondary}
+              />
+            </h2>
             <ProfileTagBadge emoji={user.profileTagEmoji} text={user.profileTagText} />
           </div>
           <div className="text-sm text-discord-gray-300 flex items-center gap-1.5 mt-0.5 flex-wrap">

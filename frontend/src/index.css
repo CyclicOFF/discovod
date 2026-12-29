@@ -190,12 +190,27 @@
   animation: tooltip-in 110ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes prism-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.name-effect-prism {
+  background-size: 200% auto;
+  animation: prism-shift 4s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-backdrop-in,
   .animate-modal-in,
   .animate-popout-in,
   .animate-message-in,
-  .animate-tooltip-in {
+  .animate-tooltip-in,
+  .name-effect-prism {
     animation: none !important;
   }
 

@@ -119,7 +119,10 @@ export function toPublicUser(row: UserRow): UserPublic {
     profileThemePrimary: row.profile_theme_primary || null,
     profileThemeAccent: row.profile_theme_accent || null,
     profileTagEmoji: row.profile_tag_emoji || null,
-    profileTagText: row.profile_tag_text || null
+    profileTagText: row.profile_tag_text || null,
+    nameEffect: (row.name_effect as UserPublic['nameEffect']) || null,
+    nameColorPrimary: row.name_color_primary || null,
+    nameColorSecondary: row.name_color_secondary || null
   };
 }
 

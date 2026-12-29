@@ -1039,4 +1039,73 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(okBody.user.profileTagEmoji, '💜');
     assert.equal(okBody.user.profileTagText, '<3');
   });
+
+  test('Display name effects and gradient colors persist, validate, and clear', async () => {
+    const badEffectRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ nameEffect: 'invalid_effect' })
+    });
+    assert.equal(badEffectRes.status, 400);
+
+    const badColorRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ nameColorPrimary: 'xyz' })
+    });
+    assert.equal(badColorRes.status, 400);
+
+    const okRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        profileThemePrimary: '#4f46e5',
+        profileThemeAccent: '#7c3aed',
+        nameEffect: 'gradient',
+        nameColorPrimary: '#38d39f',
+        nameColorSecondary: '#f5b873'
+      })
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = await okRes.json();
+    assert.equal(okBody.user.nameEffect, 'gradient');
+    assert.equal(okBody.user.nameColorPrimary, '#38d39f');
+    assert.equal(okBody.user.nameColorSecondary, '#f5b873');
+
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(meRes.status, 200);
+    const meBody = await meRes.json();
+    assert.equal(meBody.user.nameEffect, 'gradient');
+    assert.equal(meBody.user.nameColorPrimary, '#38d39f');
+    assert.equal(meBody.user.nameColorSecondary, '#f5b873');
+
+    const clearRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        nameEffect: null,
+        nameColorPrimary: null,
+        nameColorSecondary: null
+      })
+    });
+    assert.equal(clearRes.status, 200);
+    const clearBody = await clearRes.json();
+    assert.equal(clearBody.user.nameEffect, null);
+    assert.equal(clearBody.user.nameColorPrimary, null);
+    assert.equal(clearBody.user.nameColorSecondary, null);
+  });
 });

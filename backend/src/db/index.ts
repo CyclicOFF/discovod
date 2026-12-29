@@ -79,6 +79,15 @@ if (!userColSet.has('profile_tag_emoji')) {
 if (!userColSet.has('profile_tag_text')) {
   db.exec('ALTER TABLE users ADD COLUMN profile_tag_text TEXT;');
 }
+if (!userColSet.has('name_effect')) {
+  db.exec('ALTER TABLE users ADD COLUMN name_effect TEXT;');
+}
+if (!userColSet.has('name_color_primary')) {
+  db.exec('ALTER TABLE users ADD COLUMN name_color_primary TEXT;');
+}
+if (!userColSet.has('name_color_secondary')) {
+  db.exec('ALTER TABLE users ADD COLUMN name_color_secondary TEXT;');
+}
 
 // Active user sessions table
 db.exec(`

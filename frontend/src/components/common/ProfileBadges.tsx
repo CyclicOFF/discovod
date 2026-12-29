@@ -43,9 +43,9 @@ export function buildProfileThemeStyle(
   }
 
   const baseDark: [number, number, number] = [17, 18, 22];
-  const topColor = blendRgb(baseDark, pRgb, 0.34);
-  const bottomColor = blendRgb(baseDark, aRgb || pRgb, 0.24);
-  const borderColor = `rgba(${pRgb[0]}, ${pRgb[1]}, ${pRgb[2]}, 0.45)`;
+  const topColor = blendRgb(baseDark, pRgb, 0.52);
+  const bottomColor = blendRgb(baseDark, aRgb || pRgb, 0.36);
+  const borderColor = `rgba(${pRgb[0]}, ${pRgb[1]}, ${pRgb[2]}, 0.55)`;
 
   const btnSource = aRgb || pRgb;
   const btnBg = blendRgb([30, 31, 34], btnSource, 0.45);
