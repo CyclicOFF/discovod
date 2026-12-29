@@ -16,7 +16,13 @@ import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { socketClient } from './lib/socket';
 import { voiceManager } from './lib/webrtc';
-import { initDesktopBridge, type DesktopUpdateInfo } from './lib/desktop';
+import {
+  initDesktopBridge,
+  isTauri,
+  runStartupUpdateCheck,
+  type DesktopUpdateInfo,
+  type StartupUpdateProgress
+} from './lib/desktop';
 import { useAppStore } from './store/useAppStore';
 
 function App() {
@@ -36,6 +42,22 @@ function App() {
 
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [startupUpdate, setStartupUpdate] = useState<StartupUpdateProgress>(() =>
+    isTauri() ? { phase: 'checking' } : { phase: 'done' }
+  );
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    runStartupUpdateCheck((progress) => {
+      if (!cancelled) {
+        setStartupUpdate(progress);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     initAuth();
@@ -77,6 +99,47 @@ function App() {
     socketClient.disconnect();
   }, [token, currentUser?.id]);
 
+  if (startupUpdate.phase !== 'done') {
+    const pct = startupUpdate.progressPct;
+    const statusText =
+      startupUpdate.phase === 'checking'
+        ? 'Проверка обновлений...'
+        : startupUpdate.phase === 'downloading'
+          ? `Загрузка обновления v${startupUpdate.version}${typeof pct === 'number' ? ` (${pct}%)` : '...'}`
+          : `Установка обновления v${startupUpdate.version}...`;
+
+    return (
+      <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-[#1e1f22] text-gray-200 select-none">
+        <DesktopTitlebar />
+        <div className="flex-1 flex flex-col items-center justify-center px-6">
+          <div className="w-20 h-20 rounded-[24px] bg-discord-blue flex items-center justify-center text-white font-extrabold text-4xl mb-6 shadow-[0_12px_36px_rgba(88,101,242,0.4)] animate-pulse">
+            Д
+          </div>
+          <div className="text-base font-semibold text-white mb-3">{statusText}</div>
+          <div className="w-64 h-2 rounded-full bg-white/10 overflow-hidden mb-5">
+            {startupUpdate.phase === 'downloading' && typeof pct === 'number' ? (
+              <div
+                className="h-full bg-discord-blue transition-all duration-150 rounded-full"
+                style={{ width: `${Math.max(5, pct)}%` }}
+              />
+            ) : (
+              <div className="h-full w-1/2 bg-discord-blue rounded-full animate-pulse mx-auto" />
+            )}
+          </div>
+          {startupUpdate.phase === 'checking' && (
+            <button
+              type="button"
+              onClick={() => setStartupUpdate({ phase: 'done' })}
+              className="text-xs text-discord-gray-400 hover:text-white hover:underline cursor-pointer"
+            >
+              Пропустить
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   if (authLoading) {
     return (
       <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-200 select-none">
@@ -95,6 +158,33 @@ function App() {
     return (
       <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600">
         <DesktopTitlebar />
+        {desktopUpdate && (
+          <div className="bg-emerald-600/95 text-white px-4 py-1.5 text-xs font-medium flex items-center justify-center gap-3 flex-shrink-0 border-b border-white/10">
+            <span>Доступно обновление Дисковод Desktop v{desktopUpdate.version}</span>
+            <button
+              type="button"
+              disabled={installingUpdate}
+              onClick={async () => {
+                setInstallingUpdate(true);
+                try {
+                  await desktopUpdate.install();
+                } catch {
+                  setInstallingUpdate(false);
+                }
+              }}
+              className="px-2.5 py-0.5 rounded bg-white text-emerald-800 font-bold hover:bg-gray-100 disabled:opacity-60 cursor-pointer"
+            >
+              {installingUpdate ? 'Установка...' : 'Обновить и перезапустить'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDesktopUpdate(null)}
+              className="text-white/80 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         <div className="flex-1 min-h-0 flex">
           <AuthScreen />
         </div>

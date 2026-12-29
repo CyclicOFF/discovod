@@ -49,6 +49,95 @@ export interface DesktopUpdateInfo {
   install: () => Promise<void>;
 }
 
+export interface StartupUpdateProgress {
+  phase: 'checking' | 'downloading' | 'installing' | 'done';
+  version?: string;
+  progressPct?: number;
+}
+
+export async function runStartupUpdateCheck(
+  onProgress: (state: StartupUpdateProgress) => void
+): Promise<void> {
+  if (!isTauri()) {
+    onProgress({ phase: 'done' });
+    return;
+  }
+
+  onProgress({ phase: 'checking' });
+
+  try {
+    const { check } = await import('@tauri-apps/plugin-updater');
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
+    const update = await Promise.race([check(), timeoutPromise]);
+
+    if (!update) {
+      onProgress({ phase: 'done' });
+      return;
+    }
+
+    onProgress({ phase: 'downloading', version: update.version, progressPct: 0 });
+    let totalBytes = 0;
+    let downloadedBytes = 0;
+
+    await update.downloadAndInstall((event) => {
+      if (event.event === 'Started') {
+        totalBytes = event.data.contentLength || 0;
+        downloadedBytes = 0;
+      } else if (event.event === 'Progress') {
+        downloadedBytes += event.data.chunkLength;
+        const pct = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : undefined;
+        onProgress({ phase: 'downloading', version: update.version, progressPct: pct });
+      } else if (event.event === 'Finished') {
+        onProgress({ phase: 'installing', version: update.version, progressPct: 100 });
+      }
+    });
+
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
+  } catch {
+    onProgress({ phase: 'done' });
+  }
+}
+
+export async function getDesktopAppVersion(): Promise<string | null> {
+  if (!isTauri()) return null;
+  try {
+    const { getVersion } = await import('@tauri-apps/api/app');
+    return await getVersion();
+  } catch {
+    return null;
+  }
+}
+
+export async function checkForDesktopUpdateManual(): Promise<{
+  status: 'up-to-date' | 'available' | 'error';
+  version?: string;
+  install?: () => Promise<void>;
+  error?: string;
+}> {
+  if (!isTauri()) {
+    return { status: 'error', error: 'Доступно только в ПК-приложении' };
+  }
+  try {
+    const { check } = await import('@tauri-apps/plugin-updater');
+    const update = await check();
+    if (!update) {
+      return { status: 'up-to-date' };
+    }
+    return {
+      status: 'available',
+      version: update.version,
+      install: async () => {
+        await update.downloadAndInstall();
+        const { relaunch } = await import('@tauri-apps/plugin-process');
+        await relaunch();
+      }
+    };
+  } catch (err: any) {
+    return { status: 'error', error: err?.message || 'Не удалось проверить обновления' };
+  }
+}
+
 export function initDesktopBridge(
   onUpdateAvailable?: (info: DesktopUpdateInfo) => void
 ): () => void {
@@ -235,7 +324,7 @@ export function initDesktopBridge(
     }
 
     if (onUpdateAvailable) {
-      updateTimer = setTimeout(async () => {
+      const checkBg = async () => {
         if (disposed) return;
         try {
           const { check } = await import('@tauri-apps/plugin-updater');
@@ -253,7 +342,8 @@ export function initDesktopBridge(
         } catch {
           // Updater check is best-effort
         }
-      }, 5000);
+      };
+      updateTimer = setInterval(checkBg, 15 * 60 * 1000);
     }
   };
 
@@ -261,7 +351,7 @@ export function initDesktopBridge(
 
   return () => {
     disposed = true;
-    if (updateTimer) clearTimeout(updateTimer);
+    if (updateTimer) clearInterval(updateTimer);
     if (gamePollTimer) clearInterval(gamePollTimer);
     unlistenMute?.();
     unlistenDeafen?.();

@@ -18,7 +18,14 @@ import {
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../lib/api';
-import { DESKTOP_RELEASES_URL, getAutostartEnabled, isTauri, setAutostartEnabled } from '../../lib/desktop';
+import {
+  checkForDesktopUpdateManual,
+  DESKTOP_RELEASES_URL,
+  getAutostartEnabled,
+  getDesktopAppVersion,
+  isTauri,
+  setAutostartEnabled
+} from '../../lib/desktop';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
@@ -99,9 +106,15 @@ export function UserSettingsModal() {
   const [backupsError, setBackupsError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
 
-  // Desktop autostart state
+  // Desktop autostart & updater state
   const [autostartEnabled, setAutostartState] = useState(false);
   const [autostartSaving, setAutostartSaving] = useState(false);
+  const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<{
+    checking?: boolean;
+    text?: string;
+    install?: () => Promise<void>;
+  } | null>(null);
 
   // Profile editor state
   const [profileDisplayName, setProfileDisplayName] = useState('');
@@ -213,6 +226,7 @@ export function UserSettingsModal() {
     }
     if (isSettingsOpen && activeTab === 'appearance' && isTauri()) {
       getAutostartEnabled().then(setAutostartState);
+      getDesktopAppVersion().then(setDesktopAppVersion);
     }
   }, [isSettingsOpen, activeTab, loadInvites, loadBackups, loadSessions, currentUser?.isAdmin]);
 
@@ -1708,6 +1722,50 @@ export function UserSettingsModal() {
                           )}
                         />
                       </button>
+                    </div>
+
+                    <div className="bg-[#1e1f22] rounded-md p-3.5 border border-discord-gray-700/50 flex items-center justify-between gap-4 flex-wrap">
+                      <div>
+                        <div className="text-sm font-semibold text-white">
+                          Дисковод Desktop {desktopAppVersion ? `v${desktopAppVersion}` : ''}
+                        </div>
+                        <div className="text-xs text-discord-gray-400 mt-0.5">
+                          {updateCheckStatus?.text || 'Автоматическая проверка обновлений при запуске и каждые 15 минут.'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {updateCheckStatus?.install ? (
+                          <button
+                            type="button"
+                            onClick={() => updateCheckStatus.install?.()}
+                            className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Обновить и перезапустить
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={updateCheckStatus?.checking}
+                            onClick={async () => {
+                              setUpdateCheckStatus({ checking: true, text: 'Проверка обновлений...' });
+                              const res = await checkForDesktopUpdateManual();
+                              if (res.status === 'up-to-date') {
+                                setUpdateCheckStatus({ text: 'Установлена последняя версия.' });
+                              } else if (res.status === 'available' && res.install) {
+                                setUpdateCheckStatus({
+                                  text: `Доступно обновление v${res.version}`,
+                                  install: res.install
+                                });
+                              } else {
+                                setUpdateCheckStatus({ text: res.error || 'Не удалось проверить обновления.' });
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded bg-discord-blue hover:bg-[#4752C4] disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
+                          >
+                            {updateCheckStatus?.checking ? 'Проверка...' : 'Проверить обновления'}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="bg-[#1e1f22] rounded-md p-3.5 border border-discord-gray-700/50 text-xs text-discord-gray-300 space-y-1">
