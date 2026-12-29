@@ -117,7 +117,7 @@ export function UserProfileModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[600px] bg-[#111216] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-white/[0.08] flex flex-col max-h-[88vh] animate-modal-in"
+        className="w-full max-w-[600px] bg-[var(--bg-floating)] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-[var(--border-subtle)] flex flex-col max-h-[88vh] animate-modal-in"
       >
         {/* Tall Banner */}
         <div className="h-[140px] relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
@@ -132,7 +132,7 @@ export function UserProfileModal() {
           </button>
 
           {/* Avatar */}
-          <div className="absolute -bottom-14 left-6 w-[112px] h-[112px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-4xl font-bold text-white shadow-lg">
+          <div className="absolute -bottom-14 left-6 w-[112px] h-[112px] rounded-full border-[6px] border-[var(--bg-floating)] bg-discord-blue flex items-center justify-center text-4xl font-bold text-white shadow-lg">
             {avatarSrc ? (
               <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover rounded-full" />
             ) : (
@@ -141,7 +141,7 @@ export function UserProfileModal() {
             <StatusBadge
               status={user.status || 'online'}
               size={28}
-              cutoutColor="#111216"
+              cutoutColor="var(--bg-floating)"
               className="absolute bottom-0 right-0"
             />
           </div>
@@ -229,7 +229,7 @@ export function UserProfileModal() {
         </div>
 
         {/* Tab body */}
-        <div className="p-6 overflow-y-auto flex-1 bg-[#18191c]">
+        <div className="p-6 overflow-y-auto flex-1 bg-[var(--bg-secondary)]">
           {tab === 'about' ? (
             <div className="flex flex-col gap-4">
               {user.bio && (

@@ -31,7 +31,7 @@ function MemberRow({
       onClick={onClick}
       onContextMenu={onContextMenu}
       className={cn(
-        'flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.06] cursor-pointer transition-colors group min-w-0',
+        'flex items-center gap-3 px-2 py-1.5 rounded-[4px] hover:bg-[var(--bg-modifier-hover)] cursor-pointer transition-colors group min-w-0',
         isOffline ? 'opacity-50 hover:opacity-100' : ''
       )}
     >
@@ -43,14 +43,7 @@ function MemberRow({
         )}
 
         {!isOffline && (
-          <>
-            <div className="hidden group-hover:block">
-              <StatusBadge status={user.status} size={16} cutoutColor="#282a31" className="absolute -bottom-1 -right-1" />
-            </div>
-            <div className="block group-hover:hidden">
-              <StatusBadge status={user.status} size={16} cutoutColor="#1a1b1f" className="absolute -bottom-1 -right-1" />
-            </div>
-          </>
+          <StatusBadge status={user.status} size={16} cutoutColor="var(--bg-secondary)" className="absolute -bottom-1 -right-1" />
         )}
       </div>
 
@@ -218,16 +211,16 @@ export function MembersSidebar() {
       )}
       <div
         className={cn(
-          'w-[240px] bg-discord-gray-700 border-l border-white/[0.04] flex-shrink-0 flex flex-col',
+          'w-[240px] bg-[var(--bg-secondary)] flex-shrink-0 flex flex-col',
           mobileMembersOpen
             ? 'fixed inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none'
             : 'hidden lg:flex relative'
         )}
       >
-      <div className="p-4 pt-6 flex-1 overflow-y-auto scrollbar-thin">
+      <div className="px-2 py-4 flex-1 overflow-y-auto scrollbar-thin">
         {groups.map((group) => (
-          <div key={group.category} className="mb-6">
-            <div className="text-[12px] font-bold text-discord-gray-400 uppercase tracking-wider mb-1 pl-2">
+          <div key={group.category} className="mb-5">
+            <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-[0.04em] mb-1 px-2">
               {group.category} — {group.entries.length}
             </div>
 
@@ -257,7 +250,7 @@ export function MembersSidebar() {
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-[260] w-[220px] bg-[#0e0f12] rounded-lg shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
+          className="fixed z-[260] w-[220px] bg-[var(--bg-floating)] rounded-md shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
         >
           <button
             type="button"

@@ -268,15 +268,15 @@ export function MessageItem({
       className={cn(
         'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0',
         showHeader && !compactMode ? 'mt-[17px]' : '',
-        mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-black/15',
-        isHighlighted && 'bg-discord-blue/25!'
+        mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-[var(--bg-message-hover)]',
+        isHighlighted && 'bg-discord-blue/20!'
       )}
     >
       {/* Hover Quick Actions */}
       {!isEditing && (
         <div
           className={cn(
-            'absolute -top-3.5 right-4 z-20 flex items-center bg-[#1a1b1f] border border-white/[0.08] rounded-md shadow-[0_4px_14px_rgba(0,0,0,0.4)] px-1 py-0.5 gap-0.5 transition-all duration-150',
+            'absolute -top-4 right-4 z-20 flex items-center bg-[var(--bg-secondary)] border border-[var(--border-subtle)] rounded-[6px] shadow-[0_2px_8px_rgba(0,0,0,0.28)] p-0.5 gap-0.5 transition-all duration-150',
             pickerOpen
               ? 'opacity-100 translate-y-0 pointer-events-auto'
               : 'opacity-0 translate-y-1 pointer-events-none group-hover:opacity-100 group-hover:translate-y-0 group-hover:pointer-events-auto'
@@ -458,7 +458,7 @@ export function MessageItem({
                   </div>
                 ) : (
                   <span
-                    className="text-gray-200 whitespace-pre-wrap break-words flex-1 min-w-0"
+                    className="text-[var(--text-normal)] whitespace-pre-wrap break-words flex-1 min-w-0"
                     style={{ fontSize, lineHeight: '1.375rem' }}
                   >
                     <MarkdownContent content={content} />
@@ -506,7 +506,7 @@ export function MessageItem({
                   >
                     {displayName}
                   </span>
-                  <span className="text-xs text-discord-gray-400 font-medium">{message.timestamp}</span>
+                  <span className="text-[12px] text-[var(--text-muted)] font-medium">{message.timestamp}</span>
                   {message.pinned && (
                     <span className="inline-flex items-center gap-0.5 text-[10px] text-[#f0b232]">
                       <Pin className="w-3 h-3" /> закреплено
@@ -523,16 +523,16 @@ export function MessageItem({
                     value={editValue}
                     onChange={(e) => setEditValue(e.target.value)}
                     onKeyDown={handleEditKeyDown}
-                    className="w-full bg-[#383a40] text-gray-100 px-3 py-2 rounded outline-none"
+                    className="w-full bg-[var(--bg-input)] text-[var(--text-header)] px-3 py-2 rounded-[8px] outline-none"
                     style={{ fontSize }}
                   />
-                  <div className="text-[11px] text-discord-gray-400 mt-1">
+                  <div className="text-[11px] text-[var(--text-muted)] mt-1">
                     Escape — <button type="button" onClick={onCancelEdit} className="text-[#00a8fc] hover:underline cursor-pointer">отмена</button> • Enter — <button type="button" onClick={() => editValue.trim() && onSaveEdit(message.id, editValue.trim())} className="text-[#00a8fc] hover:underline cursor-pointer">сохранить</button>
                   </div>
                 </div>
               ) : (
                 <div
-                  className="text-gray-200 leading-[1.375rem] whitespace-pre-wrap break-words"
+                  className="text-[var(--text-normal)] leading-[1.375rem] whitespace-pre-wrap break-words"
                   style={{ fontSize }}
                 >
                   {content && <MarkdownContent content={content} />}
@@ -658,7 +658,7 @@ export function MessageItem({
           {message.embeds.map((em, idx) => (
             <div
               key={`${em.url}-${idx}`}
-              className="max-w-[440px] bg-[#2b2d31] rounded border-l-4 border-discord-blue p-3 shadow-sm"
+              className="max-w-[440px] bg-[var(--bg-secondary)] border border-[var(--border-subtle)] rounded-[6px] border-l-[3px] border-l-discord-blue p-3 shadow-sm"
             >
               {em.siteName && (
                 <div className="text-[11px] text-discord-gray-400 mb-0.5">{em.siteName}</div>

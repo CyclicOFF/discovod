@@ -665,7 +665,7 @@ export function ChannelsSidebar() {
   };
 
   return (
-    <div className="w-[240px] bg-discord-gray-700 border-r border-white/[0.04] flex flex-col flex-shrink-0 relative">
+    <div className="w-[240px] bg-[var(--bg-secondary)] flex flex-col flex-shrink-0 relative">
       {/* Server Header */}
       <div className="relative" ref={menuRef}>
         <div
@@ -673,7 +673,7 @@ export function ChannelsSidebar() {
             e.stopPropagation();
             setMenuOpen((v) => !v);
           }}
-          className="h-12 border-b border-white/[0.06] flex items-center justify-between px-4 font-bold cursor-pointer hover:bg-white/[0.05] transition-colors select-none"
+          className="h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-4 font-semibold text-[15px] text-[var(--text-header)] cursor-pointer hover:bg-[var(--bg-modifier-hover)] transition-colors select-none"
         >
           <span className="truncate min-w-0">{server.name}</span>
           {menuOpen ? (
@@ -684,7 +684,7 @@ export function ChannelsSidebar() {
         </div>
 
         {menuOpen && (
-          <div className="absolute top-[52px] left-2 right-2 z-50 bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.6)] border border-white/[0.08] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in">
+          <div className="absolute top-[52px] left-2 right-2 z-50 bg-[var(--bg-floating)] rounded-md shadow-[0_12px_32px_rgba(0,0,0,0.6)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in">
             {canInvite && (
               <button
                 type="button"
@@ -1167,14 +1167,14 @@ function ChannelItem({
     <div
       onClick={onClick}
       className={cn(
-        'relative px-2 py-1.5 rounded-md cursor-pointer flex items-center gap-1.5 mb-0.5 group transition-colors min-w-0',
+        'relative mx-2 px-2 py-[6px] rounded-[4px] cursor-pointer flex items-center gap-1.5 mb-0.5 group transition-colors min-w-0',
         isActive
-          ? 'bg-discord-gray-500/75 text-gray-100'
+          ? 'bg-[var(--bg-modifier-selected)] text-white'
           : hasUnread
-            ? 'text-white font-semibold hover:bg-white/[0.06]'
+            ? 'text-white font-semibold hover:bg-[var(--bg-modifier-hover)]'
             : isMuted
-              ? 'text-discord-gray-400/60 hover:bg-white/[0.05] hover:text-gray-300'
-              : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-300'
+              ? 'text-[var(--text-faint)] hover:bg-[var(--bg-modifier-hover)] hover:text-[var(--text-normal)]'
+              : 'text-[var(--text-muted)] hover:bg-[var(--bg-modifier-hover)] hover:text-[var(--text-normal)]'
       )}
     >
       {hasUnread && !isActive && (
@@ -1294,9 +1294,9 @@ function UserPanel() {
           : 'text-red-400';
 
   return (
-    <div className="flex flex-col flex-shrink-0 bg-[#15161a] border-t border-white/[0.06]">
+    <div className="flex flex-col flex-shrink-0 bg-[var(--bg-secondary-alt)] border-t border-[var(--border-subtle)]">
       {activeVoiceChannelId && (
-        <div className="border-b border-white/[0.06] px-2.5 py-2 flex items-center justify-between gap-2">
+        <div className="border-b border-[var(--border-subtle)] px-2.5 py-2 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => voiceTarget?.go()}
@@ -1327,7 +1327,7 @@ function UserPanel() {
           </div>
         </div>
       )}
-      <div className="h-[54px] flex items-center px-2 gap-1.5 flex-shrink-0 min-w-0">
+      <div className="h-[52px] flex items-center px-2 gap-1.5 flex-shrink-0 min-w-0">
         <div
           onClick={(e) => {
             e.stopPropagation();
@@ -1338,7 +1338,7 @@ function UserPanel() {
               isSelf: true
             });
           }}
-          className="flex items-center gap-2 flex-1 min-w-0 hover:bg-white/[0.07] p-1 rounded-md cursor-pointer group transition-colors"
+          className="flex items-center gap-2 flex-1 min-w-0 hover:bg-[var(--bg-modifier-hover)] p-1 rounded-[4px] cursor-pointer group transition-colors"
         >
           <div className="w-8 h-8 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-xs font-bold">
             {avatarSrc ? (
@@ -1346,8 +1346,7 @@ function UserPanel() {
             ) : (
               avatarLetter
             )}
-            <StatusBadge status={status} size={15} cutoutColor="#15161a" className="absolute -bottom-0.5 -right-0.5 group-hover:hidden" />
-            <StatusBadge status={status} size={15} cutoutColor="#26282e" className="absolute -bottom-0.5 -right-0.5 hidden group-hover:block" />
+            <StatusBadge status={status} size={15} cutoutColor="var(--bg-secondary-alt)" className="absolute -bottom-0.5 -right-0.5" />
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-bold truncate leading-tight text-gray-100">{displayName}</div>

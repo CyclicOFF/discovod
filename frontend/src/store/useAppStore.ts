@@ -108,21 +108,31 @@ function saveAudioSettings(settings: AudioSettings) {
   }
 }
 
+export type AppTheme = 'ash' | 'onyx';
+
 interface AppearanceSettings {
   fontSize: number;
   compactMode: boolean;
+  theme: AppTheme;
+}
+
+function applyTheme(theme: AppTheme) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.theme = theme;
+  }
 }
 
 function loadAppearance(): AppearanceSettings {
   try {
     const raw = localStorage.getItem(APPEARANCE_KEY);
-    if (!raw) return { fontSize: 15, compactMode: false };
+    if (!raw) return { fontSize: 15, compactMode: false, theme: 'ash' };
     const parsed = JSON.parse(raw);
     const fontSize = [14, 15, 16, 18].includes(parsed?.fontSize) ? parsed.fontSize : 15;
     const compactMode = Boolean(parsed?.compactMode);
-    return { fontSize, compactMode };
+    const theme: AppTheme = parsed?.theme === 'onyx' ? 'onyx' : 'ash';
+    return { fontSize, compactMode, theme };
   } catch {
-    return { fontSize: 15, compactMode: false };
+    return { fontSize: 15, compactMode: false, theme: 'ash' };
   }
 }
 
@@ -258,6 +268,7 @@ interface AppState {
 
   fontSize: number;
   compactMode: boolean;
+  theme: AppTheme;
   setAppearance: (partial: Partial<AppearanceSettings>) => void;
 
   activeServerId: string | null;
@@ -366,6 +377,7 @@ interface AppState {
 }
 
 const initialAppearance = loadAppearance();
+applyTheme(initialAppearance.theme);
 const initialAudio = loadAudioSettings();
 const initialUx = loadUxPrefs();
 
@@ -592,12 +604,15 @@ export const useAppStore = create<AppState>((set) => ({
 
   fontSize: initialAppearance.fontSize,
   compactMode: initialAppearance.compactMode,
+  theme: initialAppearance.theme,
   setAppearance: (partial) =>
     set((state) => {
-      const next = {
+      const next: AppearanceSettings = {
         fontSize: partial.fontSize ?? state.fontSize,
-        compactMode: partial.compactMode ?? state.compactMode
+        compactMode: partial.compactMode ?? state.compactMode,
+        theme: partial.theme ?? state.theme
       };
+      applyTheme(next.theme);
       saveAppearance(next);
       return next;
     }),

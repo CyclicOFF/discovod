@@ -74,12 +74,8 @@ export function AuthScreen() {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-[#5865F2] relative overflow-hidden p-4 select-none">
-      {/* Decorative Discord-like background blobs */}
-      <div className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-[#4752C4]/50 blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-32 -right-24 w-[28rem] h-[28rem] rounded-full bg-[#1e1f22]/40 blur-3xl pointer-events-none" />
-
-      <div className="relative z-10 w-full max-w-[480px] bg-[#313338] rounded-md shadow-2xl p-8 text-gray-100">
+    <div className="min-h-screen w-full flex items-center justify-center bg-[#313792] bg-gradient-to-br from-[#5865F2] via-[#3c45a5] to-[#1e1f22] relative overflow-hidden p-4 select-none">
+      <div className="relative z-10 w-full max-w-[480px] bg-[var(--bg-primary)] rounded-[8px] shadow-[0_8px_32px_rgba(0,0,0,0.45)] border border-[var(--border-subtle)] p-8 text-[var(--text-normal)] animate-modal-in">
         {/* Brand */}
         <div className="flex flex-col items-center text-center mb-6">
           <div className="w-12 h-12 rounded-[16px] bg-discord-blue flex items-center justify-center text-white font-bold text-xl mb-3 shadow-md">

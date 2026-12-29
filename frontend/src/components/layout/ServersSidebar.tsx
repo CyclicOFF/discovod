@@ -44,12 +44,12 @@ function SidebarTooltip({ tooltip }: { tooltip: TooltipState | null }) {
 
   return createPortal(
     <div
-      className="fixed z-[300] pointer-events-none px-3 py-1.5 rounded-md bg-[#0e0f12] text-gray-100 text-sm font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.55)] border border-white/[0.08] whitespace-nowrap animate-tooltip-in"
+      className="fixed z-[300] pointer-events-none px-3 py-1.5 rounded-md bg-[var(--bg-floating)] text-[var(--text-header)] text-sm font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.55)] border border-[var(--border-subtle)] whitespace-nowrap animate-tooltip-in"
       style={{ top, left }}
     >
       <span
         aria-hidden="true"
-        className="absolute -left-[5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-[#0e0f12] border-l border-b border-white/[0.08]"
+        className="absolute -left-[5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-[var(--bg-floating)] border-l border-b border-[var(--border-subtle)]"
       />
       <span className="relative">{tooltip.label}</span>
     </div>,
@@ -98,8 +98,8 @@ function ServerIcon({ id, name, iconUrl, isHome, hasUnread, mentions = 0, onHove
         className={cn(
           'w-12 h-12 rounded-[16px] flex items-center justify-center transition-all duration-150 cursor-pointer overflow-hidden text-lg font-semibold select-none active:translate-y-[1px] focus:outline-none focus-visible:ring-2 focus-visible:ring-discord-blue/80',
           isActive
-            ? 'bg-discord-blue text-white shadow-[0_6px_16px_rgba(88,101,242,0.35)]'
-            : 'bg-discord-gray-600 text-gray-100 hover:bg-discord-blue hover:text-white border border-white/[0.04] hover:border-transparent'
+            ? 'bg-discord-blue text-white shadow-[0_4px_14px_rgba(88,101,242,0.35)]'
+            : 'bg-[var(--bg-primary)] text-[var(--text-header)] hover:bg-discord-blue hover:text-white'
         )}
       >
         {resolved ? (
@@ -110,7 +110,7 @@ function ServerIcon({ id, name, iconUrl, isHome, hasUnread, mentions = 0, onHove
       </button>
 
       {mentions > 0 && (
-        <div className="absolute -bottom-0.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] border-2 border-discord-gray-800 text-[10px] font-bold text-white flex items-center justify-center pointer-events-none tabular-nums">
+        <div className="absolute -bottom-0.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] border-2 border-[var(--bg-tertiary)] text-[10px] font-bold text-white flex items-center justify-center pointer-events-none tabular-nums">
           {mentions > 99 ? '99+' : mentions}
         </div>
       )}
@@ -137,7 +137,7 @@ export function ServersSidebar() {
   }
 
   return (
-    <div className="w-[72px] bg-discord-gray-800 border-r border-white/[0.04] flex flex-col items-center py-3 flex-shrink-0 overflow-y-auto scrollbar-none">
+    <div className="w-[72px] bg-[var(--bg-tertiary)] flex flex-col items-center py-3 flex-shrink-0 overflow-y-auto scrollbar-none">
       <ServerIcon
         id="home"
         name="Главная"
@@ -147,7 +147,7 @@ export function ServersSidebar() {
         onHover={setTooltip}
       />
 
-      <div className="w-8 h-[2px] bg-white/[0.08] rounded-full mb-2" />
+      <div className="w-8 h-[2px] bg-[var(--border-subtle)] rounded-full mb-2" />
 
       {servers.map((srv) => {
         let hasUnread = false;
@@ -184,7 +184,7 @@ export function ServersSidebar() {
         onMouseLeave={() => setTooltip(null)}
         onFocus={(e) => setTooltip({ label: 'Добавить сервер', rect: e.currentTarget.getBoundingClientRect() })}
         onBlur={() => setTooltip(null)}
-        className="w-12 h-12 mt-1 bg-discord-gray-600 rounded-[16px] border border-white/[0.05] hover:border-transparent hover:bg-emerald-600 text-emerald-400 hover:text-white transition-all duration-150 active:translate-y-[1px] cursor-pointer flex items-center justify-center flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+        className="w-12 h-12 mt-1 bg-[var(--bg-primary)] rounded-[16px] hover:bg-[#23a559] text-[#23a559] hover:text-white transition-all duration-150 active:translate-y-[1px] cursor-pointer flex items-center justify-center flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
       >
         <span className="text-2xl leading-none font-light">+</span>
       </button>

@@ -192,7 +192,7 @@ export function UserProfilePopout() {
   return createPortal(
     <div
       ref={popoutRef}
-      className="fixed z-[260] w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto scrollbar-thin bg-[#111216] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-white/[0.08] animate-popout-in"
+      className="fixed z-[260] w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto scrollbar-thin bg-[var(--bg-floating)] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] animate-popout-in"
       style={{ left: renderedX, top: renderedY }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -222,7 +222,7 @@ export function UserProfilePopout() {
           }}
           title={resolvedMember.id ? 'Открыть полный профиль' : undefined}
           className={cn(
-            'absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm group',
+            'absolute -bottom-10 left-4 w-[80px] h-[80px] rounded-full border-[6px] border-[var(--bg-floating)] bg-discord-blue flex items-center justify-center text-3xl font-bold text-white shadow-sm group',
             resolvedMember.id && 'cursor-pointer'
           )}
         >
@@ -239,7 +239,7 @@ export function UserProfilePopout() {
           <StatusBadge
             status={status}
             size={22}
-            cutoutColor="#111214"
+            cutoutColor="var(--bg-floating)"
             className="absolute -bottom-0.5 -right-0.5"
           />
         </div>
@@ -273,7 +273,7 @@ export function UserProfilePopout() {
 
         <div className="w-full h-[1px] bg-discord-gray-700/50 my-3"></div>
 
-        <div className="bg-[#1e1f22] p-3 rounded-lg border border-[#2b2d31]">
+        <div className="bg-[var(--bg-secondary)] p-3 rounded-lg border border-[var(--border-subtle)]">
           {bio && (
             <div className="mb-3">
               <div className="text-xs font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>

@@ -34,6 +34,7 @@ export function UserSettingsModal() {
     logout,
     fontSize,
     compactMode,
+    theme,
     setAppearance
   } = useAppStore();
   const [activeTab, setActiveTab] = useState('account');
@@ -1224,16 +1225,54 @@ export function UserSettingsModal() {
               <h2 className="text-xl font-bold text-white mb-6">Внешний вид</h2>
 
               <p className="text-discord-gray-400 mb-3 font-bold uppercase text-xs">Тема приложения</p>
-              <div className="flex gap-4 mb-8">
-                <div className="w-32 h-24 bg-discord-gray-800 border-2 border-discord-blue rounded-lg flex items-center justify-center text-white cursor-pointer relative overflow-hidden">
-                  Тёмная
-                  <div className="absolute top-2 right-2 w-5 h-5 bg-discord-blue rounded-full flex items-center justify-center">
-                    <div className="w-2 h-2 bg-white rounded-full"></div>
+              <div className="flex gap-4 mb-8 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setAppearance({ theme: 'ash' })}
+                  className={cn(
+                    'w-40 h-24 rounded-lg border-2 flex flex-col justify-between p-3 text-left cursor-pointer relative overflow-hidden transition-all bg-[#313338]',
+                    theme === 'ash' ? 'border-discord-blue shadow-[0_0_0_1px_var(--brand)]' : 'border-white/[0.08] hover:border-white/25'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-full bg-[#1e1f22] border border-white/10" />
+                    <span className="w-3 h-3 rounded-full bg-[#2b2d31] border border-white/10" />
+                    <span className="w-3 h-3 rounded-full bg-[#383a40] border border-white/10" />
                   </div>
-                </div>
-                <div className="w-32 h-24 bg-[#f2f3f5] border-2 border-transparent rounded-lg flex items-center justify-center text-black cursor-not-allowed opacity-40" title="Скоро">
-                  Светлая
-                </div>
+                  <div>
+                    <div className="text-sm font-semibold text-[#f2f3f5]">Тёмная (Ash)</div>
+                    <div className="text-[11px] text-[#949ba4]">Классика Discord</div>
+                  </div>
+                  {theme === 'ash' && (
+                    <div className="absolute top-2.5 right-2.5 w-5 h-5 bg-discord-blue rounded-full flex items-center justify-center">
+                      <Check className="w-3 h-3 text-white" />
+                    </div>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAppearance({ theme: 'onyx' })}
+                  className={cn(
+                    'w-40 h-24 rounded-lg border-2 flex flex-col justify-between p-3 text-left cursor-pointer relative overflow-hidden transition-all bg-[#1a1a1e]',
+                    theme === 'onyx' ? 'border-discord-blue shadow-[0_0_0_1px_var(--brand)]' : 'border-white/[0.08] hover:border-white/25'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-full bg-[#0c0c0e] border border-white/10" />
+                    <span className="w-3 h-3 rounded-full bg-[#121214] border border-white/10" />
+                    <span className="w-3 h-3 rounded-full bg-[#222328] border border-white/10" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-[#f2f3f5]">Глубокая (Onyx)</div>
+                    <div className="text-[11px] text-[#8e929c]">Тёмный графит</div>
+                  </div>
+                  {theme === 'onyx' && (
+                    <div className="absolute top-2.5 right-2.5 w-5 h-5 bg-discord-blue rounded-full flex items-center justify-center">
+                      <Check className="w-3 h-3 text-white" />
+                    </div>
+                  )}
+                </button>
               </div>
 
               <div className="border-t border-discord-gray-700/50 pt-6 mb-8">

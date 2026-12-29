@@ -671,7 +671,7 @@ export function ChatArea() {
 
   return (
     <div
-      className="flex-1 flex min-w-0 overflow-hidden bg-discord-gray-600 relative"
+      className="flex-1 flex min-w-0 overflow-hidden bg-[var(--bg-primary)] relative"
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragOver) setDragOver(true);
@@ -689,7 +689,7 @@ export function ChatArea() {
       )}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Header */}
-        <div className="h-12 border-b border-white/[0.06] flex items-center justify-between px-3 md:px-4 flex-shrink-0 z-10 bg-discord-gray-600 relative gap-2 md:gap-3 min-w-0">
+        <div className="h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-3 md:px-4 flex-shrink-0 z-10 bg-[var(--bg-primary)] relative gap-2 md:gap-3 min-w-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -931,7 +931,7 @@ export function ChatArea() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Поиск"
-                    className="bg-discord-gray-900 text-xs text-gray-200 pl-2 pr-7 py-1 rounded w-36 focus:w-52 transition-all outline-none"
+                    className="bg-[var(--bg-tertiary)] text-xs text-[var(--text-normal)] pl-2.5 pr-7 py-1 rounded-[4px] w-36 focus:w-52 transition-all outline-none"
                   />
                   <button type="submit" className="absolute right-1.5 top-1 text-discord-gray-400 hover:text-white cursor-pointer">
                     <Search className="w-3.5 h-3.5" />
@@ -1324,7 +1324,7 @@ export function ChatArea() {
         </div>
 
         {/* Input area */}
-        <div className="px-4 pb-2 flex-shrink-0 relative">
+        <div className="px-4 pb-6 pt-1 flex-shrink-0 relative">
           {/* Mention autocomplete */}
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md">
@@ -1347,9 +1347,9 @@ export function ChatArea() {
 
           {/* Pending attachments preview */}
           {pendingFiles.length > 0 && (
-            <div className="mb-2 bg-[#2b2d31] rounded-lg p-3 flex gap-3 overflow-x-auto border border-[#1e1f22]">
+            <div className="mb-2 bg-[var(--bg-secondary)] rounded-[8px] p-3 flex gap-3 overflow-x-auto border border-[var(--border-subtle)]">
               {pendingFiles.map((item, idx) => (
-                <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[#1e1f22] rounded-md p-2 flex flex-col items-center">
+                <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[var(--bg-tertiary)] rounded-md p-2 flex flex-col items-center">
                   <button
                     type="button"
                     onClick={() => removePendingFile(idx)}
@@ -1372,7 +1372,7 @@ export function ChatArea() {
 
           {/* Reply bar */}
           {replyTo && (
-            <div className="bg-[#2b2d31] rounded-t-lg px-4 py-1.5 flex items-center justify-between text-xs text-discord-gray-300 border-b border-[#1e1f22]">
+            <div className="bg-[var(--bg-secondary)] rounded-t-[8px] px-4 py-1.5 flex items-center justify-between text-xs text-discord-gray-300 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-1.5 min-w-0">
                 <MessageSquareReply className="w-3.5 h-3.5 text-discord-gray-400 flex-shrink-0" />
                 <span>Ответ пользователю</span>
@@ -1388,7 +1388,7 @@ export function ChatArea() {
             </div>
           )}
 
-          <div className={cn('bg-discord-gray-500/50 h-11 flex items-center px-4 gap-3 relative', replyTo ? 'rounded-b-lg' : 'rounded-lg')}>
+          <div className={cn('bg-[var(--bg-input)] min-h-[44px] flex items-center px-4 gap-3 relative', replyTo ? 'rounded-b-[8px]' : 'rounded-[8px]')}>
             <input
               ref={fileInputRef}
               type="file"
@@ -1586,9 +1586,9 @@ export function ChatArea() {
               {typingText && (
                 <span className="flex items-center gap-1.5">
                   <span className="flex gap-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-pulse" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-pulse" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-pulse" style={{ animationDelay: '300ms' }} />
                   </span>
                   <span className="font-medium">{typingText}</span>
                 </span>
@@ -1826,7 +1826,7 @@ export function ChatArea() {
       {/* Context Menu Overlay */}
       {contextMenu && ctxMessage && (
         <div
-          className="fixed z-[260] w-52 bg-[#0e0f12] rounded-lg shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-white/[0.08] p-1.5 flex flex-col gap-0.5 animate-popout-in"
+          className="fixed z-[260] w-52 bg-[var(--bg-floating)] rounded-md shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 animate-popout-in"
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
