@@ -57,3 +57,36 @@ jobs:
           releaseBody: 'Десктопный клиент **Дисковод** для Windows на базе Tauri v2 (Rust).'
           releaseDraft: false
           prerelease: false
+
+      - name: Ensure latest.json is uploaded
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          $assets = gh release view $tag --repo ${{ github.repository }} --json assets --jq '[.assets[].name]' | ConvertFrom-Json
+          if ($assets -contains 'latest.json') {
+            Write-Host "latest.json already present on $tag"
+            exit 0
+          }
+          $sigFile = Get-ChildItem "desktop/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe.sig" | Select-Object -First 1
+          $exeAsset = $assets | Where-Object { $_ -like '*-setup.exe' } | Select-Object -First 1
+          if (-not $sigFile -or -not $exeAsset) {
+            throw "Missing sigFile or exeAsset for latest.json fallback"
+          }
+          $ver = $tag.TrimStart('v')
+          $sig = (Get-Content -Raw $sigFile.FullName).Trim()
+          $obj = @{
+            version = $ver
+            notes = "Дисковод Desktop $tag"
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $sig
+                url = "https://github.com/${{ github.repository }}/releases/download/$tag/$exeAsset"
+              }
+            }
+          }
+          $outPath = "$env:TEMP\latest.json"
+          [System.IO.File]::WriteAllText($outPath, ($obj | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+          gh release upload $tag $outPath --repo ${{ github.repository }} --clobber
