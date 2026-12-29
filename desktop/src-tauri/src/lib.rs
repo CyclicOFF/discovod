@@ -1,11 +1,17 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use sysinfo::{ProcessesToUpdate, System};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, WindowEvent,
+    AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 
-fn show_main_window(app: &tauri::AppHandle) {
+struct AppDesktopState {
+    close_to_tray: AtomicBool,
+}
+
+fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -13,9 +19,99 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+fn match_known_game(proc_name: &str) -> Option<&'static str> {
+    let lower = proc_name.to_ascii_lowercase();
+    let table: &[(&str, &str)] = &[
+        ("cs2.exe", "Counter-Strike 2"),
+        ("dota2.exe", "Dota 2"),
+        ("javaw.exe", "Minecraft"),
+        ("minecraft.windows.exe", "Minecraft"),
+        ("escapefromtarkov.exe", "Escape from Tarkov"),
+        ("valorant-win64-shipping.exe", "VALORANT"),
+        ("fortniteclient-win64-shipping.exe", "Fortnite"),
+        ("gta5.exe", "Grand Theft Auto V"),
+        ("gta5_enhanced.exe", "Grand Theft Auto V"),
+        ("cyberpunk2077.exe", "Cyberpunk 2077"),
+        ("eldenring.exe", "ELDEN RING"),
+        ("r5apex.exe", "Apex Legends"),
+        ("rustclient.exe", "Rust"),
+        ("terraria.exe", "Terraria"),
+        ("league of legends.exe", "League of Legends"),
+        ("overwatch.exe", "Overwatch 2"),
+        ("wow.exe", "World of Warcraft"),
+        ("pathofexile.exe", "Path of Exile"),
+        ("pathofexilex64.exe", "Path of Exile"),
+        ("pathofexile2.exe", "Path of Exile 2"),
+        ("factorio.exe", "Factorio"),
+        ("helldivers2.exe", "HELLDIVERS 2"),
+        ("deadlock.exe", "Deadlock"),
+        ("robloxplayerbeta.exe", "Roblox"),
+        ("witcher3.exe", "The Witcher 3"),
+        ("rdr2.exe", "Red Dead Redemption 2"),
+        ("pubg-win64-shipping.exe", "PUBG: BATTLEGROUNDS"),
+        ("tslgame.exe", "PUBG: BATTLEGROUNDS"),
+        ("stalcraft.exe", "STALCRAFT"),
+        ("blender.exe", "Blender"),
+        ("code.exe", "Visual Studio Code"),
+    ];
+    for &(exe, label) in table {
+        if lower == exe {
+            return Some(label);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn detect_running_game() -> Option<String> {
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    for process in sys.processes().values() {
+        let name = process.name().to_string_lossy();
+        if let Some(label) = match_known_game(&name) {
+            return Some(label.to_string());
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn set_close_to_tray(enabled: bool, state: State<AppDesktopState>) {
+    state.close_to_tray.store(enabled, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn set_unread_badge(count: u32, app: AppHandle) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let tooltip = if count > 0 {
+            format!("Дисковод ({} непрочитанных)", count)
+        } else {
+            "Дисковод".to_string()
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let badge = if count > 0 { Some(count as i64) } else { None };
+        let _ = window.set_badge_count(badge);
+    }
+}
+
+#[tauri::command]
+fn flash_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let focused = window.is_focused().unwrap_or(false);
+        if !focused {
+            let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(AppDesktopState {
+            close_to_tray: AtomicBool::new(true),
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
@@ -27,6 +123,12 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            detect_running_game,
+            set_close_to_tray,
+            set_unread_badge,
+            flash_window
+        ])
         .setup(|app| {
             let show_item =
                 MenuItem::with_id(app, "show", "Открыть Дисковод", true, None::<&str>)?;
@@ -42,7 +144,7 @@ pub fn run() {
                 &[&show_item, &mute_item, &deafen_item, &separator, &quit_item],
             )?;
 
-            let mut tray_builder = TrayIconBuilder::new()
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
                 .tooltip("Дисковод")
                 .show_menu_on_left_click(false)
@@ -79,8 +181,11 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    let state = window.state::<AppDesktopState>();
+                    if state.close_to_tray.load(Ordering::Relaxed) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })

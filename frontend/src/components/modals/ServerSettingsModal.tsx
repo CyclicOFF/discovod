@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Ban, Check, ClipboardList, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserCheck, UserMinus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { AuditLogEntry, Permission, ServerBan, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
@@ -494,52 +495,59 @@ export function ServerSettingsModal() {
 
   const iconSrc = resolveAssetUrl(server.iconUrl);
 
-  return (
-    <div className="fixed inset-0 z-[110] flex bg-discord-gray-600 animate-backdrop-in">
-      {/* Sidebar */}
-      <div className="w-[30%] min-w-[230px] bg-discord-gray-700 flex justify-end pr-4 py-14">
-        <div className="w-[196px] flex flex-col gap-0.5">
-          <div className="px-2 pb-1 text-xs font-bold text-discord-gray-400 uppercase truncate">
-            {server.name}
-          </div>
-          {tabs.filter((t) => t.visible).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab.id);
-                setFeedback(null);
-              }}
-              className={cn(
-                'text-left px-2 py-1.5 rounded cursor-pointer mb-0.5 transition-colors font-medium text-sm',
-                activeTab === tab.id
-                  ? 'bg-discord-gray-500/60 text-gray-200'
-                  : 'text-discord-gray-400 hover:bg-discord-gray-600/50 hover:text-gray-200'
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-
-          {isOwner && (
-            <>
-              <div className="my-2 border-b border-discord-gray-900/50" />
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-[3px] p-3 md:p-6 animate-backdrop-in"
+      onClick={() => setServerSettings(null)}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[1040px] h-[min(88vh,760px)] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-white/[0.08] flex bg-[#2b2d31] animate-modal-in relative"
+      >
+        {/* Sidebar */}
+        <div className="w-[210px] md:w-[236px] flex-shrink-0 bg-[#1e1f22] border-r border-white/[0.06] p-4 py-6 overflow-y-auto scrollbar-thin">
+          <div className="flex flex-col gap-0.5">
+            <div className="px-2 pb-1 text-xs font-bold text-discord-gray-400 uppercase truncate">
+              {server.name}
+            </div>
+            {tabs.filter((t) => t.visible).map((tab) => (
               <button
+                key={tab.id}
                 type="button"
-                onClick={handleDeleteServer}
-                className="text-left px-2 py-1.5 rounded cursor-pointer text-red-400 hover:bg-red-500/15 font-medium text-sm flex items-center justify-between"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setFeedback(null);
+                }}
+                className={cn(
+                  'text-left px-2.5 py-1.5 rounded-md cursor-pointer mb-0.5 transition-colors font-medium text-sm',
+                  activeTab === tab.id
+                    ? 'bg-discord-gray-500/60 text-white'
+                    : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
+                )}
               >
-                <span>Удалить сервер</span>
-                <Trash2 className="w-4 h-4" />
+                {tab.label}
               </button>
-            </>
-          )}
-        </div>
-      </div>
+            ))}
 
-      {/* Content */}
-      <div className="flex-1 bg-discord-gray-600 p-10 py-14 relative overflow-y-auto">
-        <div className="w-full max-w-[780px] pr-20">
+            {isOwner && (
+              <>
+                <div className="my-2 border-b border-discord-gray-900/50" />
+                <button
+                  type="button"
+                  onClick={handleDeleteServer}
+                  className="text-left px-2.5 py-1.5 rounded-md cursor-pointer text-red-400 hover:bg-red-500/15 font-medium text-sm flex items-center justify-between"
+                >
+                  <span>Удалить сервер</span>
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 bg-discord-gray-600 p-6 md:p-8 relative overflow-y-auto scrollbar-thin">
+          <div className="w-full max-w-[780px] pr-10">
           {feedback && (
             <div className={cn(
               'mb-5 px-3 py-2 rounded text-sm',
@@ -1310,16 +1318,17 @@ export function ServerSettingsModal() {
         </div>
 
         {/* Close */}
-        <div className="absolute top-14 right-10 flex flex-col items-center">
-          <div
-            onClick={() => setServerSettings(null)}
-            className="w-9 h-9 border-2 border-discord-gray-400 rounded-full flex items-center justify-center text-discord-gray-400 hover:text-white hover:border-white cursor-pointer transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </div>
-          <span className="text-[11px] font-bold text-discord-gray-400 mt-1 select-none">ESC</span>
-        </div>
+        <button
+          type="button"
+          onClick={() => setServerSettings(null)}
+          title="Закрыть (ESC)"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
-    </div>
+      </div>
+    </div>,
+    document.body
   );
 }

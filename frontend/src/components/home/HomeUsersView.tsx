@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Copy,
+  Gamepad2,
   Menu,
   MessageCircle,
   MoreVertical,
@@ -26,6 +27,7 @@ export function HomeUsersView() {
     currentUser,
     servers,
     voiceStates,
+    userActivities,
     upsertDm,
     setActiveDm,
     setActiveServer,
@@ -110,11 +112,20 @@ export function HomeUsersView() {
     }
   }
 
+  const gameActivityUsers = others.filter(
+    (u) =>
+      u.status !== 'offline' &&
+      u.status !== 'invisible' &&
+      !voiceActivityUserIds.has(u.id) &&
+      Boolean(userActivities[u.id]?.name)
+  );
+
   const statusActivityUsers = others.filter(
     (u) =>
       u.status !== 'offline' &&
       u.status !== 'invisible' &&
       !voiceActivityUserIds.has(u.id) &&
+      !userActivities[u.id]?.name &&
       Boolean(u.customStatus?.trim())
   );
 
@@ -304,6 +315,11 @@ export function HomeUsersView() {
                             <Volume2 className="w-3.5 h-3.5 flex-shrink-0" />
                             <span>В голосовом чате</span>
                           </div>
+                        ) : isOnline && userActivities[user.id]?.name ? (
+                          <div className="text-xs text-indigo-300 flex items-center gap-1 truncate">
+                            <Gamepad2 className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span className="truncate">Играет в {userActivities[user.id].name}</span>
+                          </div>
                         ) : (
                           <div className="text-xs text-discord-gray-400 truncate">
                             {user.customStatus || STATUS_LABELS[user.status] || 'Не в сети'}
@@ -347,7 +363,7 @@ export function HomeUsersView() {
         <aside className="hidden xl:flex w-[340px] flex-shrink-0 border-l border-[var(--border-subtle)] flex-col p-4 overflow-y-auto scrollbar-thin">
           <h3 className="text-[19px] font-bold text-white mb-4">Активные контакты</h3>
 
-          {activeVoiceCards.length === 0 && statusActivityUsers.length === 0 ? (
+          {activeVoiceCards.length === 0 && gameActivityUsers.length === 0 && statusActivityUsers.length === 0 ? (
             <div className="rounded-xl bg-[var(--bg-secondary)]/60 border border-[var(--border-subtle)] p-5 text-center">
               <div className="text-sm font-semibold text-white mb-1">Здесь пока тихо...</div>
               <p className="text-xs text-discord-gray-400 leading-relaxed">
@@ -451,6 +467,55 @@ export function HomeUsersView() {
                         })}
                       </div>
                     </button>
+                  </div>
+                );
+              })}
+
+              {gameActivityUsers.map((u) => {
+                const uAvatar = resolveAssetUrl(u.avatarUrl);
+                const act = userActivities[u.id];
+                const mins = Math.max(1, Math.floor((Date.now() - act.startedAt) / 60000));
+                return (
+                  <div
+                    key={`game-${u.id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setUserPopout({
+                        rect: e.currentTarget.getBoundingClientRect(),
+                        member: u,
+                        position: 'left',
+                        isSelf: false
+                      });
+                    }}
+                    className="rounded-xl bg-[var(--bg-secondary)] hover:bg-[var(--bg-secondary-alt)] border border-[var(--border-subtle)] p-3.5 flex items-center gap-3 cursor-pointer transition-colors"
+                  >
+                    <div className="w-9 h-9 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-sm font-bold">
+                      {uAvatar ? (
+                        <img src={uAvatar} alt={u.displayName} className="w-full h-full object-cover rounded-full" />
+                      ) : (
+                        u.displayName.charAt(0).toUpperCase()
+                      )}
+                      <StatusBadge
+                        status={u.status}
+                        size={14}
+                        cutoutColor="var(--bg-secondary)"
+                        className="absolute -bottom-0.5 -right-0.5"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold text-white truncate">
+                        <StyledDisplayName
+                          name={u.displayName}
+                          effect={u.nameEffect}
+                          primaryColor={u.nameColorPrimary}
+                          secondaryColor={u.nameColorSecondary}
+                        />
+                      </div>
+                      <div className="text-xs text-indigo-300 flex items-center gap-1 truncate mt-0.5">
+                        <Gamepad2 className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">{act.name} — {mins} мин.</span>
+                      </div>
+                    </div>
                   </div>
                 );
               })}

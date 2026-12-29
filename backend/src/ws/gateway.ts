@@ -31,6 +31,7 @@ import type {
   MessageForwardedFrom,
   MessagePoll,
   ServerEvent,
+  UserActivity,
   UserRow,
   UserStatus,
   VoiceParticipant
@@ -69,6 +70,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   const clientMap = new Map<WebSocket, ClientMetadata>();
   const voiceByChannel = new Map<string, Map<string, VoiceParticipant>>();
   const userVoiceChannel = new Map<string, string>();
+  const userActivities = new Map<string, UserActivity>();
   const soundboardCooldown = new Map<string, number>();
   const activeDmCalls = new Map<
     string,
@@ -336,6 +338,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         dms: userDms,
         readStates,
         voiceStates: serializeVoiceStates(),
+        activities: Object.fromEntries(userActivities.entries()),
         bookmarkedIds,
         favoriteGifs
       }
@@ -363,6 +366,12 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
 
       if (!isUserConnected(metadata.userId)) {
         broadcastPresence(metadata.userId, 'offline');
+        if (userActivities.delete(metadata.userId)) {
+          broadcast({
+            type: 'ACTIVITY_UPDATE',
+            payload: { userId: metadata.userId, activity: null }
+          });
+        }
         if (removeFromVoice(metadata.userId)) {
           broadcastVoiceStates();
         }
@@ -929,6 +938,31 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           },
           targets
         );
+        break;
+      }
+
+      case 'SET_ACTIVITY': {
+        const raw = action.payload?.activity;
+        if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) {
+          userActivities.delete(client.userId);
+          broadcast({
+            type: 'ACTIVITY_UPDATE',
+            payload: { userId: client.userId, activity: null }
+          });
+        } else {
+          const nextActivity: UserActivity = {
+            name: raw.name.trim().slice(0, 64),
+            startedAt:
+              typeof raw.startedAt === 'number' && Number.isFinite(raw.startedAt)
+                ? raw.startedAt
+                : Date.now()
+          };
+          userActivities.set(client.userId, nextActivity);
+          broadcast({
+            type: 'ACTIVITY_UPDATE',
+            payload: { userId: client.userId, activity: nextActivity }
+          });
+        }
         break;
       }
 

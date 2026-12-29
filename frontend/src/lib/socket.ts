@@ -1,5 +1,5 @@
 import { useAppStore } from '../store/useAppStore';
-import type { Message, VoiceParticipant } from '../store/useAppStore';
+import type { Message, UserActivity, VoiceParticipant } from '../store/useAppStore';
 import type {
   DmChannel,
   FavoriteGif,
@@ -11,6 +11,7 @@ import type {
   UserStatus
 } from './api';
 import { resolveAssetUrl } from './api';
+import { flashDesktopWindow } from './desktop';
 import { playNotificationSound, showDesktopNotification, startRingtone, stopRingtone } from './sound';
 
 export interface WebRtcSignalPayload {
@@ -30,6 +31,7 @@ export type ServerEvent =
         dms: DmChannel[];
         readStates: Record<string, number>;
         voiceStates: Record<string, VoiceParticipant[]>;
+        activities?: Record<string, UserActivity>;
         bookmarkedIds?: string[];
         favoriteGifs?: FavoriteGif[];
       };
@@ -46,6 +48,7 @@ export type ServerEvent =
   | { type: 'MESSAGE_DELETE'; payload: { channelId: string; messageId: string } }
   | { type: 'TYPING_START'; payload: { channelId: string; userId: string; displayName: string } }
   | { type: 'PRESENCE_UPDATE'; payload: { userId: string; status: UserStatus } }
+  | { type: 'ACTIVITY_UPDATE'; payload: { userId: string; activity: UserActivity | null } }
   | {
       type: 'CALL_INCOMING';
       payload: {
@@ -215,6 +218,9 @@ class SocketClient {
           store.setVoiceStates(event.payload.voiceStates);
           this.voiceSyncHandler?.(event.payload.voiceStates);
         }
+        if (event.payload.activities) {
+          store.setUserActivities(event.payload.activities);
+        }
         if (event.payload.messagesByChannel) {
           store.setInitialMessages(event.payload.messagesByChannel);
         }
@@ -240,9 +246,14 @@ class SocketClient {
         if (store.activeVoiceChannelId !== call.dmId && store.currentUser?.status !== 'dnd') {
           store.setIncomingCall(call);
           startRingtone();
+          flashDesktopWindow();
         }
         break;
       }
+
+      case 'ACTIVITY_UPDATE':
+        store.setUserActivity(event.payload.userId, event.payload.activity);
+        break;
 
       case 'CALL_DECLINED': {
         if (store.incomingCall?.dmId === event.payload.dmId) {
@@ -338,6 +349,11 @@ class SocketClient {
                 s.setActiveChannel(channelId);
               }
             });
+            const uname = store.currentUser?.username?.toLowerCase();
+            const txt = (message.content || '').toLowerCase();
+            if (dm || txt.includes('@everyone') || (uname && txt.includes(`@${uname}`))) {
+              flashDesktopWindow();
+            }
           }
         }
         break;
@@ -506,6 +522,15 @@ class SocketClient {
       this.ws.send(JSON.stringify({
         action: 'SOUNDBOARD_PLAY',
         payload: { serverId, soundId }
+      }));
+    }
+  }
+
+  setActivity(activity: UserActivity | null) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'SET_ACTIVITY',
+        payload: { activity }
       }));
     }
   }

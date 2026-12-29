@@ -68,14 +68,14 @@ function App() {
   }, [currentUser, toggleMute, toggleDeafen, isQuickSwitcherOpen, setQuickSwitcherOpen]);
 
   useEffect(() => {
-    if (token && currentUser) {
+    if (token && currentUser?.id) {
       socketClient.connect(token);
       return () => {
         socketClient.disconnect();
       };
     }
     socketClient.disconnect();
-  }, [token, currentUser]);
+  }, [token, currentUser?.id]);
 
   if (authLoading) {
     return (

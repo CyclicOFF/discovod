@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Copy,
   FolderPlus,
+  Gamepad2,
   Hash,
   Headphones,
   Lock,
@@ -55,6 +56,7 @@ export function ChannelsSidebar() {
     setProfileModalUserId,
     setQuickSwitcherOpen,
     voiceStates,
+    userActivities,
     speakingUserIds,
     userVolumes,
     messagesByChannel: _messagesByChannel,
@@ -262,6 +264,7 @@ export function ChannelsSidebar() {
                 msgs.some((m) => (m.createdAt || 0) > lastRead && (!m.authorId || m.authorId !== currentUser?.id));
               const title = getDmTitle(dm);
               const isOtherInVoice = Boolean(dm.type === 'direct' && other?.id && voiceUserIds.has(other.id));
+              const otherActivity = dm.type === 'direct' && other?.id ? userActivities[other.id] : undefined;
               const isOtherOnline = Boolean(other && other.status !== 'offline' && other.status !== 'invisible');
 
               return (
@@ -331,6 +334,11 @@ export function ChannelsSidebar() {
                       <div className="text-[11px] text-emerald-400 flex items-center gap-1 truncate leading-tight">
                         <Volume2 className="w-3 h-3 flex-shrink-0" />
                         <span className="truncate">В голосовом чате</span>
+                      </div>
+                    ) : isOtherOnline && otherActivity ? (
+                      <div className="text-[11px] text-indigo-300 flex items-center gap-1 truncate leading-tight">
+                        <Gamepad2 className="w-3 h-3 flex-shrink-0" />
+                        <span className="truncate">Играет в {otherActivity.name}</span>
                       </div>
                     ) : other?.customStatus ? (
                       <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
@@ -1392,6 +1400,37 @@ function UserPanel() {
     setActiveChannel,
     setActiveDm
   } = useAppStore();
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagRect, setDiagRect] = useState<DOMRect | null>(null);
+  const [diagData, setDiagData] = useState<{
+    avgRttMs: number | null;
+    packetLossPct: number | null;
+    bitrateKbps: number | null;
+    codec: string;
+    peers: Array<{ userId: string; state: string; rttMs: number | null }>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!activeVoiceChannelId) {
+      setDiagOpen(false);
+      return;
+    }
+    if (!diagOpen) return;
+    let mounted = true;
+    const poll = async () => {
+      const res = await voiceManager.getVoiceDiagnostics();
+      if (mounted) setDiagData(res);
+    };
+    poll();
+    const timer = setInterval(poll, 1500);
+    const close = () => setDiagOpen(false);
+    window.addEventListener('click', close);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+      window.removeEventListener('click', close);
+    };
+  }, [diagOpen, activeVoiceChannelId]);
   const displayName = currentUser?.displayName || currentUser?.username || 'User';
   const avatarLetter = displayName.charAt(0).toUpperCase();
   const avatarSrc = resolveAssetUrl(currentUser?.avatarUrl);
@@ -1440,23 +1479,32 @@ function UserPanel() {
     <div className="flex flex-col flex-shrink-0 bg-[var(--bg-secondary-alt)] border-t border-[var(--border-subtle)]">
       {activeVoiceChannelId && (
         <div className="border-b border-[var(--border-subtle)] px-2.5 py-2 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => voiceTarget?.go()}
-            title="Перейти в окно звонка"
-            className="min-w-0 text-left flex-1 cursor-pointer group/voice"
-          >
-            <div className={cn('text-xs font-bold leading-tight truncate flex items-center gap-1', pingColor)}>
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDiagRect(e.currentTarget.getBoundingClientRect());
+                setDiagOpen((v) => !v);
+              }}
+              title="Диагностика голосовой связи"
+              className={cn('text-xs font-bold leading-tight truncate flex items-center gap-1 cursor-pointer hover:underline', pingColor)}
+            >
               <Signal className="w-3.5 h-3.5 flex-shrink-0" />
               <span>Голосовая связь</span>
               {voicePingMs !== null && (
                 <span className="text-[10px] font-medium opacity-90 tabular-nums">{voicePingMs} мс</span>
               )}
-            </div>
-            <div className="text-[11px] text-discord-gray-400 group-hover/voice:text-gray-200 group-hover/voice:underline truncate leading-tight transition-colors">
+            </button>
+            <button
+              type="button"
+              onClick={() => voiceTarget?.go()}
+              title="Перейти в окно звонка"
+              className="text-[11px] text-discord-gray-400 hover:text-gray-200 hover:underline truncate leading-tight transition-colors cursor-pointer block max-w-full text-left"
+            >
               {voiceTarget?.label}
-            </div>
-          </button>
+            </button>
+          </div>
           <div className="flex items-center gap-0.5 flex-shrink-0">
             <SoundboardPopover size="sm" align="up" />
             <button
@@ -1470,6 +1518,59 @@ function UserPanel() {
           </div>
         </div>
       )}
+      {diagOpen &&
+        diagRect &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: Math.max(12, diagRect.left), bottom: window.innerHeight - diagRect.top + 8 }}
+            className="fixed z-[280] w-[260px] bg-[#111214] rounded-xl border border-white/[0.1] shadow-[0_16px_40px_rgba(0,0,0,0.75)] p-3.5 text-xs animate-popout-in"
+          >
+            <div className="flex items-center justify-between mb-2.5">
+              <span className="font-bold text-white flex items-center gap-1.5">
+                <Signal className={cn('w-3.5 h-3.5', pingColor)} />
+                Диагностика голоса
+              </span>
+              <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-bold">
+                WebRTC P2P
+              </span>
+            </div>
+            <div className="space-y-1.5 text-discord-gray-300">
+              <div className="flex justify-between">
+                <span>Задержка (RTT):</span>
+                <span className="font-mono text-white">{diagData?.avgRttMs !== null && diagData?.avgRttMs !== undefined ? `${diagData.avgRttMs} мс` : '—'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Потеря пакетов:</span>
+                <span className="font-mono text-white">{diagData?.packetLossPct !== null && diagData?.packetLossPct !== undefined ? `${diagData.packetLossPct}%` : '0%'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Аудиокодек:</span>
+                <span className="font-mono text-white">{diagData?.codec || 'Opus 48kHz'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Подключений (пиров):</span>
+                <span className="font-mono text-white">{diagData?.peers.length ?? 0}</span>
+              </div>
+            </div>
+            {diagData && diagData.peers.length > 0 && (
+              <div className="mt-2.5 pt-2 border-t border-white/[0.08] space-y-1 max-h-[110px] overflow-y-auto scrollbar-thin">
+                {diagData.peers.map((p) => {
+                  const u = users.find((x) => x.id === p.userId);
+                  return (
+                    <div key={p.userId} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate text-gray-200">{u?.displayName || 'Участник'}</span>
+                      <span className={cn('font-mono flex-shrink-0', p.state === 'connected' ? 'text-emerald-400' : 'text-amber-400')}>
+                        {p.rttMs !== null ? `${p.rttMs} мс` : p.state}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
       <div className="h-[52px] flex items-center px-2 gap-1.5 flex-shrink-0 min-w-0">
         <div
           onClick={(e) => {

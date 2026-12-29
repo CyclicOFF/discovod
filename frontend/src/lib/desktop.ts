@@ -1,4 +1,5 @@
 import { useAppStore } from '../store/useAppStore';
+import { socketClient } from './socket';
 import { voiceManager } from './webrtc';
 
 export const DESKTOP_RELEASES_URL = 'https://github.com/CyclicOFF/discovod/releases/latest';
@@ -59,8 +60,48 @@ export function initDesktopBridge(
   let unsubStore: (() => void) | null = null;
   let currentPttAccelerator: string | null = null;
   let updateTimer: ReturnType<typeof setTimeout> | null = null;
+  let gamePollTimer: ReturnType<typeof setInterval> | null = null;
+  let lastGameName: string | null = null;
+  let lastGameStartedAt = 0;
 
   const setup = async () => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      if (!disposed) {
+        const prefs = useAppStore.getState().desktopPrefs;
+        await invoke('set_close_to_tray', { enabled: prefs.closeToTray }).catch(() => {});
+      }
+
+      const pollGame = async () => {
+        if (disposed) return;
+        const { desktopPrefs, currentUser } = useAppStore.getState();
+        if (!currentUser || !desktopPrefs.shareGameActivity) {
+          if (lastGameName !== null) {
+            lastGameName = null;
+            socketClient.setActivity(null);
+          }
+          return;
+        }
+        try {
+          const detected = await invoke<string | null>('detect_running_game');
+          if (disposed) return;
+          if (detected !== lastGameName) {
+            lastGameName = detected;
+            lastGameStartedAt = detected ? Date.now() : 0;
+            socketClient.setActivity(
+              detected ? { name: detected, startedAt: lastGameStartedAt } : null
+            );
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      await pollGame();
+      gamePollTimer = setInterval(pollGame, 15000);
+    } catch {
+      // ignore
+    }
     try {
       const { listen } = await import('@tauri-apps/api/event');
       if (disposed) return;
@@ -127,6 +168,45 @@ export function initDesktopBridge(
       await syncPttShortcut();
       let lastInputMode = useAppStore.getState().audioSettings.inputMode;
       let lastPttKey = useAppStore.getState().audioSettings.pttKey;
+      let lastCloseToTray = useAppStore.getState().desktopPrefs.closeToTray;
+      let lastShareGame = useAppStore.getState().desktopPrefs.shareGameActivity;
+      let lastBadgeCount = -1;
+
+      const computeUnreadBadge = () => {
+        const s = useAppStore.getState();
+        let count = 0;
+        const myId = s.currentUser?.id;
+        const uname = s.currentUser?.username?.toLowerCase();
+        for (const [chId, msgs] of Object.entries(s.messagesByChannel)) {
+          if (chId === s.activeChannelId) continue;
+          const lastRead = s.readStates[chId] || 0;
+          const isDm = s.dms.some((d) => d.id === chId);
+          for (const m of msgs) {
+            if (m.type === 'divider' || (m.createdAt || 0) <= lastRead) continue;
+            if (m.authorId && myId && m.authorId === myId) continue;
+            const txt = (m.content || '').toLowerCase();
+            if (isDm || txt.includes('@everyone') || (uname && txt.includes(`@${uname}`))) {
+              count++;
+            }
+          }
+        }
+        return count;
+      };
+
+      const syncBadge = async () => {
+        const nextCount = computeUnreadBadge();
+        if (nextCount === lastBadgeCount) return;
+        lastBadgeCount = nextCount;
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('set_unread_badge', { count: nextCount });
+        } catch {
+          // ignore
+        }
+      };
+
+      syncBadge();
+
       unsubStore = useAppStore.subscribe((state) => {
         const nextMode = state.audioSettings.inputMode;
         const nextKey = state.audioSettings.pttKey;
@@ -135,6 +215,20 @@ export function initDesktopBridge(
           lastPttKey = nextKey;
           syncPttShortcut();
         }
+        if (state.desktopPrefs.closeToTray !== lastCloseToTray) {
+          lastCloseToTray = state.desktopPrefs.closeToTray;
+          import('@tauri-apps/api/core')
+            .then(({ invoke }) => invoke('set_close_to_tray', { enabled: lastCloseToTray }))
+            .catch(() => {});
+        }
+        if (state.desktopPrefs.shareGameActivity !== lastShareGame) {
+          lastShareGame = state.desktopPrefs.shareGameActivity;
+          if (!lastShareGame && lastGameName !== null) {
+            lastGameName = null;
+            socketClient.setActivity(null);
+          }
+        }
+        syncBadge();
       });
     } catch (err) {
       console.warn('[Desktop] Global shortcuts init failed:', err);
@@ -168,6 +262,7 @@ export function initDesktopBridge(
   return () => {
     disposed = true;
     if (updateTimer) clearTimeout(updateTimer);
+    if (gamePollTimer) clearInterval(gamePollTimer);
     unlistenMute?.();
     unlistenDeafen?.();
     unsubStore?.();
@@ -202,6 +297,13 @@ export async function sendNativeDesktopNotification(title: string, body: string)
     // ignore
   }
   return false;
+}
+
+export function flashDesktopWindow(): void {
+  if (!isTauri()) return;
+  import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('flash_window'))
+    .catch(() => {});
 }
 
 export async function getAutostartEnabled(): Promise<boolean> {

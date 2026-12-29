@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Gamepad2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -49,6 +50,7 @@ export function UserProfilePopout() {
     setCurrentUser,
     activeServerId,
     servers,
+    userActivities,
     upsertServer,
     upsertDm,
     setActiveDm,
@@ -523,6 +525,18 @@ export function UserProfilePopout() {
         {bio && (
           <div className="mt-2.5 text-[13px] text-gray-200 whitespace-pre-wrap leading-relaxed break-words">
             <MarkdownContent content={bio} />
+          </div>
+        )}
+
+        {resolvedMember.id && userActivities[resolvedMember.id] && status !== 'offline' && status !== 'invisible' && (
+          <div className="mt-2.5 bg-black/30 border border-white/[0.08] rounded-lg p-2.5 flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 flex-shrink-0">
+              <Gamepad2 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase text-indigo-300 tracking-wider">Играет в</div>
+              <div className="text-xs font-semibold text-white truncate">{userActivities[resolvedMember.id].name}</div>
+            </div>
           </div>
         )}
 

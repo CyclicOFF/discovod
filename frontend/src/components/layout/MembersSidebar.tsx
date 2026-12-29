@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ban, Check, User as UserIcon, UserMinus } from 'lucide-react';
+import { Ban, Check, Gamepad2, User as UserIcon, UserMinus } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerRole, UserPublic } from '../../lib/api';
@@ -16,10 +16,12 @@ interface MemberEntry {
 
 function MemberRow({
   entry,
+  activityName,
   onClick,
   onContextMenu
 }: {
   entry: MemberEntry;
+  activityName?: string;
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
   onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
 }) {
@@ -58,11 +60,16 @@ function MemberRow({
             fallbackColor={isOffline ? '#949ba4' : color}
           />
         </div>
-        {user.customStatus && (
+        {!isOffline && activityName ? (
+          <div className="text-[11px] text-indigo-300 flex items-center gap-1 truncate leading-tight mt-0.5">
+            <Gamepad2 className="w-3 h-3 flex-shrink-0" />
+            <span className="truncate">Играет в {activityName}</span>
+          </div>
+        ) : user.customStatus ? (
           <div className="text-[11px] text-discord-gray-300 truncate leading-tight mt-0.5">
             {user.customStatus}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );
@@ -78,7 +85,8 @@ export function MembersSidebar() {
     upsertServer,
     showMembersSidebar,
     mobileMembersOpen,
-    setMobileMembersOpen
+    setMobileMembersOpen,
+    userActivities
   } = useAppStore();
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; userId: string; rect: DOMRect } | null>(null);
 
@@ -235,6 +243,7 @@ export function MembersSidebar() {
               <MemberRow
                 key={entry.user.id}
                 entry={entry}
+                activityName={userActivities[entry.user.id]?.name}
                 onClick={(e) => {
                   e.stopPropagation();
                   setContextMenu(null);

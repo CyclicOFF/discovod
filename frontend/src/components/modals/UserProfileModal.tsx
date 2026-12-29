@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Check, MessageSquare, Pencil, Server, X } from 'lucide-react';
+import { Calendar, Check, Gamepad2, MessageSquare, Pencil, Server, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
@@ -21,7 +21,8 @@ export function UserProfileModal() {
     setActiveServer,
     upsertDm,
     setActiveDm,
-    openSettingsTab
+    openSettingsTab,
+    userActivities
   } = useAppStore();
 
   const [tab, setTab] = useState<'about' | 'servers'>('about');
@@ -249,6 +250,18 @@ export function UserProfileModal() {
         <div className="p-6 overflow-y-auto flex-1 bg-black/25">
           {tab === 'about' ? (
             <div className="flex flex-col gap-4">
+              {userActivities[user.id] && user.status !== 'offline' && user.status !== 'invisible' && (
+                <div className="bg-[#111216] border border-indigo-500/30 rounded-lg p-3 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 flex-shrink-0">
+                    <Gamepad2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold uppercase text-indigo-300 tracking-wider">Играет в</div>
+                    <div className="text-sm font-semibold text-white truncate">{userActivities[user.id].name}</div>
+                  </div>
+                </div>
+              )}
+
               {user.bio && (
                 <div>
                   <div className="text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Обо мне</div>

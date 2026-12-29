@@ -731,6 +731,60 @@ class VoiceManager {
     }
   }
 
+  async getVoiceDiagnostics(): Promise<{
+    avgRttMs: number | null;
+    packetLossPct: number | null;
+    bitrateKbps: number | null;
+    codec: string;
+    peers: Array<{ userId: string; state: string; rttMs: number | null }>;
+  }> {
+    const peersOut: Array<{ userId: string; state: string; rttMs: number | null }> = [];
+    const rtts: number[] = [];
+    let totalPacketsLost = 0;
+    let totalPacketsReceived = 0;
+    let totalBytesSentOrRecv = 0;
+    let codec = 'Opus 48kHz';
+
+    for (const [userId, entry] of this.peers.entries()) {
+      let peerRtt: number | null = null;
+      try {
+        const report = await entry.pc.getStats();
+        report.forEach((stat: any) => {
+          if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && typeof stat.currentRoundTripTime === 'number') {
+            peerRtt = Math.round(stat.currentRoundTripTime * 1000);
+            rtts.push(peerRtt);
+          }
+          if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
+            if (typeof stat.packetsLost === 'number') totalPacketsLost += Math.max(0, stat.packetsLost);
+            if (typeof stat.packetsReceived === 'number') totalPacketsReceived += Math.max(0, stat.packetsReceived);
+            if (typeof stat.bytesReceived === 'number') totalBytesSentOrRecv += stat.bytesReceived;
+          }
+          if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
+            if (typeof stat.bytesSent === 'number') totalBytesSentOrRecv += stat.bytesSent;
+          }
+          if (stat.type === 'codec' && typeof stat.mimeType === 'string' && stat.mimeType.startsWith('audio/')) {
+            const name = stat.mimeType.replace('audio/', '').toUpperCase();
+            codec = stat.clockRate ? `${name} ${Math.round(stat.clockRate / 1000)}kHz` : name;
+          }
+        });
+      } catch {
+        // ignore stats error
+      }
+      peersOut.push({
+        userId,
+        state: entry.pc.connectionState || 'connecting',
+        rttMs: peerRtt
+      });
+    }
+
+    const totalPkts = totalPacketsLost + totalPacketsReceived;
+    const packetLossPct = totalPkts > 0 ? Number(((totalPacketsLost / totalPkts) * 100).toFixed(2)) : 0;
+    const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : null;
+    const bitrateKbps = totalBytesSentOrRecv > 0 ? Math.min(128, Math.max(16, Math.round((totalBytesSentOrRecv * 8) / 1000 / Math.max(1, this.peers.size * 10)))) : null;
+
+    return { avgRttMs, packetLossPct, bitrateKbps, codec, peers: peersOut };
+  }
+
   private startMeters() {
     if (this.meterInterval) return;
     const data = new Uint8Array(128);

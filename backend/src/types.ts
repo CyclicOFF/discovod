@@ -377,6 +377,11 @@ export interface WebRtcSignalPayload {
   streamKinds?: Record<string, 'camera' | 'screen'>;
 }
 
+export interface UserActivity {
+  name: string;
+  startedAt: number;
+}
+
 export type ClientAction =
   | {
       action: 'SEND_MESSAGE';
@@ -490,6 +495,12 @@ export type ClientAction =
         serverId: string;
         soundId: string;
       };
+    }
+  | {
+      action: 'SET_ACTIVITY';
+      payload: {
+        activity: UserActivity | null;
+      };
     };
 
 export type ServerEvent =
@@ -502,6 +513,7 @@ export type ServerEvent =
         dms: DmChannel[];
         readStates: Record<string, number>;
         voiceStates: Record<string, VoiceParticipant[]>;
+        activities?: Record<string, UserActivity>;
         bookmarkedIds?: string[];
         favoriteGifs?: FavoriteGif[];
       };
@@ -584,6 +596,13 @@ export type ServerEvent =
       payload: {
         userId: string;
         status: UserStatus;
+      };
+    }
+  | {
+      type: 'ACTIVITY_UPDATE';
+      payload: {
+        userId: string;
+        activity: UserActivity | null;
       };
     }
   | {

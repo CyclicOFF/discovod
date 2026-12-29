@@ -19,6 +19,67 @@ import { playDeafenSound, playMuteSound } from '../lib/sound';
 const APPEARANCE_KEY = 'discovod_appearance';
 const AUDIO_KEY = 'discovod_audio';
 const UX_KEY = 'discovod_ux';
+const FOLDERS_KEY = 'discovod_server_folders';
+const DESKTOP_PREFS_KEY = 'discovod_desktop_prefs';
+
+export interface UserActivity {
+  name: string;
+  startedAt: number;
+}
+
+export interface ServerFolder {
+  id: string;
+  name: string;
+  color: string;
+  serverIds: string[];
+  collapsed: boolean;
+}
+
+export interface DesktopPrefs {
+  shareGameActivity: boolean;
+  closeToTray: boolean;
+}
+
+function loadServerFolders(): ServerFolder[] {
+  try {
+    const raw = localStorage.getItem(FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveServerFolders(folders: ServerFolder[]) {
+  try {
+    localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders));
+  } catch {
+    // ignore
+  }
+}
+
+function loadDesktopPrefs(): DesktopPrefs {
+  try {
+    const raw = localStorage.getItem(DESKTOP_PREFS_KEY);
+    if (!raw) return { shareGameActivity: true, closeToTray: true };
+    const parsed = JSON.parse(raw);
+    return {
+      shareGameActivity: parsed?.shareGameActivity !== false,
+      closeToTray: parsed?.closeToTray !== false
+    };
+  } catch {
+    return { shareGameActivity: true, closeToTray: true };
+  }
+}
+
+function saveDesktopPrefs(prefs: DesktopPrefs) {
+  try {
+    localStorage.setItem(DESKTOP_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
 
 interface UxPrefs {
   showMembersSidebar: boolean;
@@ -311,6 +372,21 @@ interface AppState {
   profileModalUserId: string | null;
   profileModalInitialTab: 'about' | 'servers';
   setProfileModalUserId: (userId: string | null, tab?: 'about' | 'servers') => void;
+
+  userActivities: Record<string, UserActivity>;
+  setUserActivities: (activities: Record<string, UserActivity>) => void;
+  setUserActivity: (userId: string, activity: UserActivity | null) => void;
+
+  serverFolders: ServerFolder[];
+  createServerFolder: (serverId: string, name?: string, color?: string) => void;
+  addServerToFolder: (folderId: string, serverId: string) => void;
+  removeServerFromFolder: (serverId: string) => void;
+  toggleServerFolder: (folderId: string) => void;
+  updateServerFolder: (folderId: string, partial: Partial<Pick<ServerFolder, 'name' | 'color'>>) => void;
+  deleteServerFolder: (folderId: string) => void;
+
+  desktopPrefs: DesktopPrefs;
+  setDesktopPrefs: (partial: Partial<DesktopPrefs>) => void;
 
   isMuted: boolean;
   isDeafened: boolean;
@@ -689,6 +765,91 @@ export const useAppStore = create<AppState>((set) => ({
   profileModalInitialTab: 'about',
   setProfileModalUserId: (userId, tab = 'about') =>
     set({ profileModalUserId: userId, profileModalInitialTab: tab }),
+
+  userActivities: {},
+  setUserActivities: (activities) => set({ userActivities: activities || {} }),
+  setUserActivity: (userId, activity) =>
+    set((state) => {
+      const next = { ...state.userActivities };
+      if (activity) {
+        next[userId] = activity;
+      } else {
+        delete next[userId];
+      }
+      return { userActivities: next };
+    }),
+
+  serverFolders: loadServerFolders(),
+  createServerFolder: (serverId, name = 'Папка серверов', color = '#5865F2') =>
+    set((state) => {
+      const cleaned = state.serverFolders
+        .map((f) => ({ ...f, serverIds: f.serverIds.filter((id) => id !== serverId) }))
+        .filter((f) => f.serverIds.length > 0);
+      const next: ServerFolder[] = [
+        ...cleaned,
+        {
+          id: `folder-${Date.now()}`,
+          name,
+          color,
+          serverIds: [serverId],
+          collapsed: false
+        }
+      ];
+      saveServerFolders(next);
+      return { serverFolders: next };
+    }),
+  addServerToFolder: (folderId, serverId) =>
+    set((state) => {
+      const next = state.serverFolders
+        .map((f) => {
+          const without = f.serverIds.filter((id) => id !== serverId);
+          if (f.id === folderId) {
+            return { ...f, serverIds: [...without, serverId] };
+          }
+          return { ...f, serverIds: without };
+        })
+        .filter((f) => f.serverIds.length > 0);
+      saveServerFolders(next);
+      return { serverFolders: next };
+    }),
+  removeServerFromFolder: (serverId) =>
+    set((state) => {
+      const next = state.serverFolders
+        .map((f) => ({ ...f, serverIds: f.serverIds.filter((id) => id !== serverId) }))
+        .filter((f) => f.serverIds.length > 0);
+      saveServerFolders(next);
+      return { serverFolders: next };
+    }),
+  toggleServerFolder: (folderId) =>
+    set((state) => {
+      const next = state.serverFolders.map((f) =>
+        f.id === folderId ? { ...f, collapsed: !f.collapsed } : f
+      );
+      saveServerFolders(next);
+      return { serverFolders: next };
+    }),
+  updateServerFolder: (folderId, partial) =>
+    set((state) => {
+      const next = state.serverFolders.map((f) =>
+        f.id === folderId ? { ...f, ...partial } : f
+      );
+      saveServerFolders(next);
+      return { serverFolders: next };
+    }),
+  deleteServerFolder: (folderId) =>
+    set((state) => {
+      const next = state.serverFolders.filter((f) => f.id !== folderId);
+      saveServerFolders(next);
+      return { serverFolders: next };
+    }),
+
+  desktopPrefs: loadDesktopPrefs(),
+  setDesktopPrefs: (partial) =>
+    set((state) => {
+      const next = { ...state.desktopPrefs, ...partial };
+      saveDesktopPrefs(next);
+      return { desktopPrefs: next };
+    }),
 
   isMuted: false,
   isDeafened: false,
