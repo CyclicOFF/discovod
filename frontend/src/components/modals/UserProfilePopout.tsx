@@ -311,7 +311,7 @@ export function UserProfilePopout() {
 
         {/* Top-right ... menu */}
         {resolvedMember.id && (
-          <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <div className="absolute top-2.5 right-2.5 z-40 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
             {!isSelf && (
               <button
                 type="button"
@@ -335,7 +335,7 @@ export function UserProfilePopout() {
                 <MoreHorizontal className="w-4 h-4" />
               </button>
               {topMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-48 bg-[#111214] border border-white/[0.08] rounded-lg shadow-2xl p-1 flex flex-col gap-0.5 text-xs animate-popout-in">
+                <div className="absolute right-0 mt-1.5 w-48 z-50 bg-[#111214] border border-white/[0.08] rounded-lg shadow-2xl p-1 flex flex-col gap-0.5 text-xs animate-popout-in">
                   <button
                     type="button"
                     onClick={() => {
