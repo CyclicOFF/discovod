@@ -36,6 +36,7 @@ export interface UserRow {
   name_effect?: NameEffect | null;
   name_color_primary?: string | null;
   name_color_secondary?: string | null;
+  custom_status_expires_at?: number | null;
 }
 
 export interface UserPublic {
@@ -62,6 +63,7 @@ export interface UserPublic {
   nameEffect?: NameEffect | null;
   nameColorPrimary?: string | null;
   nameColorSecondary?: string | null;
+  customStatusExpiresAt?: number | null;
 }
 
 export interface UserSessionRow {
@@ -143,6 +145,7 @@ export interface ServerMember {
   userId: string;
   joinedAt: number;
   roleIds: string[];
+  timeoutUntil?: number | null;
 }
 
 export interface ServerEmoji {
@@ -177,6 +180,7 @@ export interface ServerFull {
   id: string;
   name: string;
   iconUrl: string | null;
+  bannerUrl?: string | null;
   ownerId: string;
   createdAt: number;
   categories: ServerCategory[];

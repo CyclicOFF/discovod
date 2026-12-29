@@ -60,6 +60,7 @@ export function UserProfilePopout() {
   const popoutRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
   const [customStatusInput, setCustomStatusInput] = useState('');
+  const [statusExpiryChoice, setStatusExpiryChoice] = useState<'never' | '30' | '60' | '240' | 'today'>('never');
   const [editingBubble, setEditingBubble] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [topMenuOpen, setTopMenuOpen] = useState(false);
@@ -231,8 +232,22 @@ export function UserProfilePopout() {
 
   const saveCustomStatus = async (value: string) => {
     if (!currentUser) return;
+    const clean = value.trim();
+    let customStatusExpiresAt: number | null = null;
+    if (clean && statusExpiryChoice !== 'never') {
+      if (statusExpiryChoice === 'today') {
+        const end = new Date();
+        end.setHours(23, 59, 59, 999);
+        customStatusExpiresAt = end.getTime();
+      } else {
+        customStatusExpiresAt = Date.now() + Number(statusExpiryChoice) * 60_000;
+      }
+    }
     try {
-      const { user } = await api.updateProfile({ customStatus: value.trim() });
+      const { user } = await api.updateProfile({
+        customStatus: clean,
+        customStatusExpiresAt
+      });
       setCurrentUser(user);
       setEditingBubble(false);
     } catch (err) {
@@ -408,37 +423,60 @@ export function UserProfilePopout() {
             </div>
 
             {isSelf && editingBubble ? (
-              <div className="flex-1 bg-[#18191e] border border-discord-blue/70 rounded-xl px-2.5 py-1.5 shadow-xl flex items-center gap-1.5">
-                <input
-                  type="text"
-                  autoFocus
-                  maxLength={128}
-                  value={customStatusInput}
-                  onChange={(e) => setCustomStatusInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      saveCustomStatus(customStatusInput);
-                    } else if (e.key === 'Escape') {
-                      setEditingBubble(false);
-                    }
-                  }}
-                  placeholder="Задать статус..."
-                  className="w-full bg-transparent text-xs text-white placeholder-[#6d6f78] outline-none"
-                />
-                {customStatusInput && (
+              <div className="flex-1 bg-[#18191e] border border-discord-blue/70 rounded-xl px-2.5 py-1.5 shadow-xl flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={128}
+                    value={customStatusInput}
+                    onChange={(e) => setCustomStatusInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        saveCustomStatus(customStatusInput);
+                      } else if (e.key === 'Escape') {
+                        setEditingBubble(false);
+                      }
+                    }}
+                    placeholder="Задать статус..."
+                    className="w-full bg-transparent text-xs text-white placeholder-[#6d6f78] outline-none"
+                  />
+                  {customStatusInput && (
+                    <button
+                      type="button"
+                      title="Очистить статус"
+                      onClick={() => {
+                        setCustomStatusInput('');
+                        saveCustomStatus('');
+                      }}
+                      className="text-discord-gray-400 hover:text-red-400 cursor-pointer flex-shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                  <select
+                    value={statusExpiryChoice}
+                    onChange={(e) => setStatusExpiryChoice(e.target.value as any)}
+                    className="bg-[#111214] text-[10px] text-gray-300 rounded px-1.5 py-0.5 outline-none border border-white/[0.06]"
+                    title="Очистить статус через"
+                  >
+                    <option value="never">Не очищать</option>
+                    <option value="30">30 минут</option>
+                    <option value="60">1 час</option>
+                    <option value="240">4 часа</option>
+                    <option value="today">Сегодня</option>
+                  </select>
                   <button
                     type="button"
-                    title="Очистить статус"
-                    onClick={() => {
-                      setCustomStatusInput('');
-                      saveCustomStatus('');
-                    }}
-                    className="text-discord-gray-400 hover:text-red-400 cursor-pointer flex-shrink-0"
+                    onClick={() => saveCustomStatus(customStatusInput)}
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded bg-discord-blue text-white cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    Ок
                   </button>
-                )}
+                </div>
               </div>
             ) : (
               <div

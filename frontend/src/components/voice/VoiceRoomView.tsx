@@ -75,6 +75,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
     mediaVersion,
     toggleMute,
     toggleDeafen,
+    userVolumes,
     messagesByChannel,
     readStates,
     typingByChannel,
@@ -84,8 +85,30 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
 
   const [focusedUserId, setFocusedUserId] = useState<string | null>(null);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
-  const [shareRes, setShareRes] = useState<'720p' | '1080p'>('1080p');
-  const [shareFps, setShareFps] = useState<30 | 60>(30);
+  const [shareRes, setShareRes] = useState<'720p' | '1080p' | 'source'>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('discovod_share_prefs') || '{}');
+      return saved.res === '720p' || saved.res === 'source' ? saved.res : '1080p';
+    } catch {
+      return '1080p';
+    }
+  });
+  const [shareFps, setShareFps] = useState<15 | 30 | 60>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('discovod_share_prefs') || '{}');
+      return saved.fps === 15 || saved.fps === 60 ? saved.fps : 30;
+    } catch {
+      return 30;
+    }
+  });
+  const [shareAudio, setShareAudio] = useState<boolean>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('discovod_share_prefs') || '{}');
+      return saved.audio !== false;
+    } catch {
+      return true;
+    }
+  });
 
   // Side text chat state
   const [chatInput, setChatInput] = useState('');
@@ -255,7 +278,24 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
         )}
 
         {/* Hover action buttons */}
-        <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+          {!isSelf && isWatchingThis && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-black/75 text-white text-[11px]"
+              title="Громкость участника / стрима"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-discord-gray-300 flex-shrink-0" />
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={userVolumes[p.userId] ?? 100}
+                onChange={(e) => voiceManager.updatePeerVolume(p.userId, Number(e.target.value))}
+                className="w-16 accent-discord-blue cursor-pointer"
+              />
+            </div>
+          )}
           {isWatchingThis && (
             <button
               type="button"
@@ -481,47 +521,71 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               </button>
 
               {shareMenuOpen && !isScreenSharing && (
-                <div className="absolute bottom-16 left-1/2 -translate-x-1/2 w-[250px] bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-2xl p-4 z-50">
-                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-3">
-                    Качество трансляции
+                <div className="absolute bottom-16 left-1/2 -translate-x-1/2 w-[275px] bg-[#2b2d31] border border-white/[0.08] rounded-xl shadow-2xl p-4 z-50 animate-popout-in">
+                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2.5">
+                    Разрешение
                   </div>
-                  <div className="flex gap-2 mb-3">
-                    {(['720p', '1080p'] as const).map((r) => (
+                  <div className="flex gap-1.5 mb-3">
+                    {([
+                      { id: '720p', label: '720p' },
+                      { id: '1080p', label: '1080p' },
+                      { id: 'source', label: 'Макс' }
+                    ] as const).map((r) => (
                       <button
-                        key={r}
+                        key={r.id}
                         type="button"
-                        onClick={() => setShareRes(r)}
+                        onClick={() => setShareRes(r.id)}
                         className={cn(
-                          'flex-1 py-1.5 rounded text-xs font-medium cursor-pointer',
-                          shareRes === r ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-gray-300'
+                          'flex-1 py-1.5 rounded text-xs font-medium cursor-pointer transition-colors',
+                          shareRes === r.id ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-gray-300 hover:text-white'
                         )}
                       >
-                        {r}
+                        {r.label}
                       </button>
                     ))}
                   </div>
-                  <div className="flex gap-2 mb-4">
-                    {([30, 60] as const).map((f) => (
+                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                    Частота кадров
+                  </div>
+                  <div className="flex gap-1.5 mb-3.5">
+                    {([15, 30, 60] as const).map((f) => (
                       <button
                         key={f}
                         type="button"
                         onClick={() => setShareFps(f)}
                         className={cn(
-                          'flex-1 py-1.5 rounded text-xs font-medium cursor-pointer',
-                          shareFps === f ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-gray-300'
+                          'flex-1 py-1.5 rounded text-xs font-medium cursor-pointer transition-colors',
+                          shareFps === f ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-gray-300 hover:text-white'
                         )}
                       >
                         {f} FPS
                       </button>
                     ))}
                   </div>
+                  <label className="flex items-center justify-between text-xs text-gray-200 mb-4 cursor-pointer select-none bg-[#1e1f22] px-3 py-2 rounded">
+                    <span>Передавать звук</span>
+                    <input
+                      type="checkbox"
+                      checked={shareAudio}
+                      onChange={(e) => setShareAudio(e.target.checked)}
+                      className="accent-discord-blue w-4 h-4 cursor-pointer"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() => {
+                      try {
+                        localStorage.setItem(
+                          'discovod_share_prefs',
+                          JSON.stringify({ res: shareRes, fps: shareFps, audio: shareAudio })
+                        );
+                      } catch {
+                        // ignore
+                      }
                       setShareMenuOpen(false);
-                      voiceManager.startScreenShare({ resolution: shareRes, fps: shareFps });
+                      voiceManager.startScreenShare({ resolution: shareRes, fps: shareFps, audio: shareAudio });
                     }}
-                    className="w-full py-2 rounded bg-green-600 hover:bg-green-700 text-white text-sm font-medium cursor-pointer"
+                    className="w-full py-2 rounded bg-green-600 hover:bg-green-700 text-white text-sm font-medium cursor-pointer transition-colors"
                   >
                     Начать трансляцию
                   </button>

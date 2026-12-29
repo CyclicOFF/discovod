@@ -366,8 +366,16 @@ export function ChatArea() {
       ? Math.ceil((slowmodeExpiresAt - slowmodeNow) / 1000)
       : 0;
 
+  const myServerMember = !isDm && activeServer && currentUser?.id
+    ? activeServer.members.find((m) => m.userId === currentUser.id)
+    : undefined;
+  const timeoutRemainingMin =
+    myServerMember?.timeoutUntil && myServerMember.timeoutUntil > slowmodeNow
+      ? Math.max(1, Math.ceil((myServerMember.timeoutUntil - slowmodeNow) / 60000))
+      : 0;
+
   const handleSendCurrent = async () => {
-    if (!activeChannelId || uploadingFiles || slowmodeRemainingSec > 0) return;
+    if (!activeChannelId || uploadingFiles || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0) return;
     const text = inputValue.trim();
     if (!text && pendingFiles.length === 0) return;
 
@@ -1485,13 +1493,15 @@ export function ChatArea() {
                   onChange={handleInputChange}
                   onPaste={handlePaste}
                   onKeyDown={handleKeyDown}
-                  disabled={uploadingFiles || slowmodeRemainingSec > 0}
+                  disabled={uploadingFiles || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0}
                   placeholder={
                     uploadingFiles
                       ? 'Загрузка файлов...'
-                      : slowmodeRemainingSec > 0
-                        ? `Медленный режим: подождите ${slowmodeRemainingSec} с...`
-                        : `Написать в #${channelName}`
+                      : timeoutRemainingMin > 0
+                        ? `Вы в тайм-ауте на этом сервере ещё ${timeoutRemainingMin} мин.`
+                        : slowmodeRemainingSec > 0
+                          ? `Медленный режим: подождите ${slowmodeRemainingSec} с...`
+                          : `Написать в #${channelName}`
                   }
                   className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400 disabled:opacity-60"
                 />

@@ -13,6 +13,7 @@ import {
   getUserBookmarkedIds,
   getUserFavoriteGifs,
   getUserReadStates,
+  isMemberTimedOut,
   markChannelRead,
   removeMessage,
   saveMessage,
@@ -63,6 +64,7 @@ export interface GatewayController {
   broadcastDmDelete: (dmId: string, userIds: string[]) => void;
   broadcastMessageCreate: (channelId: string, message: Message) => void;
   disconnectSessions: (userId: string, sessionIds: string[]) => void;
+  kickFromServerVoice: (serverId: string, userId: string) => void;
 }
 
 export function attachWebSocketGateway(server: http.Server): GatewayController {
@@ -249,6 +251,17 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     });
   }
 
+  function kickFromServerVoice(serverId: string, userId: string) {
+    const chId = userVoiceChannel.get(userId);
+    if (!chId) return;
+    const ch = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(chId) as
+      | { server_id: string }
+      | undefined;
+    if (ch?.server_id === serverId && removeFromVoice(userId)) {
+      broadcastVoiceStates();
+    }
+  }
+
   function disconnectSessions(userId: string, sessionIds: string[]) {
     if (sessionIds.length === 0) return;
     const targetSet = new Set(sessionIds);
@@ -395,6 +408,14 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     switch (action.action) {
       case 'SEND_MESSAGE': {
         const { channelId, content, replyToId, attachments, poll, forwardedFrom } = action.payload ?? {};
+        if (typeof channelId === 'string') {
+          const chRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
+            | { server_id: string }
+            | undefined;
+          if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
+            return;
+          }
+        }
         const cleanContent = typeof content === 'string' ? content.trim() : '';
         const cleanAttachments: MessageAttachment[] = Array.isArray(attachments)
           ? attachments
@@ -631,6 +652,12 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       case 'REACTION_TOGGLE': {
         const { channelId, messageId, emoji } = action.payload ?? {};
         if (!channelId || !messageId || typeof emoji !== 'string' || !emoji.trim()) return;
+        const chRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string }
+          | undefined;
+        if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
+          return;
+        }
 
         const existing = getMessageById(messageId);
         if (!existing) return;
@@ -713,6 +740,12 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       case 'VOICE_JOIN': {
         const channelId = action.payload?.channelId;
         if (!channelId || typeof channelId !== 'string') return;
+        const chRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string }
+          | undefined;
+        if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
+          return;
+        }
         removeFromVoice(client.userId);
         let chMap = voiceByChannel.get(channelId);
         if (!chMap) {
@@ -999,6 +1032,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     broadcastDmUpdate,
     broadcastDmDelete,
     broadcastMessageCreate,
-    disconnectSessions
+    disconnectSessions,
+    kickFromServerVoice
   };
 }

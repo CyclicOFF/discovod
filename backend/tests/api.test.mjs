@@ -1108,4 +1108,57 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(clearBody.user.nameColorPrimary, null);
     assert.equal(clearBody.user.nameColorSecondary, null);
   });
+
+  test('Custom status expiration, server banner deletion, and member timeout work', async () => {
+    const expiresAt = Date.now() + 3600_000;
+    const statusRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        customStatus: 'В рейде',
+        customStatusExpiresAt: expiresAt
+      })
+    });
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.user.customStatus, 'В рейде');
+    assert.equal(statusBody.user.customStatusExpiresAt, Math.floor(expiresAt));
+
+    const clearBannerRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/banner`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(clearBannerRes.status, 200);
+    const clearBannerBody = await clearBannerRes.json();
+    assert.equal(clearBannerBody.server.bannerUrl, null);
+
+    const toRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${secondUser.id}/timeout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ durationMinutes: 10, reason: 'Тест' })
+    });
+    assert.equal(toRes.status, 200);
+    const toBody = await toRes.json();
+    const timedMember = toBody.server.members.find((m) => m.userId === secondUser.id);
+    assert.ok(timedMember.timeoutUntil > Date.now());
+
+    const clearToRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/${secondUser.id}/timeout`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ durationMinutes: null })
+    });
+    assert.equal(clearToRes.status, 200);
+    const clearToBody = await clearToRes.json();
+    const clearedMember = clearToBody.server.members.find((m) => m.userId === secondUser.id);
+    assert.equal(clearedMember.timeoutUntil, null);
+  });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ban, Check, Gamepad2, User as UserIcon, UserMinus } from 'lucide-react';
+import { Ban, Check, Clock, Gamepad2, User as UserIcon, UserMinus } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerRole, UserPublic } from '../../lib/api';
@@ -12,6 +12,7 @@ interface MemberEntry {
   roleIds: string[];
   color: string;
   highestHoistRole: ServerRole | null;
+  timeoutUntil?: number | null;
 }
 
 function MemberRow({
@@ -25,7 +26,8 @@ function MemberRow({
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
   onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
 }) {
-  const { user, color } = entry;
+  const { user, color, timeoutUntil } = entry;
+  const isTimedOut = Boolean(timeoutUntil && timeoutUntil > Date.now());
   const isOffline = user.status === 'offline' || user.status === 'invisible';
   const avatarSrc = resolveAssetUrl(user.avatarUrl);
 
@@ -51,7 +53,7 @@ function MemberRow({
       </div>
 
       <div className="flex-1 min-w-0">
-        <div className="font-medium truncate leading-tight text-[15px]">
+        <div className="font-medium truncate leading-tight text-[15px] flex items-center gap-1.5">
           <StyledDisplayName
             name={user.displayName}
             effect={isOffline ? null : user.nameEffect}
@@ -59,6 +61,11 @@ function MemberRow({
             secondaryColor={user.nameColorSecondary}
             fallbackColor={isOffline ? '#949ba4' : color}
           />
+          {isTimedOut && (
+            <span title="Тайм-аут">
+              <Clock className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+            </span>
+          )}
         </div>
         {!isOffline && activityName ? (
           <div className="text-[11px] text-indigo-300 flex items-center gap-1 truncate leading-tight mt-0.5">
@@ -129,7 +136,8 @@ export function MembersSidebar() {
       user,
       roleIds: m.roleIds,
       color: highestRole?.color || '#e3e5e8',
-      highestHoistRole
+      highestHoistRole,
+      timeoutUntil: m.timeoutUntil || null
     });
   }
 
@@ -213,6 +221,16 @@ export function MembersSidebar() {
       upsertServer(res.server);
     } catch (err) {
       console.error('Failed to ban member:', err);
+    }
+  };
+
+  const handleTimeout = async (userId: string, durationMinutes: number | null) => {
+    setContextMenu(null);
+    try {
+      const res = await api.timeoutMember(activeServer.id, userId, durationMinutes);
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to timeout member:', err);
     }
   };
 
@@ -323,6 +341,45 @@ export function MembersSidebar() {
           {!ctxIsOwner && !ctxIsSelf && (canKick || canBan) && (
             <>
               <div className="my-1 border-b border-[#2b2d31]" />
+              {canKick && (
+                <>
+                  {ctxEntry.timeoutUntil && ctxEntry.timeoutUntil > Date.now() ? (
+                    <button
+                      type="button"
+                      onClick={() => handleTimeout(ctxEntry.user.id, null)}
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded text-emerald-400 hover:bg-emerald-600 hover:text-white cursor-pointer transition-colors"
+                    >
+                      <span>Снять тайм-аут</span>
+                      <Clock className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <div className="px-2.5 py-1">
+                      <div className="text-[11px] font-bold uppercase text-amber-400 flex items-center gap-1 mb-1">
+                        <Clock className="w-3 h-3" />
+                        Тайм-аут
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[
+                          { label: '1м', mins: 1 },
+                          { label: '5м', mins: 5 },
+                          { label: '10м', mins: 10 },
+                          { label: '1ч', mins: 60 },
+                          { label: '1д', mins: 1440 }
+                        ].map((d) => (
+                          <button
+                            key={d.mins}
+                            type="button"
+                            onClick={() => handleTimeout(ctxEntry.user.id, d.mins)}
+                            className="flex-1 py-1 rounded bg-[#1e1f22] hover:bg-amber-500 hover:text-black text-[11px] font-semibold text-gray-200 cursor-pointer transition-colors"
+                          >
+                            {d.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
               {canKick && (
                 <button
                   type="button"

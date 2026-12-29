@@ -88,6 +88,9 @@ if (!userColSet.has('name_color_primary')) {
 if (!userColSet.has('name_color_secondary')) {
   db.exec('ALTER TABLE users ADD COLUMN name_color_secondary TEXT;');
 }
+if (!userColSet.has('custom_status_expires_at')) {
+  db.exec('ALTER TABLE users ADD COLUMN custom_status_expires_at INTEGER;');
+}
 
 // Active user sessions table
 db.exec(`
@@ -216,6 +219,18 @@ if (!chColSet.has('allowed_role_ids')) {
 }
 if (!chColSet.has('slowmode_seconds')) {
   db.exec('ALTER TABLE channels ADD COLUMN slowmode_seconds INTEGER NOT NULL DEFAULT 0;');
+}
+
+const srvColumns = db.prepare('PRAGMA table_info(servers)').all() as Array<{ name: string }>;
+const srvColSet = new Set(srvColumns.map((c) => c.name));
+if (!srvColSet.has('banner_url')) {
+  db.exec('ALTER TABLE servers ADD COLUMN banner_url TEXT;');
+}
+
+const smColumns = db.prepare('PRAGMA table_info(server_members)').all() as Array<{ name: string }>;
+const smColSet = new Set(smColumns.map((c) => c.name));
+if (!smColSet.has('timeout_until')) {
+  db.exec('ALTER TABLE server_members ADD COLUMN timeout_until INTEGER;');
 }
 
 db.exec(`
@@ -423,9 +438,18 @@ function parsePermissions(raw: string): Permission[] {
   }
 }
 
+export function isMemberTimedOut(serverId: string, userId: string): number | null {
+  const row = db
+    .prepare('SELECT timeout_until FROM server_members WHERE server_id = ? AND user_id = ?')
+    .get(serverId, userId) as { timeout_until: number | null } | undefined;
+  if (!row || !row.timeout_until) return null;
+  const until = Number(row.timeout_until);
+  return until > Date.now() ? until : null;
+}
+
 export function getServerFull(serverId: string): ServerFull | null {
   const s = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as
-    | { id: string; name: string; icon_url: string | null; owner_id: string; created_at: number }
+    | { id: string; name: string; icon_url: string | null; banner_url?: string | null; owner_id: string; created_at: number }
     | undefined;
 
   if (!s) return null;
@@ -492,9 +516,10 @@ export function getServerFull(serverId: string): ServerFull | null {
     permissions: parsePermissions(r.permissions)
   }));
 
-  const memberRows = db.prepare('SELECT user_id, joined_at FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
+  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
     user_id: string;
     joined_at: number;
+    timeout_until: number | null;
   }>;
 
   const memberRoleRows = db.prepare('SELECT user_id, role_id FROM member_roles WHERE server_id = ?').all(serverId) as Array<{
@@ -512,7 +537,8 @@ export function getServerFull(serverId: string): ServerFull | null {
   const members: ServerMember[] = memberRows.map((m) => ({
     userId: m.user_id,
     joinedAt: Number(m.joined_at),
-    roleIds: roleMap.get(m.user_id) || []
+    roleIds: roleMap.get(m.user_id) || [],
+    timeoutUntil: m.timeout_until && Number(m.timeout_until) > Date.now() ? Number(m.timeout_until) : null
   }));
 
   const emojis = (
@@ -575,6 +601,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     id: s.id,
     name: s.name,
     iconUrl: s.icon_url,
+    bannerUrl: s.banner_url || null,
     ownerId: s.owner_id,
     createdAt: Number(s.created_at),
     categories,

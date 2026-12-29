@@ -109,6 +109,7 @@ export function createUsersRouter(gateway: GatewayController): Router {
       bio,
       bannerColor,
       customStatus,
+      customStatusExpiresAt,
       status,
       profileThemePrimary,
       profileThemeAccent,
@@ -161,6 +162,20 @@ export function createUsersRouter(gateway: GatewayController): Router {
       }
       updates.push('custom_status = ?');
       params.push(clean);
+      if (!clean) {
+        updates.push('custom_status_expires_at = NULL');
+      }
+    }
+
+    if (customStatusExpiresAt !== undefined) {
+      if (customStatusExpiresAt === null) {
+        updates.push('custom_status_expires_at = NULL');
+      } else if (typeof customStatusExpiresAt === 'number' && Number.isFinite(customStatusExpiresAt) && customStatusExpiresAt > Date.now()) {
+        updates.push('custom_status_expires_at = ?');
+        params.push(Math.floor(customStatusExpiresAt));
+      } else {
+        updates.push('custom_status_expires_at = NULL');
+      }
     }
 
     if (bannerColor !== undefined) {

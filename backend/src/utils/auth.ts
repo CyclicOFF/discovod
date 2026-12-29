@@ -101,6 +101,8 @@ export function extractClientIp(
 }
 
 export function toPublicUser(row: UserRow): UserPublic {
+  const expiresAt = row.custom_status_expires_at ? Number(row.custom_status_expires_at) : null;
+  const expired = Boolean(expiresAt && expiresAt <= Date.now());
   return {
     id: row.id,
     username: row.username,
@@ -112,7 +114,8 @@ export function toPublicUser(row: UserRow): UserPublic {
     bio: row.bio,
     pronouns: row.pronouns,
     status: row.status,
-    customStatus: row.custom_status,
+    customStatus: expired ? '' : row.custom_status,
+    customStatusExpiresAt: expired ? null : expiresAt,
     isAdmin: Boolean(row.is_admin),
     createdAt: Number(row.created_at),
     has2fa: Boolean(row.totp_enabled),

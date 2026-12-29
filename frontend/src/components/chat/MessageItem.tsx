@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, BarChart2, Bookmark, Check, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, SmilePlus, Star, Trash2, X } from 'lucide-react';
+import { ArrowRight, BarChart2, Bookmark, Check, Copy, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, Play, SmilePlus, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
@@ -11,6 +11,18 @@ import { MarkdownContent } from './MarkdownContent';
 import { EmojiPicker } from './EmojiPicker';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 import { StyledDisplayName } from '../common/StyledDisplayName';
+
+function extractYouTubeIds(text: string): string[] {
+  if (!text) return [];
+  const regex = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/g;
+  const ids = new Set<string>();
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match[1]) ids.add(match[1]);
+    if (ids.size >= 2) break;
+  }
+  return Array.from(ids);
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;
@@ -66,7 +78,36 @@ export function MessageItem({
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
   const [lightboxUrl, setLightboxUrl] = useState<{ url: string; name: string } | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState<1 | 1.75 | 2.5>(1);
+  const [playingYoutubeId, setPlayingYoutubeId] = useState<string | null>(null);
+  const [msgCtx, setMsgCtx] = useState<{ x: number; y: number } | null>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!lightboxUrl) {
+      setLightboxZoom(1);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxUrl(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxUrl]);
+
+  useEffect(() => {
+    if (!msgCtx) return;
+    const close = () => setMsgCtx(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMsgCtx(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [msgCtx]);
 
   useEffect(() => {
     if (!pickerAnchor) return;
@@ -265,7 +306,20 @@ export function MessageItem({
   return (
     <div
       data-message-id={message.id}
-      onContextMenu={(e) => onContextMenu && onContextMenu(e, message.id)}
+      onContextMenu={(e) => {
+        if (onContextMenu) {
+          onContextMenu(e, message.id);
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const menuW = 224;
+        const menuH = 340;
+        setMsgCtx({
+          x: Math.max(12, Math.min(e.clientX, window.innerWidth - menuW - 12)),
+          y: Math.max(12, Math.min(e.clientY, window.innerHeight - menuH - 12))
+        });
+      }}
       className={cn(
         'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0',
         showHeader && !compactMode ? 'mt-[17px]' : '',
@@ -655,6 +709,65 @@ export function MessageItem({
         </div>
       )}
 
+      {/* YouTube Embeds */}
+      {(() => {
+        const ytIds = extractYouTubeIds(content);
+        if (ytIds.length === 0) return null;
+        return (
+          <div className={cn('flex flex-col gap-2 mt-1.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
+            {ytIds.map((ytId) => {
+              const isPlaying = playingYoutubeId === ytId;
+              return (
+                <div
+                  key={ytId}
+                  className="max-w-[440px] w-full rounded-lg overflow-hidden bg-[#18191e] border border-white/[0.08] border-l-[3px] border-l-[#ff0033] shadow-sm"
+                >
+                  <div className="px-3 py-1.5 text-[11px] font-semibold text-discord-gray-300 flex items-center justify-between">
+                    <span>YouTube</span>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${ytId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#00a8fc] hover:underline"
+                    >
+                      Открыть на сайте
+                    </a>
+                  </div>
+                  <div className="relative aspect-video bg-black">
+                    {isPlaying ? (
+                      <iframe
+                        src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1`}
+                        title="YouTube video player"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                        className="w-full h-full border-0"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPlayingYoutubeId(ytId)}
+                        className="w-full h-full relative group/yt cursor-pointer block"
+                      >
+                        <img
+                          src={`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`}
+                          alt="YouTube preview"
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 bg-black/25 group-hover/yt:bg-black/40 transition-colors flex items-center justify-center">
+                          <div className="w-14 h-10 rounded-xl bg-[#ff0033] group-hover/yt:scale-110 transition-transform flex items-center justify-center shadow-lg">
+                            <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                          </div>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
+
       {/* Embeds */}
       {message.embeds && message.embeds.length > 0 && (
         <div className={cn('flex flex-col gap-2 mt-1.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
@@ -796,34 +909,193 @@ export function MessageItem({
       )}
 
       {/* Lightbox */}
-      {lightboxUrl && (
-        <div
-          onClick={() => setLightboxUrl(null)}
-          className="fixed inset-0 z-[300] bg-black/85 flex flex-col items-center justify-center p-6 animate-in fade-in duration-100"
-        >
-          <button
-            type="button"
+      {lightboxUrl &&
+        createPortal(
+          <div
             onClick={() => setLightboxUrl(null)}
-            className="absolute top-5 right-5 w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer"
+            className="fixed inset-0 z-[320] bg-black/90 backdrop-blur-[2px] flex flex-col items-center justify-center p-6 animate-backdrop-in"
           >
-            <X className="w-6 h-6" />
-          </button>
-          <img
-            src={lightboxUrl.url}
-            alt={lightboxUrl.name}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute top-4 right-4 flex items-center gap-2 z-10"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxZoom((z) => (z === 1 ? 1.75 : z === 1.75 ? 2.5 : 1))
+                }
+                title="Масштаб"
+                className="h-9 px-3 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer border border-white/10"
+              >
+                {lightboxZoom > 1 ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
+                <span>{lightboxZoom}x</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightboxUrl(null)}
+                title="Закрыть (ESC)"
+                className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer border border-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="max-w-[92vw] max-h-[82vh] overflow-auto flex items-center justify-center">
+              <img
+                src={lightboxUrl.url}
+                alt={lightboxUrl.name}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxZoom((z) => (z === 1 ? 1.75 : z === 1.75 ? 2.5 : 1));
+                }}
+                style={{
+                  transform: `scale(${lightboxZoom})`,
+                  transformOrigin: 'center center'
+                }}
+                className={cn(
+                  'max-w-[90vw] max-h-[80vh] object-contain rounded shadow-2xl transition-transform duration-200',
+                  lightboxZoom > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                )}
+              />
+            </div>
+            <div className="mt-3 flex items-center gap-4 text-sm text-gray-300" onClick={(e) => e.stopPropagation()}>
+              <a href={lightboxUrl.url} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">
+                Открыть оригинал
+              </a>
+              <a href={lightboxUrl.url} download={lightboxUrl.name} className="hover:text-white hover:underline flex items-center gap-1">
+                <Download className="w-4 h-4" /> Скачать
+              </a>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Message Right-Click Context Menu */}
+      {msgCtx &&
+        createPortal(
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-[90vw] max-h-[82vh] object-contain rounded shadow-2xl"
-          />
-          <div className="mt-3 flex items-center gap-4 text-sm text-gray-300" onClick={(e) => e.stopPropagation()}>
-            <a href={lightboxUrl.url} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">
-              Открыть оригинал
-            </a>
-            <a href={lightboxUrl.url} download={lightboxUrl.name} className="hover:text-white hover:underline flex items-center gap-1">
-              <Download className="w-4 h-4" /> Скачать
-            </a>
-          </div>
-        </div>
-      )}
+            style={{ left: msgCtx.x, top: msgCtx.y }}
+            className="fixed z-[310] w-[224px] bg-[var(--bg-floating)] rounded-lg shadow-[0_14px_40px_rgba(0,0,0,0.72)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
+          >
+            <div className="flex items-center justify-between px-1 py-1 mb-0.5 border-b border-[var(--border-subtle)]">
+              {QUICK_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => {
+                    onToggleReaction(message.id, em);
+                    setMsgCtx(null);
+                  }}
+                  className="w-8 h-8 rounded hover:bg-white/10 flex items-center justify-center text-base cursor-pointer"
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onReply(message);
+                setMsgCtx(null);
+              }}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+            >
+              <CornerUpLeft className="w-4 h-4" />
+              Ответить
+            </button>
+            {isOwn && (
+              <button
+                type="button"
+                onClick={() => {
+                  onStartEdit(message.id);
+                  setMsgCtx(null);
+                }}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <Pencil className="w-4 h-4" />
+                Изменить
+              </button>
+            )}
+            {canPin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePin(message);
+                  setMsgCtx(null);
+                }}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <Pin className="w-4 h-4" />
+                {message.pinned ? 'Открепить' : 'Закрепить'}
+              </button>
+            )}
+            {onForward && (
+              <button
+                type="button"
+                onClick={() => {
+                  onForward(message);
+                  setMsgCtx(null);
+                }}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <Forward className="w-4 h-4" />
+                Переслать
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                toggleBookmark(message.id);
+                setMsgCtx(null);
+              }}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+            >
+              <Bookmark className="w-4 h-4" />
+              {isBookmarked ? 'Убрать из закладок' : 'В закладки'}
+            </button>
+            {content && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(content).catch(() => {});
+                  setMsgCtx(null);
+                }}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+              >
+                <Copy className="w-4 h-4" />
+                Копировать текст
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(message.id).catch(() => {});
+                setMsgCtx(null);
+              }}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+            >
+              <Copy className="w-4 h-4" />
+              Копировать ID
+            </button>
+            {canDelete && (
+              <>
+                <div className="my-0.5 border-b border-[var(--border-subtle)]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDelete(message.id);
+                    setMsgCtx(null);
+                  }}
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Удалить сообщение
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

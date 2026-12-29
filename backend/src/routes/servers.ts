@@ -341,6 +341,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   // Upload server icon
   router.post('/:serverId/icon', (req, res, next) => {
     if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
@@ -367,6 +417,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     const nextUrl = `/uploads/servers/${req.file.filename}`;
     db.prepare('UPDATE servers SET icon_url = ? WHERE id = ?').run(nextUrl, serverId);
 
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -481,6 +581,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   router.delete('/:serverId/categories/:categoryId', (req, res) => {
     const serverId = String(req.params.serverId);
     const categoryId = String(req.params.categoryId);
@@ -489,6 +639,56 @@ export function createServersRouter(gateway: GatewayController): Router {
       return;
     }
     db.prepare('DELETE FROM categories WHERE id = ? AND server_id = ?').run(categoryId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -572,6 +772,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   router.patch('/:serverId/channels/:channelId', (req, res) => {
     const serverId = String(req.params.serverId);
     const channelId = String(req.params.channelId);
@@ -645,6 +895,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   router.delete('/:serverId/channels/:channelId', (req, res) => {
     const serverId = String(req.params.serverId);
     const channelId = String(req.params.channelId);
@@ -660,6 +960,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     if (existingCh) {
       addAuditLog(serverId, req.user!.id, 'CHANNEL_DELETE', `#${existingCh.name}`);
     }
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -740,6 +1090,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   router.patch('/:serverId/roles/:roleId', (req, res) => {
     const serverId = String(req.params.serverId);
     const roleId = String(req.params.roleId);
@@ -797,6 +1197,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   router.delete('/:serverId/roles/:roleId', (req, res) => {
     const serverId = String(req.params.serverId);
     const roleId = String(req.params.roleId);
@@ -809,6 +1259,56 @@ export function createServersRouter(gateway: GatewayController): Router {
       | undefined;
     db.prepare('DELETE FROM roles WHERE id = ? AND server_id = ?').run(roleId, serverId);
     if (rBefore) addAuditLog(serverId, req.user!.id, 'ROLE_DELETE', rBefore.name);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -859,6 +1359,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   // Kick / Ban
   router.post('/:serverId/members/:userId/kick', (req, res) => {
     const serverId = String(req.params.serverId);
@@ -886,6 +1436,71 @@ export function createServersRouter(gateway: GatewayController): Router {
     addAuditLog(serverId, req.user!.id, 'MEMBER_KICK', kickedUser?.display_name || kickedUser?.username || targetUserId);
 
     gateway.broadcastServerDelete(serverId, [targetUserId]);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server: getServerFull(serverId) });
+  });
+
+  router.post('/:serverId/members/:userId/timeout', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const targetUserId = String(req.params.userId);
+    if (!hasPermission(serverId, req.user!.id, 'KICK_MEMBERS')) {
+      res.status(403).json({ error: 'Недостаточно прав для выдачи тайм-аута' });
+      return;
+    }
+
+    const srv = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as { owner_id: string } | undefined;
+    if (!srv) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    if (srv.owner_id === targetUserId) {
+      res.status(400).json({ error: 'Нельзя выдать тайм-аут владельцу сервера' });
+      return;
+    }
+    if (targetUserId === req.user!.id) {
+      res.status(400).json({ error: 'Нельзя выдать тайм-аут самому себе' });
+      return;
+    }
+
+    const durationMinutes = req.body?.durationMinutes;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+    const targetUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
+      | { display_name: string; username: string }
+      | undefined;
+
+    if (durationMinutes === null || durationMinutes === 0) {
+      db.prepare('UPDATE server_members SET timeout_until = NULL WHERE server_id = ? AND user_id = ?').run(
+        serverId,
+        targetUserId
+      );
+      addAuditLog(
+        serverId,
+        req.user!.id,
+        'MEMBER_TIMEOUT_REMOVE',
+        targetUser?.display_name || targetUser?.username || targetUserId
+      );
+    } else {
+      const mins = Number(durationMinutes);
+      if (!Number.isFinite(mins) || mins < 1 || mins > 40320) {
+        res.status(400).json({ error: 'Длительность тайм-аута должна быть от 1 минуты до 28 дней' });
+        return;
+      }
+      const until = Date.now() + Math.round(mins) * 60_000;
+      db.prepare('UPDATE server_members SET timeout_until = ? WHERE server_id = ? AND user_id = ?').run(
+        until,
+        serverId,
+        targetUserId
+      );
+      addAuditLog(
+        serverId,
+        req.user!.id,
+        'MEMBER_TIMEOUT',
+        targetUser?.display_name || targetUser?.username || targetUserId,
+        `${Math.round(mins)} мин.${reason ? ` (${reason})` : ''}`
+      );
+      gateway.kickFromServerVoice(serverId, targetUserId);
+    }
+
     gateway.broadcastServerUpdate(serverId);
     res.json({ server: getServerFull(serverId) });
   });
@@ -925,6 +1540,71 @@ export function createServersRouter(gateway: GatewayController): Router {
     );
 
     gateway.broadcastServerDelete(serverId, [targetUserId]);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server: getServerFull(serverId) });
+  });
+
+  router.post('/:serverId/members/:userId/timeout', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const targetUserId = String(req.params.userId);
+    if (!hasPermission(serverId, req.user!.id, 'KICK_MEMBERS')) {
+      res.status(403).json({ error: 'Недостаточно прав для выдачи тайм-аута' });
+      return;
+    }
+
+    const srv = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as { owner_id: string } | undefined;
+    if (!srv) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    if (srv.owner_id === targetUserId) {
+      res.status(400).json({ error: 'Нельзя выдать тайм-аут владельцу сервера' });
+      return;
+    }
+    if (targetUserId === req.user!.id) {
+      res.status(400).json({ error: 'Нельзя выдать тайм-аут самому себе' });
+      return;
+    }
+
+    const durationMinutes = req.body?.durationMinutes;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+    const targetUser = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(targetUserId) as
+      | { display_name: string; username: string }
+      | undefined;
+
+    if (durationMinutes === null || durationMinutes === 0) {
+      db.prepare('UPDATE server_members SET timeout_until = NULL WHERE server_id = ? AND user_id = ?').run(
+        serverId,
+        targetUserId
+      );
+      addAuditLog(
+        serverId,
+        req.user!.id,
+        'MEMBER_TIMEOUT_REMOVE',
+        targetUser?.display_name || targetUser?.username || targetUserId
+      );
+    } else {
+      const mins = Number(durationMinutes);
+      if (!Number.isFinite(mins) || mins < 1 || mins > 40320) {
+        res.status(400).json({ error: 'Длительность тайм-аута должна быть от 1 минуты до 28 дней' });
+        return;
+      }
+      const until = Date.now() + Math.round(mins) * 60_000;
+      db.prepare('UPDATE server_members SET timeout_until = ? WHERE server_id = ? AND user_id = ?').run(
+        until,
+        serverId,
+        targetUserId
+      );
+      addAuditLog(
+        serverId,
+        req.user!.id,
+        'MEMBER_TIMEOUT',
+        targetUser?.display_name || targetUser?.username || targetUserId,
+        `${Math.round(mins)} мин.${reason ? ` (${reason})` : ''}`
+      );
+      gateway.kickFromServerVoice(serverId, targetUserId);
+    }
+
     gateway.broadcastServerUpdate(serverId);
     res.json({ server: getServerFull(serverId) });
   });
@@ -1095,6 +1775,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ server });
   });
 
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   // Server Stickers
   router.post('/:serverId/stickers', (req, res, next) => {
     if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
@@ -1141,6 +1871,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     }
     safeRemoveFile(existing.image_url);
     db.prepare('DELETE FROM server_stickers WHERE id = ? AND server_id = ?').run(stickerId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
@@ -1197,6 +1977,56 @@ export function createServersRouter(gateway: GatewayController): Router {
     safeRemoveFile(existing.audio_url);
     db.prepare('DELETE FROM server_sounds WHERE id = ? AND server_id = ?').run(soundId, serverId);
     addAuditLog(serverId, req.user!.id, 'SOUND_DELETE', existing.name);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Upload or remove server banner
+  router.post('/:serverId/banner', (req, res, next) => {
+    if (!hasPermission(String(req.params.serverId), req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения баннера сервера' });
+      return;
+    }
+    next();
+  }, handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл изображения не передан' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    const nextUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE servers SET banner_url = ? WHERE id = ?').run(nextUrl, serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Обновлён баннер сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/banner', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления баннера сервера' });
+      return;
+    }
+    const existing = db.prepare('SELECT banner_url FROM servers WHERE id = ?').get(serverId) as
+      | { banner_url: string | null }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Сервер не найден' });
+      return;
+    }
+    safeRemoveFile(existing.banner_url);
+    db.prepare('UPDATE servers SET banner_url = NULL WHERE id = ?').run(serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Баннер сервера', 'Удалён баннер сервера');
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });

@@ -33,6 +33,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   MEMBER_KICK: 'Кик участника',
   MEMBER_BAN: 'Бан участника',
   MEMBER_UNBAN: 'Разбан участника',
+  MEMBER_TIMEOUT: 'Тайм-аут участника',
+  MEMBER_TIMEOUT_REMOVE: 'Снят тайм-аут',
   SOUND_CREATE: 'Добавлен звук',
   SOUND_DELETE: 'Удалён звук'
 };
@@ -55,7 +57,9 @@ export function ServerSettingsModal() {
   const [serverName, setServerName] = useState('');
   const [savingOverview, setSavingOverview] = useState(false);
   const [uploadingIcon, setUploadingIcon] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const iconInputRef = useRef<HTMLInputElement>(null);
+  const bannerInputRef = useRef<HTMLInputElement>(null);
 
   // Roles state
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
@@ -239,6 +243,38 @@ export function ServerSettingsModal() {
       setFeedback({ type: 'err', text: err?.message || 'Ошибка загрузки иконки' });
     } finally {
       setUploadingIcon(false);
+    }
+  };
+
+  const handleBannerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !server) return;
+    setFeedback(null);
+    setUploadingBanner(true);
+    try {
+      const res = await api.uploadServerBanner(server.id, file);
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Баннер сервера обновлён' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка загрузки баннера' });
+    } finally {
+      setUploadingBanner(false);
+    }
+  };
+
+  const handleDeleteBanner = async () => {
+    if (!server) return;
+    setFeedback(null);
+    setUploadingBanner(true);
+    try {
+      const res = await api.deleteServerBanner(server.id);
+      upsertServer(res.server);
+      setFeedback({ type: 'ok', text: 'Баннер сервера удалён' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления баннера' });
+    } finally {
+      setUploadingBanner(false);
     }
   };
 
@@ -494,6 +530,7 @@ export function ServerSettingsModal() {
   };
 
   const iconSrc = resolveAssetUrl(server.iconUrl);
+  const serverBannerSrc = resolveAssetUrl(server.bannerUrl);
 
   return createPortal(
     <div
@@ -617,6 +654,52 @@ export function ServerSettingsModal() {
                     </button>
                   )}
                 </form>
+              </div>
+
+              <div className="mt-8 pt-6 border-t border-white/[0.08]">
+                <h3 className="text-sm font-bold text-white mb-1">Баннер сервера</h3>
+                <p className="text-xs text-discord-gray-400 mb-3">
+                  Отображается в верхней части списка каналов сервера. Поддерживаются JPG, PNG, GIF и WebP.
+                </p>
+                <div className="flex items-start gap-4 flex-col sm:flex-row">
+                  <div className="w-[240px] h-[116px] rounded-xl bg-[#1e1f22] border border-white/[0.08] overflow-hidden flex items-center justify-center text-xs text-discord-gray-400 flex-shrink-0">
+                    {serverBannerSrc ? (
+                      <img src={serverBannerSrc} alt="Баннер сервера" className="w-full h-full object-cover" />
+                    ) : (
+                      <span>Баннер не задан</span>
+                    )}
+                  </div>
+                  {canManageServer && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <input
+                        ref={bannerInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/gif,image/webp"
+                        onChange={handleBannerFile}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingBanner}
+                        onClick={() => bannerInputRef.current?.click()}
+                        className="flex items-center gap-1.5 text-xs px-3 py-2 rounded bg-discord-blue hover:bg-discord-blue-hover disabled:opacity-60 text-white font-medium cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        {uploadingBanner ? 'Загрузка...' : 'Загрузить баннер'}
+                      </button>
+                      {serverBannerSrc && (
+                        <button
+                          type="button"
+                          disabled={uploadingBanner}
+                          onClick={handleDeleteBanner}
+                          className="text-xs px-3 py-2 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 cursor-pointer"
+                        >
+                          Удалить баннер
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

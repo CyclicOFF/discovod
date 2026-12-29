@@ -50,6 +50,8 @@ class VoiceManager {
   private cachedIceServers: RTCIceServer[] | null = null;
   private cachedIceAt = 0;
   private pttActive = false;
+  private lastKnownChannelId: string | null = null;
+  private lastKnownPeerIds = new Set<string>();
 
   constructor() {
     socketClient.setVoiceHandlers(
@@ -303,7 +305,7 @@ class VoiceManager {
     }
   }
 
-  async startScreenShare(opts: { resolution: '720p' | '1080p'; fps: 30 | 60 }) {
+  async startScreenShare(opts: { resolution?: '720p' | '1080p' | 'source'; fps?: 15 | 30 | 60; audio?: boolean } = {}) {
     const store = useAppStore.getState();
     const chId = store.activeVoiceChannelId;
     if (!chId) return;
@@ -312,13 +314,19 @@ class VoiceManager {
       await this.stopScreenShare();
     }
 
-    const height = opts.resolution === '1080p' ? 1080 : 720;
-    const width = opts.resolution === '1080p' ? 1920 : 1280;
+    const res = opts.resolution || '1080p';
+    const fps = opts.fps || 30;
+    const videoConstraint: MediaTrackConstraints =
+      res === 'source'
+        ? { frameRate: { ideal: fps } }
+        : res === '1080p'
+          ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: fps } }
+          : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: fps } };
 
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: opts.fps } },
-        audio: true
+        video: videoConstraint,
+        audio: opts.audio !== false
       });
       this.localScreenStream = stream;
       const videoTrack = stream.getVideoTracks()[0];
@@ -616,10 +624,29 @@ class VoiceManager {
     const store = useAppStore.getState();
     const myId = store.currentUser?.id;
     const chId = store.activeVoiceChannelId;
-    if (!myId || !chId) return;
+    if (!myId || !chId) {
+      this.lastKnownChannelId = null;
+      this.lastKnownPeerIds.clear();
+      return;
+    }
 
     const participants = voiceStates[chId] || [];
     const peerIds = new Set(participants.filter((p) => p.userId !== myId).map((p) => p.userId));
+
+    if (this.lastKnownChannelId === chId && !store.isDeafened) {
+      let someoneJoined = false;
+      let someoneLeft = false;
+      for (const id of peerIds) {
+        if (!this.lastKnownPeerIds.has(id)) someoneJoined = true;
+      }
+      for (const id of this.lastKnownPeerIds) {
+        if (!peerIds.has(id)) someoneLeft = true;
+      }
+      if (someoneJoined) playVoiceJoinSound();
+      else if (someoneLeft) playVoiceLeaveSound();
+    }
+    this.lastKnownChannelId = chId;
+    this.lastKnownPeerIds = new Set(peerIds);
 
     if (store.watchedStreamUserId) {
       const watchedP = participants.find((p) => p.userId === store.watchedStreamUserId);

@@ -39,6 +39,7 @@ export interface UserPublic {
   nameEffect?: NameEffect | null;
   nameColorPrimary?: string | null;
   nameColorSecondary?: string | null;
+  customStatusExpiresAt?: number | null;
 }
 
 export interface UserSession {
@@ -120,6 +121,7 @@ export interface ServerMember {
   userId: string;
   joinedAt: number;
   roleIds: string[];
+  timeoutUntil?: number | null;
 }
 
 export interface ServerEmoji {
@@ -219,6 +221,7 @@ export interface ServerFull {
   id: string;
   name: string;
   iconUrl: string | null;
+  bannerUrl?: string | null;
   ownerId: string;
   createdAt: number;
   categories: ServerCategory[];
@@ -474,6 +477,7 @@ export const api = {
       bio: string;
       bannerColor: string;
       customStatus: string;
+      customStatusExpiresAt: number | null;
       status: UserStatus;
       profileThemePrimary: string | null;
       profileThemeAccent: string | null;
@@ -552,6 +556,21 @@ export const api = {
     return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/icon`, {
       method: 'POST',
       body: formData
+    });
+  },
+
+  uploadServerBanner(serverId: string, file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/banner`, {
+      method: 'POST',
+      body: formData
+    });
+  },
+
+  deleteServerBanner(serverId: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/banner`, {
+      method: 'DELETE'
     });
   },
 
@@ -682,6 +701,13 @@ export const api = {
     return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/ban`, {
       method: 'POST',
       body: JSON.stringify({ reason })
+    });
+  },
+
+  timeoutMember(serverId: string, userId: string, durationMinutes: number | null, reason?: string) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/${encodeURIComponent(userId)}/timeout`, {
+      method: 'POST',
+      body: JSON.stringify({ durationMinutes, reason })
     });
   },
 

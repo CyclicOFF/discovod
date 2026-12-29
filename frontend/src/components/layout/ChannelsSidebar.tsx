@@ -797,8 +797,8 @@ export function ChannelsSidebar() {
                     {u.displayName}
                   </span>
                   {vp.screen && (
-                    <span className="px-1 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white leading-none flex-shrink-0">
-                      LIVE
+                    <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white leading-none flex-shrink-0 tracking-wide">
+                      В ЭФИРЕ
                     </span>
                   )}
                   {vp.camera && !vp.screen && <Video className="w-3 h-3 text-gray-300 flex-shrink-0" />}
@@ -817,20 +817,51 @@ export function ChannelsSidebar() {
     <div className="w-[240px] bg-[var(--bg-secondary)] flex flex-col flex-shrink-0 relative">
       {/* Server Header */}
       <div className="relative" ref={menuRef}>
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            setMenuOpen((v) => !v);
-          }}
-          className="h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-4 font-semibold text-[15px] text-[var(--text-header)] cursor-pointer hover:bg-[var(--bg-modifier-hover)] transition-colors select-none"
-        >
-          <span className="truncate min-w-0">{server.name}</span>
-          {menuOpen ? (
-            <X className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
-          )}
-        </div>
+        {(() => {
+          const bannerSrc = resolveAssetUrl(server.bannerUrl);
+          if (bannerSrc) {
+            return (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen((v) => !v);
+                }}
+                className="h-[116px] relative cursor-pointer group overflow-hidden border-b border-white/[0.06] select-none"
+              >
+                <img
+                  src={bannerSrc}
+                  alt={server.name}
+                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/25 to-black/75" />
+                <div className="absolute top-0 left-0 right-0 h-12 flex items-center justify-between px-4 font-semibold text-[15px] text-white drop-shadow">
+                  <span className="truncate min-w-0">{server.name}</span>
+                  {menuOpen ? (
+                    <X className="w-4 h-4 text-gray-200 flex-shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-gray-200 flex-shrink-0" />
+                  )}
+                </div>
+              </div>
+            );
+          }
+          return (
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen((v) => !v);
+              }}
+              className="h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-4 font-semibold text-[15px] text-[var(--text-header)] cursor-pointer hover:bg-[var(--bg-modifier-hover)] transition-colors select-none"
+            >
+              <span className="truncate min-w-0">{server.name}</span>
+              {menuOpen ? (
+                <X className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-discord-gray-300 flex-shrink-0" />
+              )}
+            </div>
+          );
+        })()}
 
         {menuOpen && (
           <div className="absolute top-[52px] left-2 right-2 z-50 bg-[var(--bg-floating)] rounded-md shadow-[0_12px_32px_rgba(0,0,0,0.6)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in">

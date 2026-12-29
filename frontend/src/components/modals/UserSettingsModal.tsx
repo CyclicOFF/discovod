@@ -120,6 +120,7 @@ export function UserSettingsModal() {
   const [profileDisplayName, setProfileDisplayName] = useState('');
   const [profilePronouns, setProfilePronouns] = useState('');
   const [profileCustomStatus, setProfileCustomStatus] = useState('');
+  const [profileStatusExpiry, setProfileStatusExpiry] = useState<'keep' | 'never' | '30' | '60' | '240' | 'today'>('keep');
   const [profileBio, setProfileBio] = useState('');
   const [profileBannerColor, setProfileBannerColor] = useState('#5865F2');
   const [profileThemePrimary, setProfileThemePrimary] = useState('');
@@ -140,6 +141,7 @@ export function UserSettingsModal() {
     setProfileDisplayName(currentUser.displayName || '');
     setProfilePronouns(currentUser.pronouns || '');
     setProfileCustomStatus(currentUser.customStatus || '');
+    setProfileStatusExpiry('keep');
     setProfileBio(currentUser.bio || '');
     setProfileBannerColor(currentUser.bannerColor || '#5865F2');
     setProfileThemePrimary(currentUser.profileThemePrimary || '');
@@ -309,10 +311,22 @@ export function UserSettingsModal() {
     setProfileFeedback(null);
     setProfileSaving(true);
     try {
+      let customStatusExpiresAt: number | null | undefined = undefined;
+      if (!profileCustomStatus.trim() || profileStatusExpiry === 'never') {
+        customStatusExpiresAt = null;
+      } else if (profileStatusExpiry === 'today') {
+        const end = new Date();
+        end.setHours(23, 59, 59, 999);
+        customStatusExpiresAt = end.getTime();
+      } else if (profileStatusExpiry !== 'keep') {
+        customStatusExpiresAt = Date.now() + Number(profileStatusExpiry) * 60_000;
+      }
+
       const { user } = await api.updateProfile({
         displayName: profileDisplayName.trim(),
         pronouns: profilePronouns.trim(),
         customStatus: profileCustomStatus.trim(),
+        ...(customStatusExpiresAt !== undefined ? { customStatusExpiresAt } : {}),
         bio: profileBio.trim(),
         bannerColor: profileBannerColor,
         profileThemePrimary: profileThemePrimary.trim() || null,
@@ -1135,14 +1149,29 @@ export function UserSettingsModal() {
 
                   <div className="mb-5">
                     <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">Статус-текст</div>
-                    <input
-                      type="text"
-                      maxLength={128}
-                      value={profileCustomStatus}
-                      onChange={(e) => setProfileCustomStatus(e.target.value)}
-                      placeholder="Чем вы занимаетесь?"
-                      className="w-full bg-[#1e1f22] text-gray-200 p-2.5 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue transition-colors"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={128}
+                        value={profileCustomStatus}
+                        onChange={(e) => setProfileCustomStatus(e.target.value)}
+                        placeholder="Чем вы занимаетесь?"
+                        className="flex-1 bg-[#1e1f22] text-gray-200 p-2.5 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue transition-colors"
+                      />
+                      <select
+                        value={profileStatusExpiry}
+                        onChange={(e) => setProfileStatusExpiry(e.target.value as any)}
+                        title="Очистить через"
+                        className="bg-[#1e1f22] text-xs text-gray-200 px-2.5 py-2.5 rounded border border-discord-gray-900/50 outline-none focus:border-discord-blue"
+                      >
+                        <option value="keep">Как есть</option>
+                        <option value="never">Не очищать</option>
+                        <option value="30">30 минут</option>
+                        <option value="60">1 час</option>
+                        <option value="240">4 часа</option>
+                        <option value="today">Сегодня</option>
+                      </select>
+                    </div>
                   </div>
 
                   <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
