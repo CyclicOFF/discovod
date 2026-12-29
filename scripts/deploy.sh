@@ -18,6 +18,10 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
+if [[ "$(git diff --name-only)" == "scripts/backup-db.sh" ]]; then
+  git checkout -- scripts/backup-db.sh
+fi
+
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   echo 'Tracked files have local changes; commit or resolve them before deployment' >&2
   exit 1
@@ -35,7 +39,6 @@ if [[ "$(git rev-parse HEAD)" != "$commit" ]]; then
 fi
 
 mkdir -p backups
-chmod +x scripts/backup-db.sh || true
 
 docker image prune -f || true
 
@@ -56,7 +59,6 @@ done
 
 docker compose ps
 mkdir -p backups
-chmod +x scripts/backup-db.sh || true
 
 docker image prune -f || true
 
