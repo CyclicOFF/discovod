@@ -33,6 +33,7 @@ import {
   Sticker,
   Trash2,
   Upload,
+  User as UserIcon,
   Users,
   Video,
   VideoOff,
@@ -92,7 +93,9 @@ export function ChatArea() {
     slowmodeUntil,
     setSlowmodeCooldown,
     setActiveServer,
-    setActiveDm
+    setActiveDm,
+    setUserPopout,
+    setProfileModalUserId
   } = useAppStore();
 
   const [inputValue, setInputValue] = useState('');
@@ -699,12 +702,39 @@ export function ChatArea() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            {currentChannel?.isPrivate ? (
-              <Lock className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+            {isDm && otherDmUser ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setUserPopout({
+                    rect: e.currentTarget.getBoundingClientRect(),
+                    member: otherDmUser,
+                    position: 'right'
+                  });
+                }}
+                title="Открыть профиль"
+                className="flex items-center gap-2 min-w-0 hover:bg-[var(--bg-modifier-hover)] px-1.5 py-1 rounded cursor-pointer transition-colors"
+              >
+                <div className="w-6 h-6 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+                  {otherDmUser.avatarUrl ? (
+                    <img src={resolveAssetUrl(otherDmUser.avatarUrl)} alt={channelName} className="w-full h-full object-cover" />
+                  ) : (
+                    channelName.charAt(0).toUpperCase()
+                  )}
+                </div>
+                <span className="font-bold text-gray-100 truncate max-w-[240px]">{channelName}</span>
+              </button>
             ) : (
-              <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+              <>
+                {currentChannel?.isPrivate ? (
+                  <Lock className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+                ) : (
+                  <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+                )}
+                <span className="font-bold text-gray-100 truncate flex-shrink-0 max-w-[260px]">{channelName}</span>
+              </>
             )}
-            <span className="font-bold text-gray-100 truncate flex-shrink-0 max-w-[260px]">{channelName}</span>
             {!isDm && currentChannel?.topic && (
               <>
                 <span className="w-[1px] h-5 bg-white/[0.1] flex-shrink-0 hidden sm:block" />
@@ -752,6 +782,16 @@ export function ChatArea() {
                 >
                   <Video className="w-5 h-5" />
                 </button>
+                {otherDmUser && (
+                  <button
+                    type="button"
+                    onClick={() => setProfileModalUserId(otherDmUser.id, 'about')}
+                    title="Полный профиль пользователя"
+                    className="flex items-center hover:text-white cursor-pointer transition-colors active:scale-95"
+                  >
+                    <UserIcon className="w-5 h-5" />
+                  </button>
+                )}
               </>
             )}
             <button

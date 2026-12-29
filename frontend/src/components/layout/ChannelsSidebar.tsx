@@ -3,6 +3,7 @@ import {
   Bell,
   BellOff,
   ChevronDown,
+  Copy,
   FolderPlus,
   Hash,
   Headphones,
@@ -11,11 +12,13 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  PhoneCall,
   PhoneOff,
   Plus,
   Settings,
   Signal,
   Trash2,
+  User as UserIcon,
   UserPlus,
   Users,
   Video,
@@ -46,6 +49,8 @@ export function ChannelsSidebar() {
     upsertServer,
     removeServer,
     setServerSettings,
+    setUserPopout,
+    setProfileModalUserId,
     voiceStates,
     speakingUserIds,
     userVolumes,
@@ -57,13 +62,30 @@ export function ChannelsSidebar() {
   } = useAppStore();
 
   const [voiceCtx, setVoiceCtx] = useState<{ x: number; y: number; userId: string } | null>(null);
+  const [dmCtx, setDmCtx] = useState<{
+    x: number;
+    y: number;
+    dm: DmChannel;
+    otherUser: { id?: string; displayName: string; avatarUrl: string | null; status: string; customStatus?: string };
+    rect: DOMRect;
+  } | null>(null);
 
   useEffect(() => {
-    if (!voiceCtx) return;
-    const close = () => setVoiceCtx(null);
+    if (!voiceCtx && !dmCtx) return;
+    const close = () => {
+      setVoiceCtx(null);
+      setDmCtx(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
     window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, [voiceCtx]);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [voiceCtx, dmCtx]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
@@ -132,6 +154,7 @@ export function ChannelsSidebar() {
       const fromUsers = otherId ? usersById.get(otherId) : undefined;
       if (fromUsers) {
         return {
+          id: fromUsers.id,
           displayName: fromUsers.displayName,
           avatarUrl: fromUsers.avatarUrl,
           status: fromUsers.status,
@@ -141,6 +164,7 @@ export function ChannelsSidebar() {
       const fromDm = dm.members?.find((m) => m.id !== currentUser?.id);
       if (fromDm) {
         return {
+          id: fromDm.id,
           displayName: fromDm.displayName,
           avatarUrl: fromDm.avatarUrl,
           status: 'offline' as const,
@@ -216,6 +240,19 @@ export function ChannelsSidebar() {
                 <div
                   key={dm.id}
                   onClick={() => setActiveDm(dm.id)}
+                  onContextMenu={(e) => {
+                    if (dm.type !== 'direct' || !other) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setDmCtx({
+                      x: Math.min(e.clientX, window.innerWidth - 210),
+                      y: Math.min(e.clientY, window.innerHeight - 180),
+                      dm,
+                      otherUser: other,
+                      rect
+                    });
+                  }}
                   className={cn(
                     'flex items-center gap-2.5 px-2 py-1.5 rounded-md cursor-pointer mb-0.5 transition-all duration-150 group relative min-w-0',
                     isCurrent
@@ -262,6 +299,64 @@ export function ChannelsSidebar() {
             })
           )}
         </div>
+
+        {dmCtx && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: dmCtx.x, top: dmCtx.y }}
+            className="fixed z-[260] w-[200px] bg-[var(--bg-floating)] rounded-md shadow-[0_12px_36px_rgba(0,0,0,0.65)] border border-[var(--border-subtle)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setUserPopout({ rect: dmCtx.rect, member: dmCtx.otherUser, position: 'right' });
+                setDmCtx(null);
+              }}
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+            >
+              <UserIcon className="w-4 h-4" />
+              Профиль
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (dmCtx.otherUser.id) {
+                  setProfileModalUserId(dmCtx.otherUser.id, 'about');
+                }
+                setDmCtx(null);
+              }}
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+            >
+              <Users className="w-4 h-4" />
+              Полный профиль
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                voiceManager.joinChannel(dmCtx.dm.id);
+                setDmCtx(null);
+              }}
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-emerald-600 hover:text-white text-left cursor-pointer"
+            >
+              <PhoneCall className="w-4 h-4" />
+              Позвонить
+            </button>
+            <div className="my-0.5 border-b border-[var(--border-subtle)]" />
+            <button
+              type="button"
+              onClick={() => {
+                if (dmCtx.otherUser.id) {
+                  navigator.clipboard.writeText(dmCtx.otherUser.id).catch(() => {});
+                }
+                setDmCtx(null);
+              }}
+              className="flex items-center gap-2 px-2 py-1.5 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+            >
+              <Copy className="w-4 h-4" />
+              Копировать ID
+            </button>
+          </div>
+        )}
 
         {/* Create Group DM Modal */}
         {createGroupOpen && (

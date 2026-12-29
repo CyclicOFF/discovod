@@ -10,6 +10,7 @@ import { StatusBadge } from '../common/StatusBadge';
 export function UserProfileModal() {
   const {
     profileModalUserId,
+    profileModalInitialTab,
     setProfileModalUserId,
     users,
     currentUser,
@@ -35,7 +36,7 @@ export function UserProfileModal() {
 
   useEffect(() => {
     if (!profileModalUserId) return;
-    setTab('about');
+    setTab(profileModalInitialTab || 'about');
     setNoteSaved(false);
     setNoteLoading(true);
     api
@@ -49,7 +50,7 @@ export function UserProfileModal() {
         savedNoteRef.current = '';
       })
       .finally(() => setNoteLoading(false));
-  }, [profileModalUserId]);
+  }, [profileModalUserId, profileModalInitialTab]);
 
   useEffect(() => {
     if (!profileModalUserId) return;

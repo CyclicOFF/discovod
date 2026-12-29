@@ -309,7 +309,8 @@ interface AppState {
   userPopout: { rect: DOMRect; member: any; position?: 'right' | 'left' | 'top'; isSelf?: boolean } | null;
   setUserPopout: (popout: { rect: DOMRect; member: any; position?: 'right' | 'left' | 'top'; isSelf?: boolean } | null) => void;
   profileModalUserId: string | null;
-  setProfileModalUserId: (userId: string | null) => void;
+  profileModalInitialTab: 'about' | 'servers';
+  setProfileModalUserId: (userId: string | null, tab?: 'about' | 'servers') => void;
 
   isMuted: boolean;
   isDeafened: boolean;
@@ -685,7 +686,9 @@ export const useAppStore = create<AppState>((set) => ({
   userPopout: null,
   setUserPopout: (popout) => set({ userPopout: popout }),
   profileModalUserId: null,
-  setProfileModalUserId: (userId) => set({ profileModalUserId: userId }),
+  profileModalInitialTab: 'about',
+  setProfileModalUserId: (userId, tab = 'about') =>
+    set({ profileModalUserId: userId, profileModalInitialTab: tab }),
 
   isMuted: false,
   isDeafened: false,

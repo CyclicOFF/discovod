@@ -1131,6 +1131,9 @@ export function UserSettingsModal() {
                         </button>
                       )}
                     </div>
+                    <p className="text-[11px] text-discord-gray-400 mt-1.5">
+                      Поддерживаются JPG, PNG, а также анимированные GIF и WebP (до 10 МБ).
+                    </p>
                   </div>
 
                   <div className="mb-5 border-t border-discord-gray-700/50 pt-5">
@@ -1187,6 +1190,9 @@ export function UserSettingsModal() {
                         </button>
                       )}
                     </div>
+                    <p className="text-[11px] text-discord-gray-400 mt-1.5">
+                      Поддерживаются JPG, PNG, а также анимированные GIF и WebP (до 15 МБ).
+                    </p>
                   </div>
 
                   <div className="mb-5 border-t border-discord-gray-700/50 pt-5">

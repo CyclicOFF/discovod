@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Smile,
   User as UserIcon,
   X
 } from 'lucide-react';
@@ -16,6 +17,8 @@ import type { UserStatus } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
 import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { EmojiPicker } from '../chat/EmojiPicker';
+import { MarkdownContent } from '../chat/MarkdownContent';
 import { buildProfileThemeStyle, ProfileBadges, ProfileTagBadge } from '../common/ProfileBadges';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 
@@ -25,6 +28,14 @@ const STATUS_OPTIONS: Array<{ value: Exclude<UserStatus, 'offline'>; label: stri
   { value: 'dnd', label: 'Не беспокоить', hint: 'Уведомления отключены' },
   { value: 'invisible', label: 'Невидимый', hint: 'Вы отображаетесь не в сети' }
 ];
+
+function pluralizeMutualServers(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} общий сервер`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} общих сервера`;
+  return `${count} общих серверов`;
+}
 
 export function UserProfilePopout() {
   const {
@@ -51,6 +62,8 @@ export function UserProfilePopout() {
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [quickDmText, setQuickDmText] = useState('');
+  const [quickEmojiOpen, setQuickEmojiOpen] = useState(false);
+  const [rolesExpanded, setRolesExpanded] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
   const [rolePickerOpen, setRolePickerOpen] = useState(false);
 
@@ -74,6 +87,8 @@ export function UserProfilePopout() {
     setEditingBubble(false);
     setCopiedId(false);
     setQuickDmText('');
+    setQuickEmojiOpen(false);
+    setRolesExpanded(false);
     if (isSelf && currentUser) {
       setCustomStatusInput(currentUser.customStatus || '');
     }
@@ -88,7 +103,9 @@ export function UserProfilePopout() {
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (editingBubble) {
+        if (quickEmojiOpen) {
+          setQuickEmojiOpen(false);
+        } else if (editingBubble) {
           setEditingBubble(false);
         } else {
           setUserPopout(null);
@@ -104,7 +121,7 @@ export function UserProfilePopout() {
       window.removeEventListener('click', handleClick);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [userPopout, setUserPopout, editingBubble]);
+  }, [userPopout, setUserPopout, editingBubble, quickEmojiOpen]);
 
   useLayoutEffect(() => {
     if (!userPopout || !popoutRef.current) {
@@ -136,7 +153,7 @@ export function UserProfilePopout() {
     finalX = Math.max(margin, Math.min(finalX, window.innerWidth - width - margin));
     finalY = Math.max(margin, Math.min(finalY, window.innerHeight - height - margin));
     setCoords({ left: finalX, top: finalY });
-  }, [userPopout, rolePickerOpen, statusMenuOpen, editingBubble, isSelf]);
+  }, [userPopout, rolePickerOpen, statusMenuOpen, editingBubble, rolesExpanded, quickEmojiOpen, isSelf]);
 
   if (!userPopout || !resolvedMember) return null;
   const { rect, position } = userPopout;
@@ -156,6 +173,11 @@ export function UserProfilePopout() {
     resolvedMember.profileThemeAccent
   );
 
+  // Mutual servers (for other users)
+  const mutualServers = !isSelf && resolvedMember.id
+    ? servers.filter((s) => s.members.some((m) => m.userId === resolvedMember.id))
+    : [];
+
   // Server roles for this member
   const activeServer = activeServerId && activeServerId !== 'home'
     ? servers.find((s) => s.id === activeServerId)
@@ -169,6 +191,8 @@ export function UserProfilePopout() {
   const memberRoles = serverMember
     ? sortedServerRoles.filter((r) => serverMember.roleIds.includes(r.id))
     : [];
+  const visibleRoles = rolesExpanded || memberRoles.length <= 4 ? memberRoles : memberRoles.slice(0, 4);
+  const hiddenRoleCount = memberRoles.length - visibleRoles.length;
   const availableRoles = serverMember
     ? sortedServerRoles.filter((r) => !serverMember.roleIds.includes(r.id))
     : [];
@@ -241,6 +265,23 @@ export function UserProfilePopout() {
     }
   };
 
+  const handleSendQuickDm = async () => {
+    if (!resolvedMember.id) return;
+    const text = quickDmText.trim();
+    if (!text) return;
+    try {
+      const { dm } = await api.openDirectDm(resolvedMember.id);
+      upsertDm(dm);
+      setActiveDm(dm.id);
+      addMessage(dm.id, text);
+      socketClient.sendMessage(dm.id, text);
+      setQuickDmText('');
+      setUserPopout(null);
+    } catch (err) {
+      console.error('Quick DM failed:', err);
+    }
+  };
+
   const showBubble = isSelf || Boolean(customStatus);
 
   return createPortal(
@@ -258,6 +299,7 @@ export function UserProfilePopout() {
       onClick={(e) => {
         e.stopPropagation();
         if (topMenuOpen) setTopMenuOpen(false);
+        if (quickEmojiOpen) setQuickEmojiOpen(false);
       }}
     >
       {/* Tall Banner */}
@@ -269,42 +311,57 @@ export function UserProfilePopout() {
 
         {/* Top-right ... menu */}
         {resolvedMember.id && (
-          <div className="absolute top-2.5 right-2.5 z-20" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setTopMenuOpen((v) => !v)}
-              title="Действия"
-              className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </button>
-            {topMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-48 bg-[#111214] border border-white/[0.08] rounded-lg shadow-2xl p-1 flex flex-col gap-0.5 text-xs animate-popout-in">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTopMenuOpen(false);
-                    setProfileModalUserId(resolvedMember.id);
-                    setUserPopout(null);
-                  }}
-                  className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
-                >
-                  <UserIcon className="w-3.5 h-3.5" />
-                  Открыть полный профиль
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleCopyUserId();
-                    setTopMenuOpen(false);
-                  }}
-                  className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  Копировать ID
-                </button>
-              </div>
+          <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            {!isSelf && (
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileModalUserId(resolvedMember.id, 'about');
+                  setUserPopout(null);
+                }}
+                title="Открыть полный профиль"
+                className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <UserIcon className="w-4 h-4" />
+              </button>
             )}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setTopMenuOpen((v) => !v)}
+                title="Действия"
+                className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              {topMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 bg-[#111214] border border-white/[0.08] rounded-lg shadow-2xl p-1 flex flex-col gap-0.5 text-xs animate-popout-in">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTopMenuOpen(false);
+                      setProfileModalUserId(resolvedMember.id, 'about');
+                      setUserPopout(null);
+                    }}
+                    className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+                  >
+                    <UserIcon className="w-3.5 h-3.5" />
+                    Открыть полный профиль
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCopyUserId();
+                      setTopMenuOpen(false);
+                    }}
+                    className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Копировать ID
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -312,7 +369,7 @@ export function UserProfilePopout() {
         <div
           onClick={() => {
             if (!resolvedMember.id) return;
-            setProfileModalUserId(resolvedMember.id);
+            setProfileModalUserId(resolvedMember.id, 'about');
             setUserPopout(null);
           }}
           title={resolvedMember.id ? 'Открыть полный профиль' : undefined}
@@ -342,7 +399,6 @@ export function UserProfilePopout() {
         {/* Thought Bubble (Status Bubble) */}
         {showBubble && (
           <div className="absolute left-[106px] right-3 -bottom-8 z-20 flex items-start gap-1">
-            {/* Two trailing thought-bubble dots */}
             <div className="flex flex-col items-center gap-0.5 mt-2 flex-shrink-0">
               <span className="w-2.5 h-2.5 rounded-full bg-[#18191e]/95 border border-white/[0.08] shadow" />
               <span className="w-1.5 h-1.5 rounded-full bg-[#18191e]/95 border border-white/[0.08] -ml-2" />
@@ -411,9 +467,9 @@ export function UserProfilePopout() {
 
       {/* Content */}
       <div className={cn('px-4 pb-4', showBubble ? 'pt-12' : 'pt-11')}>
-        {/* Name, username, pronouns, tag */}
+        {/* Name + inline identity row (username, pronouns, tag, badges) */}
         <div className="font-bold text-white text-[20px] leading-tight truncate">{displayName}</div>
-        <div className="text-[13px] text-gray-300 flex items-center gap-1.5 flex-wrap mt-0.5">
+        <div className="text-[13px] text-gray-300 flex items-center gap-1.5 flex-wrap mt-1">
           <span>{username}</span>
           {pronouns && (
             <>
@@ -422,12 +478,40 @@ export function UserProfilePopout() {
             </>
           )}
           <ProfileTagBadge emoji={resolvedMember.profileTagEmoji} text={resolvedMember.profileTagText} />
-        </div>
-
-        {/* Auto-earned badges strip */}
-        <div className="mt-2">
           <ProfileBadges user={resolvedMember} servers={servers} />
         </div>
+
+        {/* Mutual servers row (other users) */}
+        {!isSelf && mutualServers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!resolvedMember.id) return;
+              setProfileModalUserId(resolvedMember.id, 'servers');
+              setUserPopout(null);
+            }}
+            className="mt-2.5 flex items-center gap-2 text-xs text-gray-300 hover:text-white hover:underline cursor-pointer"
+          >
+            <div className="flex items-center -space-x-1.5">
+              {mutualServers.slice(0, 3).map((s) => {
+                const icon = resolveAssetUrl(s.iconUrl);
+                return (
+                  <div
+                    key={s.id}
+                    className="w-4 h-4 rounded-full bg-discord-blue border border-[#111216] overflow-hidden flex items-center justify-center text-[8px] font-bold text-white"
+                  >
+                    {icon ? (
+                      <img src={icon} alt={s.name} className="w-full h-full object-cover" />
+                    ) : (
+                      s.name.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <span>{pluralizeMutualServers(mutualServers.length)}</span>
+          </button>
+        )}
 
         {isSelf ? (
           <div className="mt-3 flex flex-col gap-2.5">
@@ -499,7 +583,7 @@ export function UserProfilePopout() {
                 <button
                   type="button"
                   onClick={() => {
-                    setProfileModalUserId(resolvedMember.id);
+                    setProfileModalUserId(resolvedMember.id, 'about');
                     setUserPopout(null);
                   }}
                   className="w-full px-3 py-2.5 flex items-center justify-between hover:bg-white/[0.06] text-gray-200 transition-colors cursor-pointer"
@@ -531,48 +615,52 @@ export function UserProfilePopout() {
             </div>
           </div>
         ) : (
-          <div className="mt-3 bg-black/25 rounded-[10px] border border-white/[0.06] p-3 flex flex-col gap-3">
+          <div className="mt-3 flex flex-col gap-3">
             {bio && (
-              <div>
-                <div className="text-[11px] font-bold text-discord-gray-400 uppercase mb-1">Обо мне</div>
-                <div className="text-sm text-gray-200 whitespace-pre-wrap leading-snug">{bio}</div>
+              <div className="text-[13px] text-gray-200 whitespace-pre-wrap leading-relaxed break-words">
+                <MarkdownContent content={bio} />
               </div>
             )}
 
             {showRolesSection && (
               <div className="relative">
-                <div className="text-[11px] font-bold text-discord-gray-400 uppercase mb-1.5">
-                  {memberRoles.length === 1 ? 'Роль' : 'Роли'}
-                </div>
                 <div className="flex flex-wrap gap-1.5 items-center">
-                  {memberRoles.map((role) => (
+                  {visibleRoles.map((role) => (
                     <div
                       key={role.id}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/35 border border-white/[0.06] text-xs font-medium text-gray-200 group"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] bg-black/35 border border-white/[0.08] text-xs font-medium text-gray-100 group"
                     >
-                      {canManageRoles ? (
+                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
+                      <span>{role.name}</span>
+                      {canManageRoles && (
                         <button
                           type="button"
                           onClick={() => handleToggleRole(role.id)}
                           title="Снять роль"
-                          className="w-3 h-3 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer"
-                          style={{ backgroundColor: role.color }}
+                          className="text-discord-gray-400 hover:text-white cursor-pointer flex-shrink-0"
                         >
-                          <X className="w-2.5 h-2.5 text-[#111214] opacity-0 group-hover:opacity-100 transition-opacity" />
+                          <X className="w-3 h-3" />
                         </button>
-                      ) : (
-                        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: role.color }} />
                       )}
-                      <span>{role.name}</span>
                     </div>
                   ))}
+
+                  {hiddenRoleCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRolesExpanded(true)}
+                      className="px-2 py-0.5 rounded-[5px] bg-black/35 border border-white/[0.08] text-xs font-medium text-gray-300 hover:text-white cursor-pointer"
+                    >
+                      +{hiddenRoleCount}
+                    </button>
+                  )}
 
                   {canManageRoles && availableRoles.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setRolePickerOpen((v) => !v)}
                       title="Выдать роль"
-                      className="w-6 h-5 rounded bg-black/35 hover:bg-white/15 text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                      className="w-6 h-5 rounded-[5px] bg-black/35 hover:bg-white/15 border border-white/[0.08] text-discord-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -598,30 +686,39 @@ export function UserProfilePopout() {
             )}
 
             {resolvedMember.id && (
-              <input
-                type="text"
-                value={quickDmText}
-                onChange={(e) => setQuickDmText(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key !== 'Enter') return;
-                  const text = quickDmText.trim();
-                  if (!text) return;
-                  e.preventDefault();
-                  try {
-                    const { dm } = await api.openDirectDm(resolvedMember.id);
-                    upsertDm(dm);
-                    setActiveDm(dm.id);
-                    addMessage(dm.id, text);
-                    socketClient.sendMessage(dm.id, text);
-                    setQuickDmText('');
-                    setUserPopout(null);
-                  } catch (err) {
-                    console.error('Quick DM failed:', err);
-                  }
-                }}
-                placeholder={`Написать @${username}`}
-                className="w-full bg-black/35 text-sm text-gray-100 placeholder-discord-gray-400 p-2 rounded-[6px] border border-white/[0.08] outline-none focus:border-discord-blue transition-colors"
-              />
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 bg-black/35 border border-white/[0.08] focus-within:border-discord-blue rounded-[8px] px-3 py-2 transition-colors">
+                  <input
+                    type="text"
+                    value={quickDmText}
+                    onChange={(e) => setQuickDmText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSendQuickDm();
+                      }
+                    }}
+                    placeholder={`Сообщение для @${username}`}
+                    className="w-full bg-transparent text-sm text-gray-100 placeholder-discord-gray-400 outline-none min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQuickEmojiOpen((v) => !v)}
+                    title="Эмодзи"
+                    className="text-discord-gray-400 hover:text-white cursor-pointer flex-shrink-0"
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+                </div>
+                {quickEmojiOpen && (
+                  <div className="absolute right-0 bottom-11 z-30 animate-popout-in">
+                    <EmojiPicker
+                      onSelect={(em) => setQuickDmText((prev) => prev + em)}
+                      onClose={() => setQuickEmojiOpen(false)}
+                    />
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

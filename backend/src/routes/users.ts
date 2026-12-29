@@ -65,8 +65,8 @@ function makeImageUpload(destDir: string, maxBytes: number) {
   });
 }
 
-const avatarUpload = makeImageUpload(AVATARS_DIR, 5 * 1024 * 1024);
-const bannerUpload = makeImageUpload(BANNERS_DIR, 8 * 1024 * 1024);
+const avatarUpload = makeImageUpload(AVATARS_DIR, 10 * 1024 * 1024);
+const bannerUpload = makeImageUpload(BANNERS_DIR, 15 * 1024 * 1024);
 
 function handleUploadSingle(
   upload: multer.Multer,
