@@ -329,9 +329,10 @@ export interface VoiceParticipant {
 }
 
 export interface WebRtcSignalPayload {
-  type: 'offer' | 'answer' | 'ice';
+  type: 'offer' | 'answer' | 'ice' | 'stream-watch' | 'stream-unwatch';
   sdp?: any;
   candidate?: any;
+  streamKinds?: Record<string, 'camera' | 'screen'>;
 }
 
 export type ClientAction =

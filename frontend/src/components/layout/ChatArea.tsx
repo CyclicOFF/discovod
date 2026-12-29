@@ -6,6 +6,8 @@ import {
   Bookmark,
   Clock,
   Copy,
+  Eye,
+  EyeOff,
   FileText,
   Hash,
   HelpCircle,
@@ -77,6 +79,7 @@ export function ChatArea() {
     setHelpModalOpen,
     voiceStates,
     activeVoiceChannelId,
+    watchedStreamUserId,
     speakingUserIds,
     isCameraOn,
     isScreenSharing,
@@ -983,10 +986,24 @@ export function ChatArea() {
           const focusedCallP = focusedCallUserId
             ? callParticipants.find((p) => p.userId === focusedCallUserId)
             : undefined;
-          const focusedStream =
+          const focusedScreenStream =
             focusedCallP && mediaVersion >= 0
-              ? voiceManager.getVideoStreamForUser(focusedCallP.userId)
+              ? voiceManager.getScreenStreamForUser(focusedCallP.userId)
               : null;
+          const focusedCameraStream =
+            focusedCallP && mediaVersion >= 0
+              ? voiceManager.getCameraStreamForUser(focusedCallP.userId)
+              : null;
+          const isWatchingFocused =
+            Boolean(focusedCallP) &&
+            focusedCallP?.userId !== currentUser?.id &&
+            Boolean(focusedCallP?.screen) &&
+            watchedStreamUserId === focusedCallP?.userId;
+          const focusedStream =
+            focusedCallP &&
+            ((focusedCallP.userId === currentUser?.id && focusedScreenStream) || isWatchingFocused
+              ? focusedScreenStream
+              : focusedCameraStream);
 
           const toggleFullscreen = (container: HTMLElement | null) => {
             if (!container) return;
@@ -1015,6 +1032,19 @@ export function ChatArea() {
                     </span>
                   )}
                   <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                    {isWatchingFocused && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          voiceManager.stopWatchingStream();
+                          setFocusedCallUserId(null);
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-red-600/85 hover:bg-red-600 text-xs text-white font-medium cursor-pointer"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                        Прекратить просмотр
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => toggleFullscreen(e.currentTarget.parentElement?.parentElement || null)}
@@ -1041,7 +1071,12 @@ export function ChatArea() {
                   const pName = u?.displayName || 'Участник';
                   const pAvatar = resolveAssetUrl(u?.avatarUrl);
                   const isSpeaking = Boolean(speakingUserIds[p.userId]);
-                  const stream = mediaVersion >= 0 ? voiceManager.getVideoStreamForUser(p.userId) : null;
+                  const isSelf = p.userId === currentUser?.id;
+                  const screenStream = mediaVersion >= 0 ? voiceManager.getScreenStreamForUser(p.userId) : null;
+                  const cameraStream = mediaVersion >= 0 ? voiceManager.getCameraStreamForUser(p.userId) : null;
+                  const isWatchingThis = !isSelf && Boolean(p.screen) && watchedStreamUserId === p.userId;
+                  const stream = (isSelf && screenStream) || (isWatchingThis && screenStream) ? screenStream : cameraStream;
+                  const showWatchTile = !isSelf && Boolean(p.screen) && !isWatchingThis;
                   const isFocused = focusedCallUserId === p.userId && Boolean(stream);
                   return (
                     <div
@@ -1056,7 +1091,7 @@ export function ChatArea() {
                       }}
                       className={cn(
                         'relative overflow-hidden bg-[#1a1b1f] border-2 flex items-center justify-center transition-colors group',
-                        stream
+                        stream || showWatchTile
                           ? cn('w-56 aspect-video rounded-xl cursor-pointer', isFocused && 'ring-2 ring-discord-blue')
                           : 'w-20 h-20 rounded-full',
                         isSpeaking ? 'border-emerald-500' : 'border-white/[0.08]'
@@ -1064,11 +1099,32 @@ export function ChatArea() {
                       title={stream ? `${pName} (клик — развернуть, двойной клик — полный экран)` : pName}
                     >
                       {stream ? (
-                        <StreamVideo stream={stream} muted={p.userId === currentUser?.id} />
+                        <StreamVideo stream={stream} muted={isSelf} />
                       ) : pAvatar ? (
                         <img src={pAvatar} alt={pName} className="w-full h-full object-cover" />
                       ) : (
                         <span className="text-xl font-bold text-white">{pName.charAt(0).toUpperCase()}</span>
+                      )}
+                      {showWatchTile && (
+                        <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
+                            LIVE
+                          </span>
+                          {inThisCall && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                voiceManager.watchStream(p.userId);
+                                setFocusedCallUserId(p.userId);
+                              }}
+                              className="flex items-center gap-1 px-2.5 py-1 rounded bg-discord-blue hover:bg-[#4752C4] text-[11px] font-medium text-white cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Смотреть стрим
+                            </button>
+                          )}
+                        </div>
                       )}
                       {stream && p.screen && (
                         <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase text-white">
@@ -1077,20 +1133,36 @@ export function ChatArea() {
                       )}
                       {stream && (
                         <>
-                          <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[70%]">
+                          <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/65 text-[11px] text-white font-medium truncate max-w-[65%]">
                             {pName}
                           </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleFullscreen(e.currentTarget.parentElement);
-                            }}
-                            title="Во весь экран"
-                            className="absolute bottom-1.5 right-1.5 p-1 rounded bg-black/65 hover:bg-black/85 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <Maximize2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            {isWatchingThis && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  voiceManager.stopWatchingStream();
+                                  if (focusedCallUserId === p.userId) setFocusedCallUserId(null);
+                                }}
+                                title="Прекратить просмотр"
+                                className="p-1 rounded bg-red-600/85 hover:bg-red-600 text-white cursor-pointer"
+                              >
+                                <EyeOff className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleFullscreen(e.currentTarget.parentElement?.parentElement || null);
+                              }}
+                              title="Во весь экран"
+                              className="p-1 rounded bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </>
                       )}
                     </div>

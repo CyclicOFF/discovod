@@ -8,6 +8,7 @@ import {
   Headphones,
   Lock,
   LogOut,
+  MessageSquare,
   Mic,
   MicOff,
   PhoneOff,
@@ -33,6 +34,7 @@ export function ChannelsSidebar() {
   const {
     activeChannelId,
     setActiveChannel,
+    setVoiceChatChannelId,
     activeServerId,
     servers,
     dms,
@@ -604,6 +606,15 @@ export function ChannelsSidebar() {
               voiceManager.joinChannel(ch.id);
             }
           }}
+          onOpenChat={
+            ch.type === 'voice'
+              ? (e) => {
+                  e.stopPropagation();
+                  setActiveChannel(ch.id);
+                  setVoiceChatChannelId(ch.id);
+                }
+              : undefined
+          }
           onEdit={(e) => openEditChannel(e, ch)}
           onDelete={(e) => handleDeleteChannel(e, ch.id)}
         />
@@ -1135,6 +1146,7 @@ function ChannelItem({
   mentions = 0,
   canManage,
   onClick,
+  onOpenChat,
   onEdit,
   onDelete
 }: {
@@ -1147,6 +1159,7 @@ function ChannelItem({
   mentions?: number;
   canManage: boolean;
   onClick: () => void;
+  onOpenChat?: (e: React.MouseEvent) => void;
   onEdit: (e: React.MouseEvent) => void;
   onDelete: (e: React.MouseEvent) => void;
 }) {
@@ -1182,6 +1195,16 @@ function ChannelItem({
         <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0 tabular-nums">
           {mentions}
         </span>
+      )}
+      {type === 'voice' && onOpenChat && (
+        <button
+          type="button"
+          onClick={onOpenChat}
+          title="Открыть чат"
+          className="hidden group-hover:flex p-0.5 text-discord-gray-400 hover:text-white transition-colors cursor-pointer flex-shrink-0"
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+        </button>
       )}
       {canManage && (
         <div className="hidden group-hover:flex items-center gap-0.5 flex-shrink-0">

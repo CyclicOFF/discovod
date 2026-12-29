@@ -25,6 +25,7 @@ const RTC_CONFIG: RTCConfiguration = {
 interface PeerEntry {
   pc: RTCPeerConnection;
   audioEl: HTMLAudioElement;
+  screenAudioEl?: HTMLAudioElement;
   gainNode?: GainNode;
   analyser?: AnalyserNode;
   source?: MediaStreamAudioSourceNode;
@@ -37,7 +38,10 @@ class VoiceManager {
   private localStream: MediaStream | null = null;
   private localCameraStream: MediaStream | null = null;
   private localScreenStream: MediaStream | null = null;
-  private remoteVideoStreams = new Map<string, MediaStream>();
+  private remoteCameraStreams = new Map<string, MediaStream>();
+  private remoteScreenStreams = new Map<string, MediaStream>();
+  private peerStreamKinds = new Map<string, Record<string, 'camera' | 'screen'>>();
+  private screenWatchers = new Set<string>();
   private audioCtx: AudioContext | null = null;
   private localAnalyser: AnalyserNode | null = null;
   private peers = new Map<string, PeerEntry>();
@@ -73,12 +77,35 @@ class VoiceManager {
     }
   }
 
-  getVideoStreamForUser(userId: string): MediaStream | null {
+  getCameraStreamForUser(userId: string): MediaStream | null {
     const myId = useAppStore.getState().currentUser?.id;
     if (userId === myId) {
-      return this.localScreenStream || this.localCameraStream;
+      return this.localCameraStream;
     }
-    return this.remoteVideoStreams.get(userId) || null;
+    return this.remoteCameraStreams.get(userId) || null;
+  }
+
+  getScreenStreamForUser(userId: string): MediaStream | null {
+    const myId = useAppStore.getState().currentUser?.id;
+    if (userId === myId) {
+      return this.localScreenStream;
+    }
+    return this.remoteScreenStreams.get(userId) || null;
+  }
+
+  getVideoStreamForUser(userId: string): MediaStream | null {
+    return this.getScreenStreamForUser(userId) || this.getCameraStreamForUser(userId);
+  }
+
+  private buildLocalStreamKinds(): Record<string, 'camera' | 'screen'> {
+    const kinds: Record<string, 'camera' | 'screen'> = {};
+    if (this.localCameraStream) {
+      kinds[this.localCameraStream.id] = 'camera';
+    }
+    if (this.localScreenStream) {
+      kinds[this.localScreenStream.id] = 'screen';
+    }
+    return kinds;
   }
 
   private ensureAudioContext(): AudioContext | null {
@@ -194,9 +221,14 @@ class VoiceManager {
       this.localScreenStream.getTracks().forEach((t) => t.stop());
       this.localScreenStream = null;
     }
-    this.remoteVideoStreams.clear();
+    this.remoteCameraStreams.clear();
+    this.remoteScreenStreams.clear();
+    this.peerStreamKinds.clear();
+    this.screenWatchers.clear();
     this.cleanupPeers();
-    useAppStore.getState().setLocalMediaState({ isCameraOn: false, isScreenSharing: false });
+    const store = useAppStore.getState();
+    store.setWatchedStreamUserId(null);
+    store.setLocalMediaState({ isCameraOn: false, isScreenSharing: false });
   }
 
   private async renegotiatePeer(peerUserId: string, channelId: string) {
@@ -205,7 +237,11 @@ class VoiceManager {
     try {
       const offer = await entry.pc.createOffer();
       await entry.pc.setLocalDescription(offer);
-      socketClient.sendWebRtcSignal(peerUserId, channelId, { type: 'offer', sdp: offer });
+      socketClient.sendWebRtcSignal(peerUserId, channelId, {
+        type: 'offer',
+        sdp: offer,
+        streamKinds: this.buildLocalStreamKinds()
+      });
     } catch (err) {
       console.error('[Voice] Renegotiate failed:', err);
     }
@@ -284,6 +320,7 @@ class VoiceManager {
         };
       }
       for (const [peerId, entry] of this.peers.entries()) {
+        if (!this.screenWatchers.has(peerId)) continue;
         const senders: RTCRtpSender[] = [];
         stream.getTracks().forEach((t) => senders.push(entry.pc.addTrack(t, stream)));
         entry.screenSenders = senders;
@@ -303,9 +340,11 @@ class VoiceManager {
 
     this.localScreenStream.getTracks().forEach((t) => t.stop());
     this.localScreenStream = null;
+    this.screenWatchers.clear();
 
     if (chId) {
       for (const [peerId, entry] of this.peers.entries()) {
+        if (entry.screenSenders.length === 0) continue;
         for (const s of entry.screenSenders) {
           try {
             entry.pc.removeTrack(s);
@@ -319,6 +358,46 @@ class VoiceManager {
     }
     store.setLocalMediaState({ isScreenSharing: false });
     this.syncMuteDeafen();
+  }
+
+  watchStream(streamerUserId: string) {
+    const store = useAppStore.getState();
+    const chId = store.activeVoiceChannelId;
+    const myId = store.currentUser?.id;
+    if (!chId || !streamerUserId || streamerUserId === myId) return;
+
+    if (store.watchedStreamUserId && store.watchedStreamUserId !== streamerUserId) {
+      this.stopWatchingStream();
+    }
+
+    store.setWatchedStreamUserId(streamerUserId);
+    socketClient.sendWebRtcSignal(streamerUserId, chId, { type: 'stream-watch' });
+  }
+
+  stopWatchingStream() {
+    const store = useAppStore.getState();
+    const prev = store.watchedStreamUserId;
+    const chId = store.activeVoiceChannelId;
+    if (!prev) return;
+
+    store.setWatchedStreamUserId(null);
+    this.remoteScreenStreams.delete(prev);
+    const entry = this.peers.get(prev);
+    if (entry?.screenAudioEl) {
+      try {
+        entry.screenAudioEl.pause();
+        entry.screenAudioEl.srcObject = null;
+        entry.screenAudioEl.remove();
+      } catch {
+        // ignore
+      }
+      entry.screenAudioEl = undefined;
+    }
+    store.bumpMediaVersion();
+
+    if (chId) {
+      socketClient.sendWebRtcSignal(prev, chId, { type: 'stream-unwatch' });
+    }
   }
 
   private applyLocalTrackEnabled() {
@@ -376,6 +455,10 @@ class VoiceManager {
     } else {
       entry.audioEl.volume = Math.min(1, finalGain);
     }
+    if (entry.screenAudioEl) {
+      entry.screenAudioEl.muted = isDeafened;
+      entry.screenAudioEl.volume = Math.min(1, finalGain);
+    }
   }
 
   private cleanupPeers() {
@@ -386,6 +469,11 @@ class VoiceManager {
         entry.audioEl.pause();
         entry.audioEl.srcObject = null;
         entry.audioEl.remove();
+        if (entry.screenAudioEl) {
+          entry.screenAudioEl.pause();
+          entry.screenAudioEl.srcObject = null;
+          entry.screenAudioEl.remove();
+        }
       } catch {
         // ignore
       }
@@ -421,7 +509,7 @@ class VoiceManager {
         entry.cameraSenders.push(pc.addTrack(track, this.localCameraStream!));
       });
     }
-    if (this.localScreenStream) {
+    if (this.localScreenStream && this.screenWatchers.has(peerUserId)) {
       this.localScreenStream.getTracks().forEach((track) => {
         entry.screenSenders.push(pc.addTrack(track, this.localScreenStream!));
       });
@@ -440,15 +528,49 @@ class VoiceManager {
       const stream = ev.streams[0];
       if (!stream) return;
 
+      const knownKind = this.peerStreamKinds.get(peerUserId)?.[stream.id];
+
       if (ev.track.kind === 'video') {
-        this.remoteVideoStreams.set(peerUserId, stream);
-        useAppStore.getState().bumpMediaVersion();
+        const store = useAppStore.getState();
+        let kind: 'camera' | 'screen' = knownKind || 'camera';
+        if (!knownKind) {
+          const p = (store.voiceStates[channelId] || []).find((x) => x.userId === peerUserId);
+          if (p?.screen && !p?.camera && store.watchedStreamUserId === peerUserId) {
+            kind = 'screen';
+          }
+        }
+
+        if (kind === 'screen') {
+          this.remoteScreenStreams.set(peerUserId, stream);
+        } else {
+          this.remoteCameraStreams.set(peerUserId, stream);
+        }
+        store.bumpMediaVersion();
+
         ev.track.onended = () => {
-          if (this.remoteVideoStreams.get(peerUserId) === stream) {
-            this.remoteVideoStreams.delete(peerUserId);
+          if (this.remoteScreenStreams.get(peerUserId) === stream) {
+            this.remoteScreenStreams.delete(peerUserId);
+            useAppStore.getState().bumpMediaVersion();
+          }
+          if (this.remoteCameraStreams.get(peerUserId) === stream) {
+            this.remoteCameraStreams.delete(peerUserId);
             useAppStore.getState().bumpMediaVersion();
           }
         };
+        return;
+      }
+
+      if (knownKind === 'screen') {
+        if (!entry.screenAudioEl) {
+          const sa = document.createElement('audio');
+          sa.autoplay = true;
+          (sa as any).playsInline = true;
+          document.body.appendChild(sa);
+          entry.screenAudioEl = sa;
+        }
+        entry.screenAudioEl.srcObject = stream;
+        entry.screenAudioEl.muted = useAppStore.getState().isDeafened;
+        entry.screenAudioEl.play().catch(() => {});
         return;
       }
 
@@ -491,6 +613,15 @@ class VoiceManager {
     const participants = voiceStates[chId] || [];
     const peerIds = new Set(participants.filter((p) => p.userId !== myId).map((p) => p.userId));
 
+    if (store.watchedStreamUserId) {
+      const watchedP = participants.find((p) => p.userId === store.watchedStreamUserId);
+      if (!watchedP || !watchedP.screen) {
+        this.remoteScreenStreams.delete(store.watchedStreamUserId);
+        store.setWatchedStreamUserId(null);
+        store.bumpMediaVersion();
+      }
+    }
+
     for (const [peerId, entry] of this.peers.entries()) {
       if (!peerIds.has(peerId)) {
         try {
@@ -498,11 +629,19 @@ class VoiceManager {
           entry.audioEl.pause();
           entry.audioEl.srcObject = null;
           entry.audioEl.remove();
+          if (entry.screenAudioEl) {
+            entry.screenAudioEl.pause();
+            entry.screenAudioEl.srcObject = null;
+            entry.screenAudioEl.remove();
+          }
         } catch {
           // ignore
         }
         this.peers.delete(peerId);
-        this.remoteVideoStreams.delete(peerId);
+        this.remoteCameraStreams.delete(peerId);
+        this.remoteScreenStreams.delete(peerId);
+        this.peerStreamKinds.delete(peerId);
+        this.screenWatchers.delete(peerId);
         store.setUserSpeaking(peerId, false);
         store.bumpMediaVersion();
       }
@@ -515,7 +654,11 @@ class VoiceManager {
         try {
           const offer = await entry.pc.createOffer();
           await entry.pc.setLocalDescription(offer);
-          socketClient.sendWebRtcSignal(peerId, chId, { type: 'offer', sdp: offer });
+          socketClient.sendWebRtcSignal(peerId, chId, {
+            type: 'offer',
+            sdp: offer,
+            streamKinds: this.buildLocalStreamKinds()
+          });
         } catch (err) {
           console.error('[Voice] Failed to create offer:', err);
         }
@@ -527,6 +670,35 @@ class VoiceManager {
     const store = useAppStore.getState();
     if (store.activeVoiceChannelId !== channelId) return;
 
+    if (signal.type === 'stream-watch') {
+      this.screenWatchers.add(fromUserId);
+      const entry = this.peers.get(fromUserId);
+      if (this.localScreenStream && entry && entry.screenSenders.length === 0) {
+        const senders: RTCRtpSender[] = [];
+        this.localScreenStream.getTracks().forEach((t) => senders.push(entry.pc.addTrack(t, this.localScreenStream!)));
+        entry.screenSenders = senders;
+        await this.renegotiatePeer(fromUserId, channelId);
+      }
+      return;
+    }
+
+    if (signal.type === 'stream-unwatch') {
+      this.screenWatchers.delete(fromUserId);
+      const entry = this.peers.get(fromUserId);
+      if (entry && entry.screenSenders.length > 0) {
+        for (const s of entry.screenSenders) {
+          try {
+            entry.pc.removeTrack(s);
+          } catch {
+            // ignore
+          }
+        }
+        entry.screenSenders = [];
+        await this.renegotiatePeer(fromUserId, channelId);
+      }
+      return;
+    }
+
     let entry = this.peers.get(fromUserId);
     if (!entry) {
       entry = this.createPeerConnection(fromUserId, channelId);
@@ -534,6 +706,9 @@ class VoiceManager {
 
     try {
       if (signal.type === 'offer' && signal.sdp) {
+        if (signal.streamKinds) {
+          this.peerStreamKinds.set(fromUserId, signal.streamKinds);
+        }
         await entry.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
         const answer = await entry.pc.createAnswer();
         await entry.pc.setLocalDescription(answer);

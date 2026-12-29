@@ -298,6 +298,10 @@ interface AppState {
   setVoiceStates: (voiceStates: Record<string, VoiceParticipant[]>) => void;
   activeVoiceChannelId: string | null;
   setActiveVoiceChannelId: (channelId: string | null) => void;
+  voiceChatChannelId: string | null;
+  setVoiceChatChannelId: (channelId: string | null) => void;
+  watchedStreamUserId: string | null;
+  setWatchedStreamUserId: (userId: string | null) => void;
   voicePingMs: number | null;
   setVoicePingMs: (ms: number | null) => void;
   incomingCall: IncomingCall | null;
@@ -386,7 +390,9 @@ export const useAppStore = create<AppState>((set) => ({
       isSettingsOpen: false,
       isCreateServerOpen: false,
       serverSettings: null,
-      userPopout: null
+      userPopout: null,
+      voiceChatChannelId: null,
+      watchedStreamUserId: null
     });
   },
 
@@ -892,6 +898,20 @@ export const useAppStore = create<AppState>((set) => ({
   setVoiceStates: (voiceStates) => set({ voiceStates }),
   activeVoiceChannelId: null,
   setActiveVoiceChannelId: (channelId) => set({ activeVoiceChannelId: channelId }),
+  voiceChatChannelId: null,
+  setVoiceChatChannelId: (channelId) =>
+    set((state) => {
+      if (channelId) {
+        api.markChannelRead(channelId).catch(() => {});
+        return {
+          voiceChatChannelId: channelId,
+          readStates: { ...state.readStates, [channelId]: Date.now() }
+        };
+      }
+      return { voiceChatChannelId: null };
+    }),
+  watchedStreamUserId: null,
+  setWatchedStreamUserId: (userId) => set({ watchedStreamUserId: userId }),
   voicePingMs: null,
   setVoicePingMs: (ms) => set({ voicePingMs: ms }),
   incomingCall: null,
