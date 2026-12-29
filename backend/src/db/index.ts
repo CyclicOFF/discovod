@@ -24,6 +24,7 @@ import type {
   ServerRole,
   ServerSound,
   ServerSticker,
+  ChannelWebhook,
   UserSessionPublic,
   UserSessionRow
 } from '../types.js';
@@ -232,6 +233,25 @@ const smColSet = new Set(smColumns.map((c) => c.name));
 if (!smColSet.has('timeout_until')) {
   db.exec('ALTER TABLE server_members ADD COLUMN timeout_until INTEGER;');
 }
+if (!smColSet.has('nickname')) {
+  db.exec('ALTER TABLE server_members ADD COLUMN nickname TEXT;');
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS channel_webhooks (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    avatar_url TEXT,
+    token TEXT NOT NULL,
+    created_by TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+    FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_webhooks_server ON channel_webhooks(server_id, created_at DESC);
+`);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS audit_logs (
@@ -516,10 +536,11 @@ export function getServerFull(serverId: string): ServerFull | null {
     permissions: parsePermissions(r.permissions)
   }));
 
-  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
+  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until, nickname FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
     user_id: string;
     joined_at: number;
     timeout_until: number | null;
+    nickname: string | null;
   }>;
 
   const memberRoleRows = db.prepare('SELECT user_id, role_id FROM member_roles WHERE server_id = ?').all(serverId) as Array<{
@@ -538,7 +559,8 @@ export function getServerFull(serverId: string): ServerFull | null {
     userId: m.user_id,
     joinedAt: Number(m.joined_at),
     roleIds: roleMap.get(m.user_id) || [],
-    timeoutUntil: m.timeout_until && Number(m.timeout_until) > Date.now() ? Number(m.timeout_until) : null
+    timeoutUntil: m.timeout_until && Number(m.timeout_until) > Date.now() ? Number(m.timeout_until) : null,
+    nickname: m.nickname || null
   }));
 
   const emojis = (
@@ -1327,4 +1349,81 @@ export function setUserNote(ownerId: string, targetUserId: string, note: string)
     ON CONFLICT(owner_id, target_user_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at
   `).run(ownerId, targetUserId, clean, Date.now());
   return clean;
+}
+
+export function getServerWebhooks(serverId: string): ChannelWebhook[] {
+  const rows = db
+    .prepare('SELECT * FROM channel_webhooks WHERE server_id = ? ORDER BY created_at DESC')
+    .all(serverId) as Array<{
+      id: string;
+      server_id: string;
+      channel_id: string;
+      name: string;
+      avatar_url: string | null;
+      token: string;
+      created_by: string | null;
+      created_at: number;
+    }>;
+  return rows.map((r) => ({
+    id: r.id,
+    serverId: r.server_id,
+    channelId: r.channel_id,
+    name: r.name,
+    avatarUrl: r.avatar_url,
+    token: r.token,
+    createdBy: r.created_by,
+    createdAt: Number(r.created_at)
+  }));
+}
+
+export function createChannelWebhook(
+  serverId: string,
+  channelId: string,
+  name: string,
+  avatarUrl: string | null,
+  createdBy: string
+): ChannelWebhook {
+  const id = crypto.randomUUID();
+  const token = crypto.randomBytes(24).toString('hex');
+  const createdAt = Date.now();
+  db.prepare(`
+    INSERT INTO channel_webhooks (id, server_id, channel_id, name, avatar_url, token, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, serverId, channelId, name, avatarUrl, token, createdBy, createdAt);
+  return { id, serverId, channelId, name, avatarUrl, token, createdBy, createdAt };
+}
+
+export function deleteChannelWebhook(serverId: string, webhookId: string): boolean {
+  const info = db
+    .prepare('DELETE FROM channel_webhooks WHERE id = ? AND server_id = ?')
+    .run(webhookId, serverId);
+  return info.changes > 0;
+}
+
+export function getWebhookByIdAndToken(id: string, token: string): ChannelWebhook | null {
+  const r = db
+    .prepare('SELECT * FROM channel_webhooks WHERE id = ? AND token = ?')
+    .get(id, token) as
+    | {
+        id: string;
+        server_id: string;
+        channel_id: string;
+        name: string;
+        avatar_url: string | null;
+        token: string;
+        created_by: string | null;
+        created_at: number;
+      }
+    | undefined;
+  if (!r) return null;
+  return {
+    id: r.id,
+    serverId: r.server_id,
+    channelId: r.channel_id,
+    name: r.name,
+    avatarUrl: r.avatar_url,
+    token: r.token,
+    createdBy: r.created_by,
+    createdAt: Number(r.created_at)
+  };
 }

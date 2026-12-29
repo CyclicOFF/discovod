@@ -146,6 +146,18 @@ export interface ServerMember {
   joinedAt: number;
   roleIds: string[];
   timeoutUntil?: number | null;
+  nickname?: string | null;
+}
+
+export interface ChannelWebhook {
+  id: string;
+  serverId: string;
+  channelId: string;
+  name: string;
+  avatarUrl: string | null;
+  token: string;
+  createdBy: string | null;
+  createdAt: number;
 }
 
 export interface ServerEmoji {

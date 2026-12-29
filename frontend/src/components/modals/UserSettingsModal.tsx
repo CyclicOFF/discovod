@@ -24,6 +24,7 @@ import {
   getAutostartEnabled,
   getDesktopAppVersion,
   isTauri,
+  listRunningDesktopProcesses,
   setAutostartEnabled
 } from '../../lib/desktop';
 import { useAppStore } from '../../store/useAppStore';
@@ -110,6 +111,9 @@ export function UserSettingsModal() {
   const [autostartEnabled, setAutostartState] = useState(false);
   const [autostartSaving, setAutostartSaving] = useState(false);
   const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
+  const [runningProcesses, setRunningProcesses] = useState<string[]>([]);
+  const [newGameExe, setNewGameExe] = useState('');
+  const [newGameName, setNewGameName] = useState('');
   const [updateCheckStatus, setUpdateCheckStatus] = useState<{
     checking?: boolean;
     text?: string;
@@ -229,6 +233,7 @@ export function UserSettingsModal() {
     if (isSettingsOpen && activeTab === 'appearance' && isTauri()) {
       getAutostartEnabled().then(setAutostartState);
       getDesktopAppVersion().then(setDesktopAppVersion);
+      listRunningDesktopProcesses().then(setRunningProcesses);
     }
   }, [isSettingsOpen, activeTab, loadInvites, loadBackups, loadSessions, currentUser?.isAdmin]);
 
@@ -1795,6 +1800,102 @@ export function UserSettingsModal() {
                           </button>
                         )}
                       </div>
+                    </div>
+
+                    <div className="bg-[#1e1f22] rounded-md p-3.5 border border-discord-gray-700/50 flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-white">Мои игры (Игровая активность)</div>
+                          <div className="text-xs text-discord-gray-400">
+                            Добавьте любую программу или игру (.exe), чтобы она отображалась в вашем профиле.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => listRunningDesktopProcesses().then(setRunningProcesses)}
+                          className="text-xs px-2.5 py-1 rounded bg-[#111214] hover:bg-white/[0.08] text-gray-200 border border-white/[0.08] cursor-pointer flex-shrink-0"
+                        >
+                          Обновить .exe
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const exe = e.target.value;
+                            if (!exe) return;
+                            setNewGameExe(exe);
+                            if (!newGameName.trim()) {
+                              setNewGameName(exe.replace(/\.exe$/i, ''));
+                            }
+                          }}
+                          className="h-8 px-2.5 rounded bg-[#111214] text-xs text-gray-200 border border-white/[0.08] outline-none max-w-[180px]"
+                        >
+                          <option value="">Выбрать процесс...</option>
+                          {runningProcesses.map((proc) => (
+                            <option key={proc} value={proc}>
+                              {proc}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={newGameExe}
+                          onChange={(e) => setNewGameExe(e.target.value)}
+                          placeholder="game.exe"
+                          className="w-36 h-8 px-2.5 rounded bg-[#111214] text-xs text-gray-100 border border-white/[0.08] outline-none focus:border-discord-blue font-mono"
+                        />
+                        <input
+                          type="text"
+                          value={newGameName}
+                          onChange={(e) => setNewGameName(e.target.value)}
+                          placeholder="Название игры"
+                          className="flex-1 min-w-[140px] h-8 px-2.5 rounded bg-[#111214] text-xs text-gray-100 border border-white/[0.08] outline-none focus:border-discord-blue"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const exe = newGameExe.trim();
+                            const name = newGameName.trim();
+                            if (!exe || !name) return;
+                            const filtered = desktopPrefs.customGames.filter(
+                              (g) => g.exe.toLowerCase() !== exe.toLowerCase()
+                            );
+                            setDesktopPrefs({ customGames: [...filtered, { exe, name }] });
+                            setNewGameExe('');
+                            setNewGameName('');
+                          }}
+                          className="h-8 px-3 rounded bg-discord-blue hover:bg-[#4752C4] text-white text-xs font-medium cursor-pointer"
+                        >
+                          Добавить
+                        </button>
+                      </div>
+
+                      {desktopPrefs.customGames.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {desktopPrefs.customGames.map((g) => (
+                            <div
+                              key={g.exe}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#111214] border border-white/[0.08] text-xs text-gray-200"
+                            >
+                              <span className="font-medium text-white">{g.name}</span>
+                              <span className="text-[10px] text-discord-gray-400 font-mono">({g.exe})</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDesktopPrefs({
+                                    customGames: desktopPrefs.customGames.filter((x) => x.exe !== g.exe)
+                                  })
+                                }
+                                className="text-discord-gray-400 hover:text-red-400 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="bg-[#1e1f22] rounded-md p-3.5 border border-discord-gray-700/50 text-xs text-discord-gray-300 space-y-1">

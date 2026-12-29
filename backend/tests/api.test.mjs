@@ -1161,4 +1161,47 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const clearedMember = clearToBody.server.members.find((m) => m.userId === secondUser.id);
     assert.equal(clearedMember.timeoutUntil, null);
   });
+
+  test('Server nicknames and incoming webhooks work end-to-end', async () => {
+    const nickRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/me/nickname`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ nickname: 'Король Сервера' })
+    });
+    assert.equal(nickRes.status, 200);
+    const nickBody = await nickRes.json();
+    const meMember = nickBody.server.members.find((m) => m.userId === adminUser.id);
+    assert.equal(meMember.nickname, 'Король Сервера');
+
+    const createWhRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/webhooks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ channelId: createdChannelId, name: 'MC-Bot' })
+    });
+    assert.equal(createWhRes.status, 201);
+    const { webhook } = await createWhRes.json();
+    assert.ok(webhook.id && webhook.token);
+
+    const execRes = await fetch(`${baseUrl}/api/webhooks/${webhook.id}/${webhook.token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Игрок зашёл на сервер!', username: 'Minecraft' })
+    });
+    assert.equal(execRes.status, 201);
+    const execBody = await execRes.json();
+    assert.equal(execBody.message.author.name, 'Minecraft');
+    assert.equal(execBody.message.content, 'Игрок зашёл на сервер!');
+
+    const delWhRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/webhooks/${webhook.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(delWhRes.status, 200);
+  });
 });

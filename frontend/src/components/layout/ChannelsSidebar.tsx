@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Pencil,
   PhoneCall,
   PhoneOff,
   Plus,
@@ -103,6 +104,8 @@ export function ChannelsSidebar() {
   const [groupName, setGroupName] = useState('');
   const [groupMemberIds, setGroupMemberIds] = useState<string[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [nicknameModalOpen, setNicknameModalOpen] = useState(false);
+  const [nicknameInput, setNicknameInput] = useState('');
 
   // Edit channel modal (name, topic, privacy, allowed roles, slowmode)
   const [editingChannel, setEditingChannel] = useState<ServerChannel | null>(null);
@@ -894,6 +897,19 @@ export function ChannelsSidebar() {
             <button
               type="button"
               onClick={() => {
+                const me = server.members.find((m) => m.userId === currentUser?.id);
+                setNicknameInput(me?.nickname || '');
+                setMenuOpen(false);
+                setNicknameModalOpen(true);
+              }}
+              className="flex items-center justify-between px-2.5 py-1.5 rounded text-gray-300 hover:bg-discord-blue hover:text-white transition-colors cursor-pointer"
+            >
+              <span>Изменить ник на сервере</span>
+              <Pencil className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 toggleMuteServer(server.id);
                 setMenuOpen(false);
               }}
@@ -1314,6 +1330,67 @@ export function ChannelsSidebar() {
         )}
 
       <UserPanel />
+
+      {nicknameModalOpen &&
+        createPortal(
+          <div
+            onClick={() => setNicknameModalOpen(false)}
+            className="fixed inset-0 z-[270] flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4 animate-backdrop-in"
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  const res = await api.setMyServerNickname(server.id, nicknameInput.trim() || null);
+                  upsertServer(res.server);
+                  setNicknameModalOpen(false);
+                } catch (err) {
+                  console.error('Failed to update server nickname:', err);
+                }
+              }}
+              className="w-full max-w-[380px] bg-[#222328] rounded-xl p-5 border border-white/[0.08] shadow-2xl animate-modal-in"
+            >
+              <h3 className="text-base font-bold text-white mb-1">Ник на сервере</h3>
+              <p className="text-xs text-discord-gray-400 mb-4">
+                Этот ник будет виден только участникам «{server.name}».
+              </p>
+              <input
+                type="text"
+                maxLength={32}
+                value={nicknameInput}
+                onChange={(e) => setNicknameInput(e.target.value)}
+                placeholder={currentUser?.displayName || 'Ваш ник'}
+                className="w-full h-9 px-3 rounded bg-[#1e1f22] text-sm text-gray-100 outline-none border border-white/[0.06] focus:border-discord-blue mb-4"
+              />
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setNicknameInput('')}
+                  className="text-xs text-discord-gray-400 hover:text-white hover:underline cursor-pointer"
+                >
+                  Сбросить
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNicknameModalOpen(false)}
+                    className="px-3 py-1.5 text-sm text-gray-300 hover:text-white cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer"
+                  >
+                    Сохранить
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

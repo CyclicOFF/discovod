@@ -63,9 +63,21 @@ fn match_known_game(proc_name: &str) -> Option<&'static str> {
 }
 
 #[tauri::command]
-fn detect_running_game() -> Option<String> {
+fn detect_running_game(custom_games: Option<Vec<(String, String)>>) -> Option<String> {
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
+    let custom = custom_games.unwrap_or_default();
+
+    for process in sys.processes().values() {
+        let name = process.name().to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        for (exe, label) in &custom {
+            if lower == exe.trim().to_ascii_lowercase() {
+                return Some(label.clone());
+            }
+        }
+    }
+
     for process in sys.processes().values() {
         let name = process.name().to_string_lossy();
         if let Some(label) = match_known_game(&name) {
@@ -73,6 +85,20 @@ fn detect_running_game() -> Option<String> {
         }
     }
     None
+}
+
+#[tauri::command]
+fn list_running_processes() -> Vec<String> {
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let mut set = std::collections::BTreeSet::new();
+    for process in sys.processes().values() {
+        let name = process.name().to_string_lossy().to_string();
+        if name.to_ascii_lowercase().ends_with(".exe") {
+            set.insert(name);
+        }
+    }
+    set.into_iter().collect()
 }
 
 #[tauri::command]
@@ -125,6 +151,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             detect_running_game,
+            list_running_processes,
             set_close_to_tray,
             set_unread_badge,
             flash_window

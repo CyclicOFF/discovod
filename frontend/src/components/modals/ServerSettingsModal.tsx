@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Ban, Check, ClipboardList, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserCheck, UserMinus, X } from 'lucide-react';
-import { api, resolveAssetUrl } from '../../lib/api';
-import type { AuditLogEntry, Permission, ServerBan, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
+import { api, BACKEND_ORIGIN, resolveAssetUrl } from '../../lib/api';
+import type { AuditLogEntry, ChannelWebhook, Permission, ServerBan, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 
@@ -19,7 +19,7 @@ const PERMISSION_META: Array<{ key: Permission; label: string; desc: string }> =
   { key: 'CREATE_INVITE', label: 'Создавать приглашения', desc: 'Генерировать инвайт-коды на этот сервер.' }
 ];
 
-type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
+type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'webhooks' | 'emojis' | 'stickers' | 'soundboard';
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   SERVER_UPDATE: 'Изменение сервера',
@@ -99,6 +99,13 @@ export function ServerSettingsModal() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditFilter, setAuditFilter] = useState('');
 
+  // Webhooks state
+  const [webhooks, setWebhooks] = useState<ChannelWebhook[]>([]);
+  const [webhooksLoading, setWebhooksLoading] = useState(false);
+  const [newWebhookName, setNewWebhookName] = useState('');
+  const [newWebhookChannelId, setNewWebhookChannelId] = useState('');
+  const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
+
   const server = serverSettings ? servers.find((s) => s.id === serverSettings.serverId) : undefined;
 
   useEffect(() => {
@@ -169,6 +176,19 @@ export function ServerSettingsModal() {
     }
   }, [server]);
 
+  const loadWebhooks = useCallback(async () => {
+    if (!server) return;
+    setWebhooksLoading(true);
+    try {
+      const res = await api.getServerWebhooks(server.id);
+      setWebhooks(res.webhooks);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Не удалось загрузить вебхуки' });
+    } finally {
+      setWebhooksLoading(false);
+    }
+  }, [server]);
+
   useEffect(() => {
     if (serverSettings && activeTab === 'invites' && server) {
       loadInvites();
@@ -176,8 +196,14 @@ export function ServerSettingsModal() {
       loadBans();
     } else if (serverSettings && activeTab === 'audit' && server) {
       loadAuditLogs(auditFilter);
+    } else if (serverSettings && activeTab === 'webhooks' && server) {
+      loadWebhooks();
+      if (!newWebhookChannelId) {
+        const firstText = server.channels.find((c) => c.type === 'text');
+        if (firstText) setNewWebhookChannelId(firstText.id);
+      }
     }
-  }, [serverSettings, activeTab, server, loadInvites, loadBans, loadAuditLogs, auditFilter]);
+  }, [serverSettings, activeTab, server, loadInvites, loadBans, loadAuditLogs, loadWebhooks, auditFilter, newWebhookChannelId]);
 
   useEffect(() => {
     if (!serverSettings) return;
@@ -210,6 +236,7 @@ export function ServerSettingsModal() {
     { id: 'members', label: 'Участники', visible: true },
     { id: 'bans', label: 'Блокировки', visible: canBan },
     { id: 'audit', label: 'Журнал аудита', visible: canManageServer },
+    { id: 'webhooks', label: 'Интеграции (Вебхуки)', visible: canManageServer },
     { id: 'invites', label: 'Приглашения', visible: canInvite }
   ];
 
@@ -1319,6 +1346,135 @@ export function ServerSettingsModal() {
                           </div>
                         </div>
                         <span className="text-[11px] text-discord-gray-400 flex-shrink-0 tabular-nums">{dateStr}</span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'webhooks' && (
+            <div>
+              <h2 className="text-xl font-bold text-white mb-2">Интеграции (Вебхуки)</h2>
+              <p className="text-sm text-discord-gray-400 mb-5">
+                Создайте Discord-совместимый вебхук для отправки сообщений в канал из Minecraft-сервера, GitHub или любых скриптов.
+              </p>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newWebhookName.trim() || !newWebhookChannelId) return;
+                  setFeedback(null);
+                  try {
+                    const res = await api.createServerWebhook(server.id, newWebhookChannelId, newWebhookName.trim());
+                    setWebhooks((prev) => [res.webhook, ...prev]);
+                    setNewWebhookName('');
+                    setFeedback({ type: 'ok', text: 'Вебхук создан!' });
+                  } catch (err: any) {
+                    setFeedback({ type: 'err', text: err?.message || 'Ошибка создания вебхука' });
+                  }
+                }}
+                className="flex flex-wrap items-center gap-2.5 mb-5"
+              >
+                <select
+                  value={newWebhookChannelId}
+                  onChange={(e) => setNewWebhookChannelId(e.target.value)}
+                  className="h-9 px-3 rounded bg-[#1e1f22] text-gray-200 text-sm outline-none border border-white/[0.06]"
+                >
+                  {server.channels
+                    .filter((c) => c.type === 'text')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        #{c.name}
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="text"
+                  maxLength={32}
+                  required
+                  value={newWebhookName}
+                  onChange={(e) => setNewWebhookName(e.target.value)}
+                  placeholder="Название бота (напр. Minecraft)"
+                  className="flex-1 min-w-[200px] h-9 px-3 rounded bg-[#1e1f22] text-gray-100 text-sm outline-none border border-white/[0.06] focus:border-discord-blue"
+                />
+                <button
+                  type="submit"
+                  className="flex items-center gap-1.5 h-9 px-4 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Создать вебхук
+                </button>
+              </form>
+
+              <div className="bg-[#1e1f22] rounded-md border border-discord-gray-700/50 divide-y divide-discord-gray-700/40">
+                {webhooksLoading ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Загрузка вебхуков...</div>
+                ) : webhooks.length === 0 ? (
+                  <div className="p-4 text-sm text-discord-gray-400">Вебхуков пока нет.</div>
+                ) : (
+                  webhooks.map((wh) => {
+                    const ch = server.channels.find((c) => c.id === wh.channelId);
+                    const whUrl = `${BACKEND_ORIGIN}/api/webhooks/${wh.id}/${wh.token}`;
+                    return (
+                      <div key={wh.id} className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white text-sm truncate">{wh.name}</div>
+                          <div className="text-xs text-discord-gray-400 mt-0.5">
+                            Канал: #{ch?.name || wh.channelId}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(whUrl);
+                                setCopiedWebhookId(wh.id);
+                                setTimeout(() => setCopiedWebhookId(null), 2000);
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-discord-gray-700 hover:bg-discord-gray-600 text-xs text-gray-100 cursor-pointer"
+                          >
+                            {copiedWebhookId === wh.id ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            {copiedWebhookId === wh.id ? 'Скопировано' : 'URL'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await api.executeWebhook(wh.id, wh.token, {
+                                  content: `Тестовое сообщение от вебхука **${wh.name}**!`,
+                                  username: wh.name
+                                });
+                                setFeedback({ type: 'ok', text: 'Тестовое сообщение отправлено в канал!' });
+                              } catch (err: any) {
+                                setFeedback({ type: 'err', text: err?.message || 'Ошибка отправки' });
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded bg-emerald-600/80 hover:bg-emerald-600 text-xs text-white font-medium cursor-pointer"
+                          >
+                            Тест
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await api.deleteServerWebhook(server.id, wh.id);
+                                setWebhooks((prev) => prev.filter((x) => x.id !== wh.id));
+                              } catch (err: any) {
+                                setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления' });
+                              }
+                            }}
+                            className="p-1.5 rounded bg-discord-gray-700 hover:bg-red-500/80 text-gray-200 cursor-pointer"
+                            title="Удалить вебхук"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })

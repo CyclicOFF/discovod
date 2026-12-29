@@ -13,6 +13,7 @@ interface MemberEntry {
   color: string;
   highestHoistRole: ServerRole | null;
   timeoutUntil?: number | null;
+  nickname?: string | null;
 }
 
 function MemberRow({
@@ -26,7 +27,8 @@ function MemberRow({
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
   onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
 }) {
-  const { user, color, timeoutUntil } = entry;
+  const { user, color, timeoutUntil, nickname } = entry;
+  const shownName = nickname || user.displayName;
   const isTimedOut = Boolean(timeoutUntil && timeoutUntil > Date.now());
   const isOffline = user.status === 'offline' || user.status === 'invisible';
   const avatarSrc = resolveAssetUrl(user.avatarUrl);
@@ -55,7 +57,7 @@ function MemberRow({
       <div className="flex-1 min-w-0">
         <div className="font-medium truncate leading-tight text-[15px] flex items-center gap-1.5">
           <StyledDisplayName
-            name={user.displayName}
+            name={shownName}
             effect={isOffline ? null : user.nameEffect}
             primaryColor={user.nameColorPrimary}
             secondaryColor={user.nameColorSecondary}
@@ -137,7 +139,8 @@ export function MembersSidebar() {
       roleIds: m.roleIds,
       color: highestRole?.color || '#e3e5e8',
       highestHoistRole,
-      timeoutUntil: m.timeoutUntil || null
+      timeoutUntil: m.timeoutUntil || null,
+      nickname: m.nickname || null
     });
   }
 

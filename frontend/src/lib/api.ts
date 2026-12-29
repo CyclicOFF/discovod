@@ -122,6 +122,18 @@ export interface ServerMember {
   joinedAt: number;
   roleIds: string[];
   timeoutUntil?: number | null;
+  nickname?: string | null;
+}
+
+export interface ChannelWebhook {
+  id: string;
+  serverId: string;
+  channelId: string;
+  name: string;
+  avatarUrl: string | null;
+  token: string;
+  createdBy: string | null;
+  createdAt: number;
 }
 
 export interface ServerEmoji {
@@ -709,6 +721,42 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ durationMinutes, reason })
     });
+  },
+
+  setMyServerNickname(serverId: string, nickname: string | null) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/me/nickname`, {
+      method: 'PUT',
+      body: JSON.stringify({ nickname })
+    });
+  },
+
+  getServerWebhooks(serverId: string) {
+    return request<{ webhooks: ChannelWebhook[] }>(`/servers/${encodeURIComponent(serverId)}/webhooks`);
+  },
+
+  createServerWebhook(serverId: string, channelId: string, name: string) {
+    return request<{ webhook: ChannelWebhook }>(`/servers/${encodeURIComponent(serverId)}/webhooks`, {
+      method: 'POST',
+      body: JSON.stringify({ channelId, name })
+    });
+  },
+
+  deleteServerWebhook(serverId: string, webhookId: string) {
+    return request<{ ok: boolean }>(`/servers/${encodeURIComponent(serverId)}/webhooks/${encodeURIComponent(webhookId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async executeWebhook(webhookId: string, token: string, payload: { content?: string; username?: string }) {
+    const res = await fetch(`${API_BASE}/webhooks/${encodeURIComponent(webhookId)}/${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      throw new Error('Ошибка отправки вебхука');
+    }
+    return res.json();
   },
 
   // Server Invites

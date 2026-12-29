@@ -4,7 +4,19 @@ import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
-import { addAuditLog, db, getServerAuditLogs, getServerBans, getServerFull, getServersForUser, saveMessage, searchMessages } from '../db/index.js';
+import {
+  addAuditLog,
+  createChannelWebhook,
+  db,
+  deleteChannelWebhook,
+  getServerAuditLogs,
+  getServerBans,
+  getServerFull,
+  getServersForUser,
+  getServerWebhooks,
+  saveMessage,
+  searchMessages
+} from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { Message, Permission, ServerInvitePublic } from '../types.js';
 import { ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
@@ -2030,6 +2042,78 @@ export function createServersRouter(gateway: GatewayController): Router {
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
+  });
+
+  // Member server nickname
+  router.put('/:serverId/members/me/nickname', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const userId = req.user!.id;
+    const member = db
+      .prepare('SELECT user_id FROM server_members WHERE server_id = ? AND user_id = ?')
+      .get(serverId, userId);
+    if (!member) {
+      res.status(403).json({ error: 'Вы не состоите на этом сервере' });
+      return;
+    }
+    const raw = req.body?.nickname;
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 32) : '';
+    db.prepare('UPDATE server_members SET nickname = ? WHERE server_id = ? AND user_id = ?').run(
+      clean || null,
+      serverId,
+      userId
+    );
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Server Webhooks
+  router.get('/:serverId/webhooks', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER') && !hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для просмотра вебхуков' });
+      return;
+    }
+    res.json({ webhooks: getServerWebhooks(serverId) });
+  });
+
+  router.post('/:serverId/webhooks', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER') && !hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания вебхука' });
+      return;
+    }
+    const channelId = typeof req.body?.channelId === 'string' ? req.body.channelId : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 32) : '';
+    if (!channelId || !name) {
+      res.status(400).json({ error: 'Укажите канал и название вебхука' });
+      return;
+    }
+    const ch = db
+      .prepare('SELECT id FROM channels WHERE id = ? AND server_id = ? AND type = ?')
+      .get(channelId, serverId, 'text');
+    if (!ch) {
+      res.status(400).json({ error: 'Текстовый канал не найден на этом сервере' });
+      return;
+    }
+    const webhook = createChannelWebhook(serverId, channelId, name, null, req.user!.id);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', name, 'Создан вебхук');
+    res.status(201).json({ webhook });
+  });
+
+  router.delete('/:serverId/webhooks/:webhookId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const webhookId = String(req.params.webhookId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER') && !hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления вебхука' });
+      return;
+    }
+    const ok = deleteChannelWebhook(serverId, webhookId);
+    if (!ok) {
+      res.status(404).json({ error: 'Вебхук не найден' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   return router;

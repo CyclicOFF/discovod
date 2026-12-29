@@ -172,7 +172,8 @@ export function initDesktopBridge(
           return;
         }
         try {
-          const detected = await invoke<string | null>('detect_running_game');
+          const pairs = (desktopPrefs.customGames || []).map((g) => [g.exe, g.name] as [string, string]);
+          const detected = await invoke<string | null>('detect_running_game', { customGames: pairs });
           if (disposed) return;
           if (detected !== lastGameName) {
             lastGameName = detected;
@@ -394,6 +395,16 @@ export function flashDesktopWindow(): void {
   import('@tauri-apps/api/core')
     .then(({ invoke }) => invoke('flash_window'))
     .catch(() => {});
+}
+
+export async function listRunningDesktopProcesses(): Promise<string[]> {
+  if (!isTauri()) return [];
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<string[]>('list_running_processes');
+  } catch {
+    return [];
+  }
 }
 
 export async function getAutostartEnabled(): Promise<boolean> {

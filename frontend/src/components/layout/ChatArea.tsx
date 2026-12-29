@@ -12,6 +12,9 @@ import {
   Forward,
   Hash,
   HelpCircle,
+  Image as ImageIcon,
+  Inbox,
+  Link2,
   Loader2,
   Lock,
   Maximize2,
@@ -53,6 +56,29 @@ import { MessageItem } from '../chat/MessageItem';
 import { HomeUsersView } from '../home/HomeUsersView';
 import { StreamVideo, VoiceRoomView } from '../voice/VoiceRoomView';
 
+const STANDARD_EMOJI_SHORTCODES: Array<{ code: string; value: string }> = [
+  { code: 'fire', value: '🔥' },
+  { code: 'heart', value: '❤️' },
+  { code: 'joy', value: '😂' },
+  { code: 'thumbsup', value: '👍' },
+  { code: 'eyes', value: '👀' },
+  { code: 'rocket', value: '🚀' },
+  { code: 'skull', value: '💀' },
+  { code: 'sob', value: '😭' },
+  { code: '100', value: '💯' },
+  { code: 'party', value: '🥳' },
+  { code: 'tada', value: '🎉' },
+  { code: 'check', value: '✅' },
+  { code: 'star', value: '⭐' },
+  { code: 'sparkles', value: '✨' },
+  { code: 'clown', value: '🤡' },
+  { code: 'sunglasses', value: '😎' },
+  { code: 'thinking', value: '🤔' },
+  { code: 'wave', value: '👋' },
+  { code: 'gg', value: '🏆' },
+  { code: 'cat', value: '🐱' }
+];
+
 export function ChatArea() {
   const {
     activeChannelId,
@@ -89,6 +115,8 @@ export function ChatArea() {
     mediaVersion,
     bookmarkedIds,
     toggleBookmark,
+    readStates,
+    markChannelAsRead,
     unreadDividerAt,
     slowmodeUntil,
     setSlowmodeCooldown,
@@ -117,10 +145,15 @@ export function ChatArea() {
   const [pinnedList, setPinnedList] = useState<Message[]>([]);
   const [pinsLoading, setPinsLoading] = useState(false);
 
-  // Bookmarks popover
+  // Bookmarks / Inbox popover
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [inboxTab, setInboxTab] = useState<'mentions' | 'unread' | 'bookmarks'>('mentions');
   const [bookmarksList, setBookmarksList] = useState<BookmarkedMessage[]>([]);
   const [bookmarksLoading, setBookmarksLoading] = useState(false);
+
+  // Media / Files / Links drawer
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [mediaTab, setMediaTab] = useState<'media' | 'files' | 'links'>('media');
   const [slowmodeNow, setSlowmodeNow] = useState(() => Date.now());
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [forwardingMessage, setForwardingMessage] = useState<Message | null>(null);
@@ -137,8 +170,9 @@ export function ChatArea() {
   // Pagination
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Mentions autocomplete
+  // Mentions & emoji autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [emojiQuery, setEmojiQuery] = useState<string | null>(null);
 
   // Voice message recording
   const [isRecording, setIsRecording] = useState(false);
@@ -270,6 +304,10 @@ export function ChatArea() {
     const m = val.match(/@([a-zA-Z0-9_.-]*)$/);
     setMentionQuery(m ? m[1].toLowerCase() : null);
 
+    // Check :emoji: token at end of input
+    const emMatch = val.match(/(?:^|\s):([a-zA-Z0-9_]{2,32})$/);
+    setEmojiQuery(emMatch ? emMatch[1].toLowerCase() : null);
+
     // Send typing indicator throttled
     const now = Date.now();
     if (activeChannelId && val.trim() && now - lastTypingSentRef.current > 2500) {
@@ -281,6 +319,39 @@ export function ChatArea() {
   const insertMention = (username: string) => {
     setInputValue((prev) => prev.replace(/@([a-zA-Z0-9_.-]*)$/, `@${username} `));
     setMentionQuery(null);
+    inputRef.current?.focus();
+  };
+
+  const emojiCandidates = useMemo(() => {
+    if (emojiQuery === null) return [];
+    const results: Array<{ key: string; label: string; insert: string; iconUrl?: string }> = [];
+    for (const s of servers) {
+      for (const em of s.emojis || []) {
+        if (em.name.toLowerCase().includes(emojiQuery)) {
+          results.push({
+            key: `custom-${em.id}`,
+            label: `:${em.name}:`,
+            insert: `:${em.name}: `,
+            iconUrl: resolveAssetUrl(em.imageUrl)
+          });
+        }
+      }
+    }
+    for (const st of STANDARD_EMOJI_SHORTCODES) {
+      if (st.code.includes(emojiQuery)) {
+        results.push({
+          key: `std-${st.code}`,
+          label: `:${st.code}: ${st.value}`,
+          insert: `${st.value} `
+        });
+      }
+    }
+    return results.slice(0, 8);
+  }, [emojiQuery, servers]);
+
+  const insertEmojiCode = (insertText: string) => {
+    setInputValue((prev) => prev.replace(/:([a-zA-Z0-9_]{2,32})$/, insertText));
+    setEmojiQuery(null);
     inputRef.current?.focus();
   };
 
@@ -415,6 +486,11 @@ export function ChatArea() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (emojiQuery !== null && emojiCandidates.length > 0 && (e.key === 'Tab' || e.key === 'Enter')) {
+      e.preventDefault();
+      insertEmojiCode(emojiCandidates[0].insert);
+      return;
+    }
     if (mentionQuery !== null && mentionCandidates.length > 0 && e.key === 'Tab') {
       e.preventDefault();
       insertMention(mentionCandidates[0].username);
@@ -436,15 +512,6 @@ export function ChatArea() {
       e.preventDefault();
       handleSendCurrent();
     }
-  };
-
-  const handleContextMenu = (e: React.MouseEvent, id: string) => {
-    e.preventDefault();
-    const menuWidth = 220;
-    const menuHeight = 220;
-    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
-    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8));
-    setContextMenu({ x, y, messageId: id });
   };
 
   const copyMessageText = () => {
@@ -632,6 +699,55 @@ export function ChatArea() {
       }
     }
   };
+
+  const inboxStats = useMemo(() => {
+    const mentions: Array<{ msg: Message; channelId: string; channelLabel: string; serverId?: string }> = [];
+    const unreadChannels: Array<{ channelId: string; label: string; count: number; serverId?: string; isDm?: boolean }> = [];
+    const uname = currentUser?.username?.toLowerCase();
+    const userRegex = uname
+      ? new RegExp(`@${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
+      : null;
+
+    const channelLookup = new Map<string, { label: string; serverId?: string; isDm?: boolean }>();
+    for (const s of servers) {
+      for (const ch of s.channels) {
+        channelLookup.set(ch.id, { label: `${s.name} • #${ch.name}`, serverId: s.id });
+      }
+    }
+    for (const d of dms) {
+      const otherId = d.memberIds.find((id) => id !== currentUser?.id);
+      const other = users.find((u) => u.id === otherId) || d.members?.find((m) => m.id === otherId);
+      channelLookup.set(d.id, { label: d.name || other?.displayName || 'Личные сообщения', isDm: true });
+    }
+
+    for (const [chId, list] of Object.entries(messagesByChannel)) {
+      const meta = channelLookup.get(chId);
+      if (!meta) continue;
+      const lastRead = readStates[chId] || 0;
+      let unreadCount = 0;
+
+      for (const m of list) {
+        if (m.type === 'divider') continue;
+        const isOther = !m.authorId || m.authorId !== currentUser?.id;
+        if (isOther && (m.createdAt || 0) > lastRead && chId !== activeChannelId) {
+          unreadCount++;
+        }
+        const txt = m.content || '';
+        if (isOther && (txt.toLowerCase().includes('@everyone') || (userRegex && userRegex.test(txt)))) {
+          mentions.push({ msg: m, channelId: chId, channelLabel: meta.label, serverId: meta.serverId });
+        }
+      }
+      if (unreadCount > 0) {
+        unreadChannels.push({ channelId: chId, label: meta.label, count: unreadCount, serverId: meta.serverId, isDm: meta.isDm });
+      }
+    }
+
+    mentions.sort((a, b) => (b.msg.createdAt || 0) - (a.msg.createdAt || 0));
+    return {
+      mentions: mentions.slice(0, 30),
+      unreadChannels
+    };
+  }, [messagesByChannel, servers, dms, users, currentUser?.id, currentUser?.username, readStates, activeChannelId]);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -870,39 +986,144 @@ export function ChatArea() {
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(false);
+                setActiveThreadId(null);
+                setMediaOpen((v) => !v);
+              }}
+              title="Медиа, файлы и ссылки"
+              className={cn(
+                'flex items-center hover:text-gray-200 cursor-pointer transition-colors',
+                mediaOpen && 'text-white'
+              )}
+            >
+              <ImageIcon className="w-5 h-5" />
+            </button>
             <div className="relative">
               <button
                 type="button"
                 onClick={openBookmarks}
-                title="Избранные сообщения"
+                title="Входящие (Упоминания, Непрочитанные, Закладки)"
                 className={cn(
-                  'flex items-center hover:text-gray-200 cursor-pointer transition-colors',
-                  bookmarksOpen && 'text-[#f0b232]'
+                  'relative flex items-center hover:text-gray-200 cursor-pointer transition-colors',
+                  bookmarksOpen && 'text-white'
                 )}
               >
-                <Bookmark className="w-5 h-5" />
+                <Inbox className="w-5 h-5" />
+                {inboxStats.unreadChannels.length > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#f23f43]" />
+                )}
               </button>
 
               {bookmarksOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-9 w-[390px] max-w-[calc(100vw-24px)] max-h-[440px] bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col z-50 animate-popout-in"
+                  className="absolute right-0 top-9 w-[410px] max-w-[calc(100vw-24px)] max-h-[470px] bg-[#1a1b1f] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col z-50 animate-popout-in"
                 >
-                  <div className="px-4 py-3 bg-[#15161a] border-b border-white/[0.06] font-bold text-white text-sm flex items-center justify-between">
-                    <span className="flex items-center gap-2">
-                      <Bookmark className="w-4 h-4 text-[#f0b232]" />
-                      Избранные сообщения
-                    </span>
+                  <div className="px-4 py-2.5 bg-[#15161a] border-b border-white/[0.06] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'mentions', label: `Упоминания (${inboxStats.mentions.length})` },
+                          { id: 'unread', label: `Непрочитанные (${inboxStats.unreadChannels.length})` },
+                          { id: 'bookmarks', label: 'Закладки' }
+                        ] as const
+                      ).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setInboxTab(t.id)}
+                          className={cn(
+                            'px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors',
+                            inboxTab === t.id
+                              ? 'bg-discord-blue text-white'
+                              : 'text-discord-gray-400 hover:text-white hover:bg-white/[0.06]'
+                          )}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
                     <button type="button" onClick={() => setBookmarksOpen(false)} className="text-discord-gray-400 hover:text-white cursor-pointer">
                       <X className="w-4 h-4" />
                     </button>
                   </div>
+
                   <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 scrollbar-thin">
-                    {bookmarksLoading ? (
+                    {inboxTab === 'mentions' ? (
+                      inboxStats.mentions.length === 0 ? (
+                        <div className="text-sm text-discord-gray-400 text-center py-8">
+                          Упоминаний пока нет.
+                        </div>
+                      ) : (
+                        inboxStats.mentions.map(({ msg, channelId, channelLabel, serverId }) => (
+                          <div
+                            key={msg.id}
+                            onClick={() => {
+                              setBookmarksOpen(false);
+                              if (serverId) setActiveServer(serverId);
+                              else setActiveDm(channelId);
+                              setTimeout(() => jumpToMessage(msg.id, channelId), 80);
+                            }}
+                            className="p-3 rounded-lg bg-[#222328] hover:bg-[#2a2c34] cursor-pointer border border-white/[0.06]"
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className="text-[11px] font-medium text-[#99a5ff] truncate">{channelLabel}</span>
+                              <span className="text-[10px] text-discord-gray-400">{msg.timestamp}</span>
+                            </div>
+                            <div className="text-xs font-semibold text-white mb-0.5">{msg.author?.name}</div>
+                            <div className="text-sm text-gray-200 line-clamp-2 break-words">{msg.content}</div>
+                          </div>
+                        ))
+                      )
+                    ) : inboxTab === 'unread' ? (
+                      inboxStats.unreadChannels.length === 0 ? (
+                        <div className="text-sm text-discord-gray-400 text-center py-8">
+                          Всё прочитано!
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex justify-end mb-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                for (const uc of inboxStats.unreadChannels) {
+                                  markChannelAsRead(uc.channelId);
+                                }
+                              }}
+                              className="text-xs text-[#00a8fc] hover:underline cursor-pointer"
+                            >
+                              Прочитать все
+                            </button>
+                          </div>
+                          {inboxStats.unreadChannels.map((uc) => (
+                            <div
+                              key={uc.channelId}
+                              onClick={() => {
+                                setBookmarksOpen(false);
+                                if (uc.isDm) setActiveDm(uc.channelId);
+                                else if (uc.serverId) {
+                                  setActiveServer(uc.serverId);
+                                  setActiveChannel(uc.channelId);
+                                }
+                              }}
+                              className="p-3 rounded-lg bg-[#222328] hover:bg-[#2a2c34] cursor-pointer border border-white/[0.06] flex items-center justify-between gap-2"
+                            >
+                              <span className="text-sm font-medium text-white truncate">{uc.label}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-[#f23f43] text-[11px] font-bold text-white tabular-nums">
+                                {uc.count}
+                              </span>
+                            </div>
+                          ))}
+                        </>
+                      )
+                    ) : bookmarksLoading ? (
                       <div className="text-sm text-discord-gray-400 text-center py-6">Загрузка...</div>
                     ) : bookmarksList.length === 0 ? (
                       <div className="text-sm text-discord-gray-400 text-center py-6">
-                        У вас пока нет сохранённых сообщений. Нажмите иконку закладки на любом сообщении!
+                        У вас пока нет сохранённых сообщений.
                       </div>
                     ) : (
                       bookmarksList.map((bm) => (
@@ -1361,7 +1582,6 @@ export function ChatArea() {
                     threadCount={threadMsgs.length}
                     onDelete={handleDeleteMessage}
                     onJumpToMessage={(id) => jumpToMessage(id)}
-                    onContextMenu={handleContextMenu}
                   />
                 </React.Fragment>
               );
@@ -1373,6 +1593,28 @@ export function ChatArea() {
 
         {/* Input area */}
         <div className="px-4 pb-6 pt-1 flex-shrink-0 relative">
+          {/* Emoji autocomplete */}
+          {emojiQuery !== null && emojiCandidates.length > 0 && (
+            <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md animate-popout-in">
+              <div className="px-2 py-0.5 text-[10px] font-bold uppercase text-discord-gray-400">
+                Эмодзи
+              </div>
+              {emojiCandidates.map((em) => (
+                <button
+                  key={em.key}
+                  type="button"
+                  onClick={() => insertEmojiCode(em.insert)}
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer"
+                >
+                  {em.iconUrl && (
+                    <img src={em.iconUrl} alt={em.label} className="w-5 h-5 object-contain flex-shrink-0" />
+                  )}
+                  <span className="font-medium truncate">{em.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Mention autocomplete */}
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md">
@@ -1705,6 +1947,130 @@ export function ChatArea() {
           </div>
         </div>
       )}
+
+      {/* Media / Files / Links Drawer */}
+      {mediaOpen && (() => {
+        const mediaItems: Array<{ url: string; name: string; mime: string; msgId: string }> = [];
+        const fileItems: Array<{ url: string; name: string; size: number; msgId: string }> = [];
+        const linkItems: Array<{ url: string; author: string; ts: string; msgId: string }> = [];
+
+        for (const m of messages) {
+          if (m.type === 'divider') continue;
+          for (const att of m.attachments || []) {
+            const url = resolveAssetUrl(att.url) || att.url;
+            if (att.mimeType?.startsWith('image/') || att.mimeType?.startsWith('video/')) {
+              mediaItems.push({ url, name: att.name, mime: att.mimeType, msgId: m.id });
+            } else {
+              fileItems.push({ url, name: att.name, size: att.size, msgId: m.id });
+            }
+          }
+          const urls = (m.content || '').match(/https?:\/\/[^\s<]+/g);
+          if (urls) {
+            for (const u of urls) {
+              linkItems.push({ url: u, author: m.author?.name || 'Пользователь', ts: m.timestamp || '', msgId: m.id });
+            }
+          }
+        }
+
+        return (
+          <div className="w-[330px] max-w-[90vw] bg-[#1a1b1f] border-l border-white/[0.06] flex flex-col flex-shrink-0 animate-backdrop-in">
+            <div className="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between flex-shrink-0">
+              <span className="text-sm font-bold text-white">Материалы канала</span>
+              <button type="button" onClick={() => setMediaOpen(false)} className="text-discord-gray-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="px-3 py-2 border-b border-white/[0.06] flex gap-1.5">
+              {(
+                [
+                  { id: 'media', label: `Медиа (${mediaItems.length})` },
+                  { id: 'files', label: `Файлы (${fileItems.length})` },
+                  { id: 'links', label: `Ссылки (${linkItems.length})` }
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setMediaTab(t.id)}
+                  className={cn(
+                    'flex-1 py-1 rounded text-xs font-semibold cursor-pointer transition-colors',
+                    mediaTab === t.id ? 'bg-discord-blue text-white' : 'text-discord-gray-400 hover:text-white hover:bg-white/[0.06]'
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 scrollbar-thin">
+              {mediaTab === 'media' ? (
+                mediaItems.length === 0 ? (
+                  <div className="text-xs text-discord-gray-400 text-center py-8">В этом канале пока нет фото и видео.</div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {mediaItems.map((it, i) => (
+                      <button
+                        key={`${it.msgId}-${i}`}
+                        type="button"
+                        onClick={() => jumpToMessage(it.msgId)}
+                        className="aspect-square rounded-lg overflow-hidden bg-[#111214] border border-white/[0.06] cursor-pointer hover:opacity-90"
+                      >
+                        {it.mime.startsWith('video/') ? (
+                          <video src={it.url} className="w-full h-full object-cover" />
+                        ) : (
+                          <img src={it.url} alt={it.name} className="w-full h-full object-cover" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : mediaTab === 'files' ? (
+                fileItems.length === 0 ? (
+                  <div className="text-xs text-discord-gray-400 text-center py-8">В этом канале пока нет файлов.</div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {fileItems.map((f, i) => (
+                      <a
+                        key={`${f.msgId}-${i}`}
+                        href={f.url}
+                        download={f.name}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#222328] hover:bg-[#2a2c34] border border-white/[0.06]"
+                      >
+                        <FileText className="w-5 h-5 text-discord-blue flex-shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-[#00a8fc] truncate">{f.name}</div>
+                          <div className="text-[10px] text-discord-gray-400">{Math.max(1, Math.round(f.size / 1024))} КБ</div>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                )
+              ) : linkItems.length === 0 ? (
+                <div className="text-xs text-discord-gray-400 text-center py-8">В этом канале пока нет ссылок.</div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {linkItems.map((l, i) => (
+                    <a
+                      key={`${l.msgId}-${i}`}
+                      href={l.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-2.5 rounded-lg bg-[#222328] hover:bg-[#2a2c34] border border-white/[0.06] block"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs text-[#00a8fc] truncate">
+                        <Link2 className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">{l.url}</span>
+                      </div>
+                      <div className="text-[10px] text-discord-gray-400 mt-1">{l.author} • {l.ts}</div>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Thread Drawer */}
       {activeThreadId && (() => {

@@ -13,6 +13,7 @@ import { invitesRouter } from './routes/invites.js';
 import { createServersRouter } from './routes/servers.js';
 import { createUsersRouter } from './routes/users.js';
 import { voiceRouter } from './routes/voice.js';
+import { createWebhooksRouter } from './routes/webhooks.js';
 import { startAutoBackupScheduler } from './utils/backup.js';
 import { attachWebSocketGateway } from './ws/gateway.js';
 
@@ -58,6 +59,7 @@ app.use('/api/dms', createDmsRouter(gateway));
 app.use('/api/gifs', gifsRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/voice', voiceRouter);
+app.use('/api/webhooks', createWebhooksRouter(gateway));
 
 app.get('/api/messages', requireAuth, (_req, res) => {
   const messages = getAllMessagesGrouped();

@@ -73,7 +73,7 @@ export function MessageItem({
   onJumpToMessage,
   onContextMenu
 }: MessageProps) {
-  const { setUserPopout, users, servers, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif } = useAppStore();
+  const { setUserPopout, users, servers, activeServerId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif } = useAppStore();
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -145,7 +145,9 @@ export function MessageItem({
     ? (currentUser?.id === authorId ? currentUser : users.find((u) => u.id === authorId))
     : undefined;
 
-  const displayName = liveUser?.displayName || author.name;
+  const activeServer = activeServerId && activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
+  const serverMember = authorId && activeServer ? activeServer.members.find((m) => m.userId === authorId) : undefined;
+  const displayName = serverMember?.nickname || liveUser?.displayName || author.name;
   const avatarSrc = resolveAssetUrl(liveUser?.avatarUrl ?? author.avatarUrl);
   const nameColor = author.color || (liveUser?.isAdmin ? '#4ade80' : '#ffffff');
   const isOwn = Boolean(authorId && currentUser?.id && authorId === currentUser.id);

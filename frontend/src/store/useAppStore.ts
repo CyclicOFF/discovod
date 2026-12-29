@@ -38,6 +38,7 @@ export interface ServerFolder {
 export interface DesktopPrefs {
   shareGameActivity: boolean;
   closeToTray: boolean;
+  customGames: Array<{ exe: string; name: string }>;
 }
 
 function loadServerFolders(): ServerFolder[] {
@@ -62,14 +63,15 @@ function saveServerFolders(folders: ServerFolder[]) {
 function loadDesktopPrefs(): DesktopPrefs {
   try {
     const raw = localStorage.getItem(DESKTOP_PREFS_KEY);
-    if (!raw) return { shareGameActivity: true, closeToTray: true };
+    if (!raw) return { shareGameActivity: true, closeToTray: true, customGames: [] };
     const parsed = JSON.parse(raw);
     return {
       shareGameActivity: parsed?.shareGameActivity !== false,
-      closeToTray: parsed?.closeToTray !== false
+      closeToTray: parsed?.closeToTray !== false,
+      customGames: Array.isArray(parsed?.customGames) ? parsed.customGames : []
     };
   } catch {
-    return { shareGameActivity: true, closeToTray: true };
+    return { shareGameActivity: true, closeToTray: true, customGames: [] };
   }
 }
 
