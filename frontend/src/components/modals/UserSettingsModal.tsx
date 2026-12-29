@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../lib/api';
+import { DESKTOP_RELEASES_URL, getAutostartEnabled, isTauri, setAutostartEnabled } from '../../lib/desktop';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
@@ -94,6 +95,10 @@ export function UserSettingsModal() {
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [backupsError, setBackupsError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
+
+  // Desktop autostart state
+  const [autostartEnabled, setAutostartState] = useState(false);
+  const [autostartSaving, setAutostartSaving] = useState(false);
 
   // Profile editor state
   const [profileDisplayName, setProfileDisplayName] = useState('');
@@ -202,6 +207,9 @@ export function UserSettingsModal() {
     }
     if (isSettingsOpen && activeTab === 'devices') {
       loadSessions();
+    }
+    if (isSettingsOpen && activeTab === 'appearance' && isTauri()) {
+      getAutostartEnabled().then(setAutostartState);
     }
   }, [isSettingsOpen, activeTab, loadInvites, loadBackups, loadSessions, currentUser?.isAdmin]);
 
@@ -1610,6 +1618,66 @@ export function UserSettingsModal() {
                     </div>
                   )}
                 </div>
+              </div>
+
+              <div className="border-t border-discord-gray-700/50 pt-6 mt-8">
+                {isTauri() ? (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-white font-medium">Запускать вместе с Windows</div>
+                        <div className="text-sm text-discord-gray-400 mt-0.5">
+                          Автоматически открывать Дисковод при входе в систему.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={autostartSaving}
+                        onClick={async () => {
+                          setAutostartSaving(true);
+                          const next = await setAutostartEnabled(!autostartEnabled);
+                          setAutostartState(next);
+                          setAutostartSaving(false);
+                        }}
+                        className={cn(
+                          'w-12 h-6 rounded-full p-0.5 transition-colors cursor-pointer flex-shrink-0 disabled:opacity-60',
+                          autostartEnabled ? 'bg-green-500' : 'bg-discord-gray-500'
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'w-5 h-5 rounded-full bg-white transition-transform',
+                            autostartEnabled ? 'translate-x-6' : 'translate-x-0'
+                          )}
+                        />
+                      </button>
+                    </div>
+                    <div className="bg-[#1e1f22] rounded-md p-3.5 border border-discord-gray-700/50 text-xs text-discord-gray-300 space-y-1">
+                      <div className="font-bold text-white uppercase mb-1">Глобальные горячие клавиши (поверх игр)</div>
+                      <div><code className="text-gray-100 bg-[#111214] px-1.5 py-0.5 rounded">Ctrl + Shift + M</code> — Вкл/выкл микрофон</div>
+                      <div><code className="text-gray-100 bg-[#111214] px-1.5 py-0.5 rounded">Ctrl + Shift + D</code> — Вкл/выкл звук</div>
+                      <div><span className="text-gray-100 font-medium">Push-to-Talk</span> — работает глобально, если выбран в «Голос и видео»</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-4 flex-wrap bg-[#1e1f22] rounded-md p-4 border border-discord-gray-700/50">
+                    <div>
+                      <div className="text-white font-semibold">Приложение для Windows (.exe)</div>
+                      <div className="text-sm text-discord-gray-400 mt-0.5">
+                        Лёгкий клиент на Rust (Tauri) с треем, автозапуском и глобальными хоткеями поверх игр.
+                      </div>
+                    </div>
+                    <a
+                      href={DESKTOP_RELEASES_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-discord-blue hover:bg-[#4752C4] text-white text-sm font-medium transition-colors"
+                    >
+                      <Download className="w-4 h-4" />
+                      Скачать
+                    </a>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -1,3 +1,5 @@
+import { isTauri, sendNativeDesktopNotification } from './desktop';
+
 let audioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
@@ -107,8 +109,15 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 }
 
 export function showDesktopNotification(title: string, body: string, onClick?: () => void) {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (typeof window === 'undefined') return;
   if (!document.hidden) return;
+
+  if (isTauri()) {
+    void sendNativeDesktopNotification(title, body);
+    return;
+  }
+
+  if (!('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
   try {

@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ServersSidebar } from './components/layout/ServersSidebar';
 import { ChannelsSidebar } from './components/layout/ChannelsSidebar';
 import { ChatArea } from './components/layout/ChatArea';
 import { MembersSidebar } from './components/layout/MembersSidebar';
+import { DesktopTitlebar } from './components/layout/DesktopTitlebar';
 import { UserSettingsModal } from './components/modals/UserSettingsModal';
 import { UserProfileModal } from './components/modals/UserProfileModal';
 import { UserProfilePopout } from './components/modals/UserProfilePopout';
@@ -15,6 +16,7 @@ import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { socketClient } from './lib/socket';
 import { voiceManager } from './lib/webrtc';
+import { initDesktopBridge, type DesktopUpdateInfo } from './lib/desktop';
 import { useAppStore } from './store/useAppStore';
 
 function App() {
@@ -32,9 +34,18 @@ function App() {
     soundboardToast
   } = useAppStore();
 
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+
   useEffect(() => {
     initAuth();
   }, [initAuth]);
+
+  useEffect(() => {
+    return initDesktopBridge((info) => {
+      setDesktopUpdate(info);
+    });
+  }, []);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -68,21 +79,60 @@ function App() {
 
   if (authLoading) {
     return (
-      <div className="flex flex-col items-center justify-center h-[100dvh] w-full bg-discord-gray-600 text-gray-200 select-none">
-        <div className="w-16 h-16 rounded-[20px] bg-discord-blue flex items-center justify-center text-white font-bold text-3xl animate-pulse mb-4 shadow-lg">
-          Д
+      <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-200 select-none">
+        <DesktopTitlebar />
+        <div className="flex-1 flex flex-col items-center justify-center">
+          <div className="w-16 h-16 rounded-[20px] bg-discord-blue flex items-center justify-center text-white font-bold text-3xl animate-pulse mb-4 shadow-lg">
+            Д
+          </div>
+          <div className="text-sm font-medium text-[#b5bac1]">Загрузка Дисковода...</div>
         </div>
-        <div className="text-sm font-medium text-[#b5bac1]">Загрузка Дисковода...</div>
       </div>
     );
   }
 
   if (!currentUser) {
-    return <AuthScreen />;
+    return (
+      <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600">
+        <DesktopTitlebar />
+        <div className="flex-1 min-h-0 flex">
+          <AuthScreen />
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans relative">
+    <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans relative">
+      <DesktopTitlebar />
+      {desktopUpdate && (
+        <div className="bg-emerald-600/95 text-white px-4 py-1.5 text-xs font-medium flex items-center justify-center gap-3 flex-shrink-0 border-b border-white/10">
+          <span>Доступно обновление Дисковод Desktop v{desktopUpdate.version}</span>
+          <button
+            type="button"
+            disabled={installingUpdate}
+            onClick={async () => {
+              setInstallingUpdate(true);
+              try {
+                await desktopUpdate.install();
+              } catch {
+                setInstallingUpdate(false);
+              }
+            }}
+            className="px-2.5 py-0.5 rounded bg-white text-emerald-800 font-bold hover:bg-gray-100 disabled:opacity-60 cursor-pointer"
+          >
+            {installingUpdate ? 'Установка...' : 'Обновить и перезапустить'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDesktopUpdate(null)}
+            className="text-white/80 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      <div className="flex flex-1 min-h-0 w-full overflow-hidden relative">
       {/* Mobile Left Drawer Backdrop */}
       {mobileNavOpen && (
         <div
@@ -122,6 +172,7 @@ function App() {
           <span className="font-medium text-discord-blue">{soundboardToast.soundName}</span>
         </div>
       )}
+      </div>
     </div>
   );
 }

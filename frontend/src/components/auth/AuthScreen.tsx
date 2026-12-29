@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../../lib/api';
+import { DESKTOP_RELEASES_URL, isTauri } from '../../lib/desktop';
 import { useAppStore } from '../../store/useAppStore';
 
 export function AuthScreen() {
@@ -296,6 +297,19 @@ export function AuthScreen() {
             </button>
           )}
         </div>
+
+        {!isTauri() && (
+          <div className="mt-5 pt-4 border-t border-white/[0.08] text-center">
+            <a
+              href={DESKTOP_RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-[#b5bac1] hover:text-white hover:underline"
+            >
+              Скачать приложение для Windows (.exe)
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );

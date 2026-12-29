@@ -513,8 +513,10 @@ class SocketClient {
 
 const DEFAULT_WS_URL =
   import.meta.env.VITE_WS_URL ||
-  (import.meta.env.DEV
-    ? 'ws://127.0.0.1:8080/ws'
-    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`);
+  (import.meta.env.VITE_API_ORIGIN
+    ? `${import.meta.env.VITE_API_ORIGIN.replace(/^http/, 'ws').replace(/\/+$/, '')}/ws`
+    : import.meta.env.DEV
+      ? 'ws://127.0.0.1:8080/ws'
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`);
 
 export const socketClient = new SocketClient(DEFAULT_WS_URL);

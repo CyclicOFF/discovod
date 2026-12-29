@@ -77,6 +77,14 @@ class VoiceManager {
     }
   }
 
+  setPttActive(active: boolean) {
+    const { audioSettings, activeVoiceChannelId } = useAppStore.getState();
+    if (!activeVoiceChannelId || audioSettings.inputMode !== 'ptt') return;
+    if (this.pttActive === active) return;
+    this.pttActive = active;
+    this.applyLocalTrackEnabled();
+  }
+
   getCameraStreamForUser(userId: string): MediaStream | null {
     const myId = useAppStore.getState().currentUser?.id;
     if (userId === myId) {
