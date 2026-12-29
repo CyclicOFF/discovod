@@ -214,6 +214,82 @@ export function ChatArea() {
     return map;
   }, [messages]);
 
+  const emojiCandidates = useMemo(() => {
+    if (emojiQuery === null) return [];
+    const results: Array<{ key: string; label: string; insert: string; iconUrl?: string }> = [];
+    for (const s of servers) {
+      for (const em of s.emojis || []) {
+        if (em.name.toLowerCase().includes(emojiQuery)) {
+          results.push({
+            key: `custom-${em.id}`,
+            label: `:${em.name}:`,
+            insert: `:${em.name}: `,
+            iconUrl: resolveAssetUrl(em.imageUrl)
+          });
+        }
+      }
+    }
+    for (const st of STANDARD_EMOJI_SHORTCODES) {
+      if (st.code.includes(emojiQuery)) {
+        results.push({
+          key: `std-${st.code}`,
+          label: `:${st.code}: ${st.value}`,
+          insert: `${st.value} `
+        });
+      }
+    }
+    return results.slice(0, 8);
+  }, [emojiQuery, servers]);
+
+  const inboxStats = useMemo(() => {
+    const mentions: Array<{ msg: Message; channelId: string; channelLabel: string; serverId?: string }> = [];
+    const unreadChannels: Array<{ channelId: string; label: string; count: number; serverId?: string; isDm?: boolean }> = [];
+    const uname = currentUser?.username?.toLowerCase();
+    const userRegex = uname
+      ? new RegExp(`@${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
+      : null;
+
+    const channelLookup = new Map<string, { label: string; serverId?: string; isDm?: boolean }>();
+    for (const s of servers) {
+      for (const ch of s.channels) {
+        channelLookup.set(ch.id, { label: `${s.name} • #${ch.name}`, serverId: s.id });
+      }
+    }
+    for (const d of dms) {
+      const otherId = d.memberIds.find((id) => id !== currentUser?.id);
+      const other = users.find((u) => u.id === otherId) || d.members?.find((m) => m.id === otherId);
+      channelLookup.set(d.id, { label: d.name || other?.displayName || 'Личные сообщения', isDm: true });
+    }
+
+    for (const [chId, list] of Object.entries(messagesByChannel)) {
+      const meta = channelLookup.get(chId);
+      if (!meta) continue;
+      const lastRead = readStates[chId] || 0;
+      let unreadCount = 0;
+
+      for (const m of list) {
+        if (m.type === 'divider') continue;
+        const isOther = !m.authorId || m.authorId !== currentUser?.id;
+        if (isOther && (m.createdAt || 0) > lastRead && chId !== activeChannelId) {
+          unreadCount++;
+        }
+        const txt = m.content || '';
+        if (isOther && (txt.toLowerCase().includes('@everyone') || (userRegex && userRegex.test(txt)))) {
+          mentions.push({ msg: m, channelId: chId, channelLabel: meta.label, serverId: meta.serverId });
+        }
+      }
+      if (unreadCount > 0) {
+        unreadChannels.push({ channelId: chId, label: meta.label, count: unreadCount, serverId: meta.serverId, isDm: meta.isDm });
+      }
+    }
+
+    mentions.sort((a, b) => (b.msg.createdAt || 0) - (a.msg.createdAt || 0));
+    return {
+      mentions: mentions.slice(0, 30),
+      unreadChannels
+    };
+  }, [messagesByChannel, servers, dms, users, currentUser?.id, currentUser?.username, readStates, activeChannelId]);
+
   // Reset per-channel states on channel change
   useEffect(() => {
     if (prevChannelRef.current !== activeChannelId) {
@@ -321,33 +397,6 @@ export function ChatArea() {
     setMentionQuery(null);
     inputRef.current?.focus();
   };
-
-  const emojiCandidates = useMemo(() => {
-    if (emojiQuery === null) return [];
-    const results: Array<{ key: string; label: string; insert: string; iconUrl?: string }> = [];
-    for (const s of servers) {
-      for (const em of s.emojis || []) {
-        if (em.name.toLowerCase().includes(emojiQuery)) {
-          results.push({
-            key: `custom-${em.id}`,
-            label: `:${em.name}:`,
-            insert: `:${em.name}: `,
-            iconUrl: resolveAssetUrl(em.imageUrl)
-          });
-        }
-      }
-    }
-    for (const st of STANDARD_EMOJI_SHORTCODES) {
-      if (st.code.includes(emojiQuery)) {
-        results.push({
-          key: `std-${st.code}`,
-          label: `:${st.code}: ${st.value}`,
-          insert: `${st.value} `
-        });
-      }
-    }
-    return results.slice(0, 8);
-  }, [emojiQuery, servers]);
 
   const insertEmojiCode = (insertText: string) => {
     setInputValue((prev) => prev.replace(/:([a-zA-Z0-9_]{2,32})$/, insertText));
@@ -699,55 +748,6 @@ export function ChatArea() {
       }
     }
   };
-
-  const inboxStats = useMemo(() => {
-    const mentions: Array<{ msg: Message; channelId: string; channelLabel: string; serverId?: string }> = [];
-    const unreadChannels: Array<{ channelId: string; label: string; count: number; serverId?: string; isDm?: boolean }> = [];
-    const uname = currentUser?.username?.toLowerCase();
-    const userRegex = uname
-      ? new RegExp(`@${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
-      : null;
-
-    const channelLookup = new Map<string, { label: string; serverId?: string; isDm?: boolean }>();
-    for (const s of servers) {
-      for (const ch of s.channels) {
-        channelLookup.set(ch.id, { label: `${s.name} • #${ch.name}`, serverId: s.id });
-      }
-    }
-    for (const d of dms) {
-      const otherId = d.memberIds.find((id) => id !== currentUser?.id);
-      const other = users.find((u) => u.id === otherId) || d.members?.find((m) => m.id === otherId);
-      channelLookup.set(d.id, { label: d.name || other?.displayName || 'Личные сообщения', isDm: true });
-    }
-
-    for (const [chId, list] of Object.entries(messagesByChannel)) {
-      const meta = channelLookup.get(chId);
-      if (!meta) continue;
-      const lastRead = readStates[chId] || 0;
-      let unreadCount = 0;
-
-      for (const m of list) {
-        if (m.type === 'divider') continue;
-        const isOther = !m.authorId || m.authorId !== currentUser?.id;
-        if (isOther && (m.createdAt || 0) > lastRead && chId !== activeChannelId) {
-          unreadCount++;
-        }
-        const txt = m.content || '';
-        if (isOther && (txt.toLowerCase().includes('@everyone') || (userRegex && userRegex.test(txt)))) {
-          mentions.push({ msg: m, channelId: chId, channelLabel: meta.label, serverId: meta.serverId });
-        }
-      }
-      if (unreadCount > 0) {
-        unreadChannels.push({ channelId: chId, label: meta.label, count: unreadCount, serverId: meta.serverId, isDm: meta.isDm });
-      }
-    }
-
-    mentions.sort((a, b) => (b.msg.createdAt || 0) - (a.msg.createdAt || 0));
-    return {
-      mentions: mentions.slice(0, 30),
-      unreadChannels
-    };
-  }, [messagesByChannel, servers, dms, users, currentUser?.id, currentUser?.username, readStates, activeChannelId]);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
