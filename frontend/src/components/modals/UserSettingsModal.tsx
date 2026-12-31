@@ -627,7 +627,7 @@ export function UserSettingsModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-full md:max-w-[1040px] md:h-[min(88vh,760px)] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border border-white/[0.08] flex flex-col md:flex-row bg-[#2b2d31] animate-modal-in relative pt-safe md:pt-0"
+        className="w-full h-full md:max-w-[1040px] md:h-[min(88vh,760px)] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border border-white/[0.08] flex flex-col md:flex-row bg-[#1a1a1e] animate-modal-in relative pt-safe md:pt-0"
       >
         {/* Mobile Top Tabs */}
         <div className="md:hidden bg-[#1e1f22] border-b border-white/[0.06] flex-shrink-0">
@@ -692,18 +692,18 @@ export function UserSettingsModal() {
         </div>
 
         {/* Main Content */}
-        <div className="flex-1 bg-discord-gray-600 p-4 md:p-8 relative overflow-y-auto pb-24 pb-safe scrollbar-thin">
+        <div className="flex-1 bg-[#1a1a1e] p-4 pt-5 md:p-8 relative overflow-y-auto pb-24 pb-safe scrollbar-thin">
           <div className="w-full max-w-[740px] md:pr-10">
 
           {activeTab === 'account' && (
             <div className="animate-in fade-in slide-in-from-right-4 duration-300">
-              <h2 className="text-xl font-bold text-white mb-6">Моя учетная запись</h2>
+              <h2 className="text-lg md:text-xl font-bold text-white mb-5">Моя учетная запись</h2>
 
               {/* Profile Card */}
-              <div className="bg-[#1e1f22] rounded-lg pb-4 mb-8 overflow-hidden">
+              <div className="bg-[#111216] border border-white/[0.06] rounded-xl pb-4 mb-6 overflow-hidden">
                 <div className="h-[100px] relative" style={{ backgroundColor: bannerColor }}>
                   {bannerSrc && <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />}
-                  <div className="absolute -bottom-10 left-4 w-[88px] h-[88px] rounded-full border-[6px] border-[#1e1f22] bg-discord-blue flex items-center justify-center text-4xl font-bold text-white shadow-sm">
+                  <div className="absolute -bottom-10 left-4 w-[88px] h-[88px] rounded-full border-[6px] border-[#111216] bg-discord-blue flex items-center justify-center text-4xl font-bold text-white shadow-sm">
                     {avatarSrc ? (
                       <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover rounded-full" />
                     ) : (
@@ -712,31 +712,35 @@ export function UserSettingsModal() {
                     <StatusBadge
                       status={currentUser?.status || 'online'}
                       size={24}
-                      cutoutColor="#1e1f22"
+                      cutoutColor="#111216"
                       className="absolute -bottom-0.5 -right-0.5"
                     />
                   </div>
                 </div>
 
-                <div className="mt-14 px-4 bg-[#1e1f22] rounded-b-lg">
-                  <div className="flex justify-between items-center mb-6">
-                    <div>
-                      <div className="text-xl font-bold text-white flex items-center gap-2">
-                        {displayName}
+                <div className="mt-14 px-4 rounded-b-xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                    <div className="min-w-0">
+                      <div className="text-xl font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span className="truncate">{displayName}</span>
                         {currentUser?.isAdmin && (
-                          <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-discord-blue/30 text-[#99a5ff] font-bold">
+                          <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-discord-blue/30 text-[#99a5ff] font-bold flex-shrink-0">
                             Админ
                           </span>
                         )}
                       </div>
-                      <div className="text-sm text-discord-gray-400">@{username}</div>
+                      <div className="text-sm text-discord-gray-400 truncate">@{username}</div>
                     </div>
-                    <button onClick={() => setActiveTab('profiles')} className="bg-discord-blue hover:bg-[#4752C4] text-white px-4 py-1.5 rounded text-sm font-medium transition-colors cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('profiles')}
+                      className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto bg-discord-blue hover:bg-[#4752C4] text-white px-3.5 py-2 sm:py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap flex-shrink-0 transition-colors cursor-pointer"
+                    >
                       Редактировать профиль
                     </button>
                   </div>
 
-                  <div className="bg-discord-gray-800 rounded-md p-4 flex flex-col gap-4">
+                  <div className="bg-[#1a1b20] border border-white/[0.05] rounded-xl p-4 flex flex-col gap-3.5">
                     <div className="flex justify-between items-center">
                       <div>
                         <div className="text-xs font-bold text-discord-gray-400 uppercase">Отображаемое имя</div>
@@ -760,8 +764,8 @@ export function UserSettingsModal() {
               </div>
 
               {/* Web Push Notifications section */}
-              <div className="border-t border-discord-gray-700/50 pt-8 mb-8">
-                <h2 className="text-xl font-bold text-white mb-2">Push-уведомления (iPhone / Android / ПК)</h2>
+              <div className="border-t border-white/[0.07] pt-6 mb-6">
+                <h2 className="text-lg font-bold text-white mb-1.5">Push-уведомления</h2>
                 <p className="text-sm text-discord-gray-400 mb-4">
                   Присылать системные уведомления о новых ЛС, @упоминаниях, ответах и входящих звонках, даже когда Дисковод закрыт.
                 </p>
@@ -773,7 +777,7 @@ export function UserSettingsModal() {
                 {pushMessage && (
                   <div
                     className={cn(
-                      'mb-4 px-3 py-2 rounded text-sm border',
+                      'mb-4 px-3 py-2 rounded-lg text-sm border',
                       pushMessage.type === 'ok'
                         ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                         : 'bg-red-500/15 border-red-500/40 text-red-300'
@@ -805,7 +809,7 @@ export function UserSettingsModal() {
                       setPushBusy(false);
                     }}
                     className={cn(
-                      'px-4 py-2 rounded text-sm font-medium text-white cursor-pointer disabled:opacity-60 transition-colors',
+                      'px-4 py-2 rounded-lg text-sm font-semibold text-white cursor-pointer disabled:opacity-60 transition-colors',
                       pushSubscribed ? 'bg-red-600/80 hover:bg-red-600' : 'bg-emerald-600 hover:bg-emerald-700'
                     )}
                   >
@@ -829,7 +833,7 @@ export function UserSettingsModal() {
                         }
                         setPushBusy(false);
                       }}
-                      className="px-4 py-2 rounded bg-[#1e1f22] hover:bg-[#35373c] border border-white/[0.08] text-sm font-medium text-gray-200 cursor-pointer disabled:opacity-60"
+                      className="px-4 py-2 rounded-lg bg-[#111216] hover:bg-[#222328] border border-white/[0.08] text-sm font-semibold text-gray-200 cursor-pointer disabled:opacity-60"
                     >
                       Отправить тестовый пуш
                     </button>
@@ -838,20 +842,20 @@ export function UserSettingsModal() {
               </div>
 
               {/* Password section */}
-              <div className="border-t border-discord-gray-700/50 pt-8 mb-8">
-                <h2 className="text-xl font-bold text-white mb-4">Пароль и аутентификация</h2>
+              <div className="border-t border-white/[0.07] pt-6 mb-6">
+                <h2 className="text-lg font-bold text-white mb-3">Пароль и аутентификация</h2>
                 <button
                   onClick={() => {
                     setShowPasswordForm((v) => !v);
                     setPasswordStatus(null);
                   }}
-                  className="bg-discord-blue hover:bg-[#4752C4] text-white px-4 py-2 rounded text-sm font-medium transition-colors mb-4 cursor-pointer"
+                  className="bg-discord-blue hover:bg-[#4752C4] text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors mb-4 cursor-pointer"
                 >
                   {showPasswordForm ? 'Скрыть форму' : 'Изменить пароль'}
                 </button>
 
                 {showPasswordForm && (
-                  <form onSubmit={handlePasswordSubmit} className="bg-[#1e1f22] rounded-md p-4 max-w-md flex flex-col gap-3 border border-discord-gray-700/50 mb-6">
+                  <form onSubmit={handlePasswordSubmit} className="bg-[#111216] border border-white/[0.06] rounded-xl p-4 max-w-md flex flex-col gap-3 mb-6">
                     {passwordStatus && (
                       <div className={cn(
                         'px-3 py-2 rounded text-sm',
@@ -2323,7 +2327,7 @@ export function UserSettingsModal() {
           type="button"
           onClick={() => setSettingsOpen(false)}
           title="Закрыть (ESC)"
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+          className="hidden md:flex absolute top-4 right-4 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 text-gray-300 hover:text-white items-center justify-center cursor-pointer transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
