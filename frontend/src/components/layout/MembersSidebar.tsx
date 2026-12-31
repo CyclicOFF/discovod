@@ -272,7 +272,8 @@ export function MembersSidebar() {
             : 'hidden lg:flex relative'
         )}
       >
-      <div className="lg:hidden h-12 px-3 flex items-center gap-2 border-b border-white/[0.06] flex-shrink-0">
+      <div className="lg:hidden pt-safe flex-shrink-0 border-b border-white/[0.06]">
+      <div className="h-12 px-3 flex items-center gap-2">
         <button
           type="button"
           onClick={() => setMobileMembersOpen(false)}
@@ -282,6 +283,7 @@ export function MembersSidebar() {
           <ArrowLeft className="w-5 h-5" />
         </button>
         <span className="font-bold text-white text-sm">Участники</span>
+      </div>
       </div>
       <div className="px-2 py-4 flex-1 overflow-y-auto scrollbar-thin">
         {groups.map((group) => (

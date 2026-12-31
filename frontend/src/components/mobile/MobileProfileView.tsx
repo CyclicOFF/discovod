@@ -57,9 +57,12 @@ export function MobileProfileView() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-[var(--bg-primary)] overflow-y-auto">
-      {/* Banner */}
-      <div className="h-32 relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
+    <div className="flex-1 flex flex-col min-w-0 bg-[var(--bg-primary)] overflow-y-auto pb-safe">
+      {/* Banner extends seamlessly under iOS status bar */}
+      <div
+        className="h-[calc(8.5rem+env(safe-area-inset-top,0px))] relative flex-shrink-0"
+        style={{ backgroundColor: bannerColor }}
+      >
         {bannerSrc && <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />}
         <button
           type="button"
@@ -68,7 +71,7 @@ export function MobileProfileView() {
             setMobileNavOpen(true);
           }}
           aria-label="Назад"
-          className="absolute top-3 left-3 w-9 h-9 rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
+          className="absolute top-[calc(env(safe-area-inset-top,0px)+10px)] left-3 w-9 h-9 rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
@@ -76,7 +79,7 @@ export function MobileProfileView() {
           type="button"
           onClick={() => openSettingsTab('account')}
           aria-label="Настройки"
-          className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
+          className="absolute top-[calc(env(safe-area-inset-top,0px)+10px)] right-3 w-9 h-9 rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
         >
           <Settings className="w-5 h-5" />
         </button>

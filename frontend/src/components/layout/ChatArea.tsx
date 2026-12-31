@@ -943,7 +943,8 @@ export function ChatArea() {
       )}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Header */}
-        <div className="h-[52px] md:h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-2.5 md:px-4 flex-shrink-0 z-10 bg-[var(--bg-primary)] relative gap-2 md:gap-3 min-w-0">
+        <div className="pt-safe md:pt-0 bg-[var(--bg-primary)] shadow-[var(--header-shadow)] flex-shrink-0 z-10 relative">
+        <div className="h-[52px] md:h-12 flex items-center justify-between px-2.5 md:px-4 gap-2 md:gap-3 min-w-0">
           <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -1467,6 +1468,7 @@ export function ChatArea() {
               )}
             </div>
           </div>
+        </div>
         </div>
 
         {/* Active DM Call Panel */}

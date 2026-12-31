@@ -75,7 +75,7 @@
     overflow: hidden;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
-    background-color: var(--bg-tertiary);
+    background-color: var(--bg-primary);
   }
 
   body {
@@ -217,12 +217,15 @@
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
 }
-.pt-safe-shell {
-  padding-top: env(safe-area-inset-top, 0px);
+.app-root-shell {
+  height: 100dvh;
 }
-@media (max-width: 767px) {
-  .pt-safe-shell {
-    padding-top: calc(env(safe-area-inset-top, 0px) + 22px);
+@media (display-mode: standalone) {
+  html,
+  body,
+  #root,
+  .app-root-shell {
+    height: 100lvh;
   }
 }
 .pb-safe {

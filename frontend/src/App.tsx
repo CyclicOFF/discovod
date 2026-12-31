@@ -295,12 +295,10 @@ function App() {
 
   return (
     <div
-      style={viewportHeight ? { height: `${viewportHeight}px`, bottom: 'auto' } : undefined}
+      style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className={`fixed inset-0 flex flex-col w-full overflow-hidden bg-[var(--bg-tertiary)] text-gray-100 font-sans ${
-        !isTauri() ? 'pt-safe-shell' : ''
-      }`}
+      className="relative app-root-shell flex flex-col w-full overflow-hidden bg-[var(--bg-primary)] text-gray-100 font-sans"
     >
       <DesktopTitlebar />
       <IosInstallBanner />
