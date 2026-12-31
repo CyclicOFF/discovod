@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, AtSign, Bell, Bookmark, CheckCheck, Hash, MessageSquare } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { BookmarkedMessage } from '../../lib/api';
-import { cn } from '../../lib/utils';
+import { cn, formatMessageTimestamp } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
 
 export function MobileNotificationsView() {
@@ -90,7 +90,7 @@ export function MobileNotificationsView() {
             label: meta.label,
             author: m.author?.name || 'Участник',
             content: m.content || 'Вложение',
-            timestamp: m.timestamp || '',
+            timestamp: formatMessageTimestamp(m.createdAt, m.timestamp),
             serverId: meta.serverId
           });
         }
@@ -230,7 +230,9 @@ export function MobileNotificationsView() {
                 <span className="text-[11px] font-semibold text-[#99a5ff] truncate">
                   {bm.isDm ? 'Личные сообщения' : `${bm.serverName || 'Сервер'} • #${bm.channelName}`}
                 </span>
-                <span className="text-[10px] text-discord-gray-400 flex-shrink-0">{bm.message.timestamp}</span>
+                <span className="text-[10px] text-discord-gray-400 flex-shrink-0">
+                  {formatMessageTimestamp(bm.message.createdAt, bm.message.timestamp)}
+                </span>
               </div>
               <div className="text-xs font-semibold text-white mb-0.5">{bm.message.author?.name}</div>
               <div className="text-sm text-gray-200 line-clamp-2 break-words">{bm.message.content || 'Вложение'}</div>

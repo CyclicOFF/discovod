@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, BarChart2, Bookmark, Check, Copy, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, Play, SmilePlus, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { cn, formatMessageTimeOnly, formatMessageTimestamp } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
 import { voiceManager } from '../../lib/webrtc';
@@ -239,7 +239,9 @@ export function MessageItem({
               <span>в этом канале.</span>
             </>
           )}
-          <span className="text-xs text-discord-gray-400 ml-1">{message.timestamp}</span>
+          <span className="text-xs text-discord-gray-400 ml-1">
+            {formatMessageTimestamp(message.createdAt, message.timestamp)}
+          </span>
         </div>
       </div>
     );
@@ -311,7 +313,9 @@ export function MessageItem({
               </span>
             </>
           )}
-          <span className="text-xs text-discord-gray-400">{message.timestamp}</span>
+          <span className="text-xs text-discord-gray-400">
+            {formatMessageTimestamp(message.createdAt, message.timestamp)}
+          </span>
         </div>
       </div>
     );
@@ -522,7 +526,7 @@ export function MessageItem({
         {compactMode ? (
           <>
             <span className="w-12 flex-shrink-0 text-[10px] text-discord-gray-400 text-right select-none pr-2 pt-0.5">
-              {(message.timestamp || '').split(' ').pop()}
+              {formatMessageTimeOnly(message.createdAt, message.timestamp)}
             </span>
             <div className="flex-1 min-w-0">
               <div className="flex items-baseline gap-2 flex-wrap">
@@ -583,7 +587,7 @@ export function MessageItem({
                 </div>
               ) : (
                 <div className="w-10 text-[11px] text-discord-gray-400 opacity-0 group-hover:opacity-100 flex items-center justify-end h-[1.375rem] pr-1">
-                  {(message.timestamp || '').split(' ').pop()}
+                  {formatMessageTimeOnly(message.createdAt, message.timestamp)}
                 </div>
               )}
             </div>
@@ -600,7 +604,9 @@ export function MessageItem({
                     onClick={openPopout}
                     className="font-medium hover:underline cursor-pointer"
                   />
-                  <span className="text-[12px] text-[var(--text-muted)] font-medium">{message.timestamp}</span>
+                  <span className="text-[12px] text-[var(--text-muted)] font-medium">
+                    {formatMessageTimestamp(message.createdAt, message.timestamp)}
+                  </span>
                   {message.pinned && (
                     <span className="inline-flex items-center gap-0.5 text-[10px] text-[#f0b232]">
                       <Pin className="w-3 h-3" /> закреплено

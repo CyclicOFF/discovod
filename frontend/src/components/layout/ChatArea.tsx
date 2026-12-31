@@ -48,7 +48,7 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import { useAvatarTileColor } from '../../lib/avatarColor';
 import type { BookmarkedMessage, ServerSticker } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
-import { cn } from '../../lib/utils';
+import { cn, formatMessageTimestamp } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
@@ -1118,7 +1118,9 @@ export function ChatArea() {
                         >
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <span className="font-semibold text-white text-xs">{pm.author?.name}</span>
-                            <span className="text-[11px] text-discord-gray-400">{pm.timestamp}</span>
+                            <span className="text-[11px] text-discord-gray-400">
+                              {formatMessageTimestamp(pm.createdAt, pm.timestamp)}
+                            </span>
                           </div>
                           <div className="text-sm text-gray-200 line-clamp-3 break-words">{pm.content}</div>
                         </div>
@@ -1199,7 +1201,9 @@ export function ChatArea() {
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <span className="text-[11px] font-medium text-[#99a5ff] truncate">{channelLabel}</span>
-                              <span className="text-[10px] text-discord-gray-400">{msg.timestamp}</span>
+                              <span className="text-[10px] text-discord-gray-400">
+                                {formatMessageTimestamp(msg.createdAt, msg.timestamp)}
+                              </span>
                             </div>
                             <div className="text-xs font-semibold text-white mb-0.5">{msg.author?.name}</div>
                             <div className="text-sm text-gray-200 line-clamp-2 break-words">{msg.content}</div>
@@ -1288,7 +1292,9 @@ export function ChatArea() {
                           </div>
                           <div className="flex items-center justify-between gap-2 mb-0.5">
                             <span className="font-semibold text-white text-xs">{bm.message.author?.name}</span>
-                            <span className="text-[10px] text-discord-gray-400">{bm.message.timestamp}</span>
+                            <span className="text-[10px] text-discord-gray-400">
+                              {formatMessageTimestamp(bm.message.createdAt, bm.message.timestamp)}
+                            </span>
                           </div>
                           <div className="text-sm text-gray-200 line-clamp-3 break-words">
                             {bm.message.content || 'Медиа / опрос'}
@@ -2094,7 +2100,7 @@ export function ChatArea() {
                   >
                     <div className="flex items-center justify-between text-[11px] text-discord-gray-400 mb-1">
                       <span className="font-medium text-gray-300">#{ch?.name || res.channelId}</span>
-                      <span>{res.timestamp}</span>
+                      <span>{formatMessageTimestamp(res.createdAt, res.timestamp)}</span>
                     </div>
                     <div className="text-xs font-semibold text-white mb-0.5">{res.author?.name}</div>
                     <div className="text-xs text-gray-200 line-clamp-3 break-words">{res.content}</div>
@@ -2125,7 +2131,7 @@ export function ChatArea() {
           const urls = (m.content || '').match(/https?:\/\/[^\s<]+/g);
           if (urls) {
             for (const u of urls) {
-              linkItems.push({ url: u, author: m.author?.name || 'Пользователь', ts: m.timestamp || '', msgId: m.id });
+              linkItems.push({ url: u, author: m.author?.name || 'Пользователь', ts: formatMessageTimestamp(m.createdAt, m.timestamp), msgId: m.id });
             }
           }
         }
@@ -2255,7 +2261,9 @@ export function ChatArea() {
                 <div className="p-3 rounded-lg bg-[#222328] border border-white/[0.06]">
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-xs font-bold text-white truncate">{rootMsg.author?.name}</span>
-                    <span className="text-[10px] text-discord-gray-400 flex-shrink-0">{rootMsg.timestamp}</span>
+                    <span className="text-[10px] text-discord-gray-400 flex-shrink-0">
+                      {formatMessageTimestamp(rootMsg.createdAt, rootMsg.timestamp)}
+                    </span>
                   </div>
                   <div className="text-xs text-gray-200 break-words whitespace-pre-wrap">
                     {rootMsg.content || (rootMsg.poll ? `Опрос: ${rootMsg.poll.question}` : 'Вложение')}
@@ -2272,7 +2280,9 @@ export function ChatArea() {
                   <div key={tm.id} className="flex flex-col gap-0.5 px-1">
                     <div className="flex items-baseline gap-2">
                       <span className="text-xs font-bold text-white truncate">{tm.author?.name}</span>
-                      <span className="text-[10px] text-discord-gray-400 flex-shrink-0">{tm.timestamp}</span>
+                      <span className="text-[10px] text-discord-gray-400 flex-shrink-0">
+                        {formatMessageTimestamp(tm.createdAt, tm.timestamp)}
+                      </span>
                     </div>
                     <div className="text-sm text-gray-200 break-words whitespace-pre-wrap">{tm.content}</div>
                   </div>
@@ -2584,7 +2594,7 @@ export function ChatArea() {
                             authorName: forwardingMessage.author?.name || 'Пользователь',
                             authorAvatar: forwardingMessage.author?.avatarUrl || null,
                             channelName: isDm ? channelName : `#${channelName}`,
-                            originalTimestamp: forwardingMessage.timestamp || null,
+                            originalTimestamp: formatMessageTimestamp(forwardingMessage.createdAt, forwardingMessage.timestamp) || null,
                             content: forwardingMessage.content || '',
                             attachments: forwardingMessage.attachments || []
                           };

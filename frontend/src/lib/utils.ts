@@ -4,3 +4,35 @@ import { twMerge } from "tailwind-merge";
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
+
+export function formatMessageTimestamp(createdAt?: number, fallback?: string): string {
+  if (typeof createdAt === "number" && Number.isFinite(createdAt) && createdAt > 0) {
+    const date = new Date(createdAt);
+    const now = new Date();
+    const hh = date.getHours().toString().padStart(2, "0");
+    const min = date.getMinutes().toString().padStart(2, "0");
+
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
+
+    if (diffDays === 0) return `Сегодня, в ${hh}:${min}`;
+    if (diffDays === 1) return `Вчера, в ${hh}:${min}`;
+
+    const dd = date.getDate().toString().padStart(2, "0");
+    const mm = (date.getMonth() + 1).toString().padStart(2, "0");
+    const yyyy = date.getFullYear();
+    return `${dd}.${mm}.${yyyy}, ${hh}:${min}`;
+  }
+  return fallback || "";
+}
+
+export function formatMessageTimeOnly(createdAt?: number, fallback?: string): string {
+  if (typeof createdAt === "number" && Number.isFinite(createdAt) && createdAt > 0) {
+    const date = new Date(createdAt);
+    const hh = date.getHours().toString().padStart(2, "0");
+    const min = date.getMinutes().toString().padStart(2, "0");
+    return `${hh}:${min}`;
+  }
+  return (fallback || "").split(" ").pop() || "";
+}
