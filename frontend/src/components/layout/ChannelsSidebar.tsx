@@ -29,6 +29,7 @@ import {
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
+import { socketClient } from '../../lib/socket';
 import type { DmChannel, ServerChannel, UserPublic } from '../../lib/api';
 import { voiceManager } from '../../lib/webrtc';
 import { cn } from '../../lib/utils';
@@ -829,8 +830,16 @@ export function ChannelsSidebar() {
                     </span>
                   )}
                   {vp.camera && !vp.screen && <Video className="w-3 h-3 text-gray-300 flex-shrink-0" />}
-                  {vp.muted && <MicOff className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />}
-                  {vp.deafened && <Headphones className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />}
+                  {vp.muted && (
+                    <span title={vp.serverMuted ? 'Микрофон отключён сервером' : 'Микрофон выключен'}>
+                      <MicOff className={cn('w-3.5 h-3.5 flex-shrink-0', vp.serverMuted ? 'text-red-500' : 'text-red-400')} />
+                    </span>
+                  )}
+                  {vp.deafened && (
+                    <span title={vp.serverDeafened ? 'Звук отключён сервером' : 'Звук выключен'}>
+                      <Headphones className={cn('w-3.5 h-3.5 flex-shrink-0', vp.serverDeafened ? 'text-red-500' : 'text-red-400')} />
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -1357,32 +1366,139 @@ export function ChannelsSidebar() {
         </div>
       )}
 
-      {/* Voice user volume context menu */}
-      {voiceCtx &&
-        createPortal(
+      {/* Voice user volume & moderation context menu */}
+      {voiceCtx && (() => {
+        const canVoiceMod =
+          server.ownerId === currentUser?.id ||
+          Boolean(currentUser?.isAdmin) ||
+          hasServerPermission(server, currentUser?.id, 'ADMINISTRATOR') ||
+          hasServerPermission(server, currentUser?.id, 'KICK_MEMBERS') ||
+          hasServerPermission(server, currentUser?.id, 'MANAGE_CHANNELS');
+        const getMaxRolePos = (uid: string) => {
+          const m = server.members.find((x) => x.userId === uid);
+          if (!m || m.roleIds.length === 0) return -1;
+          let maxPos = -1;
+          for (const rid of m.roleIds) {
+            const r = server.roles.find((x) => x.id === rid);
+            if (r && r.position > maxPos) maxPos = r.position;
+          }
+          return maxPos;
+        };
+        const outranks =
+          server.ownerId === currentUser?.id ||
+          (server.ownerId !== voiceCtx.userId && getMaxRolePos(currentUser?.id || '') > getMaxRolePos(voiceCtx.userId));
+        const showMod = canVoiceMod && outranks;
+        const targetEntry = Object.entries(voiceStates).find(([, list]) =>
+          list.some((p) => p.userId === voiceCtx.userId)
+        );
+        const targetChId = targetEntry?.[0];
+        const targetVp = targetEntry?.[1].find((p) => p.userId === voiceCtx.userId);
+        const otherVoiceChannels = server.channels.filter((c) => c.type === 'voice' && c.id !== targetChId);
+
+        return createPortal(
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              left: Math.max(8, Math.min(voiceCtx.x, window.innerWidth - 220)),
-              top: Math.max(8, Math.min(voiceCtx.y, window.innerHeight - 108))
+              left: Math.max(8, Math.min(voiceCtx.x, window.innerWidth - 236)),
+              top: Math.max(8, Math.min(voiceCtx.y, window.innerHeight - (showMod ? 300 : 108)))
             }}
-            className="fixed z-[280] w-[210px] bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/[0.08] p-3 animate-popout-in"
+            className="fixed z-[280] w-[228px] bg-[#0e0f12] rounded-lg shadow-[0_12px_32px_rgba(0,0,0,0.65)] border border-white/[0.08] p-2.5 animate-popout-in flex flex-col gap-1.5"
           >
-            <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2 flex justify-between">
-              <span>Громкость</span>
-              <span className="text-white">{userVolumes[voiceCtx.userId] ?? 100}%</span>
+            <div className="px-1">
+              <div className="text-[11px] font-bold uppercase text-discord-gray-400 mb-1.5 flex justify-between">
+                <span>Громкость</span>
+                <span className="text-white">{userVolumes[voiceCtx.userId] ?? 100}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={userVolumes[voiceCtx.userId] ?? 100}
+                onChange={(e) => voiceManager.updatePeerVolume(voiceCtx.userId, Number(e.target.value))}
+                className="w-full accent-discord-blue cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={200}
-              value={userVolumes[voiceCtx.userId] ?? 100}
-              onChange={(e) => voiceManager.updatePeerVolume(voiceCtx.userId, Number(e.target.value))}
-              className="w-full accent-discord-blue cursor-pointer"
-            />
+
+            {showMod && targetVp && (
+              <>
+                <div className="my-0.5 border-b border-white/[0.08]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    socketClient.sendVoiceModAction({
+                      serverId: server.id,
+                      targetUserId: voiceCtx.userId,
+                      kind: targetVp.serverMuted ? 'unmute' : 'mute'
+                    });
+                    setVoiceCtx(null);
+                  }}
+                  className="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+                >
+                  <MicOff className="w-3.5 h-3.5" />
+                  {targetVp.serverMuted ? 'Снять серверный мут' : 'Замутить микрофон (сервер)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    socketClient.sendVoiceModAction({
+                      serverId: server.id,
+                      targetUserId: voiceCtx.userId,
+                      kind: targetVp.serverDeafened ? 'undeafen' : 'deafen'
+                    });
+                    setVoiceCtx(null);
+                  }}
+                  className="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-gray-200 hover:bg-discord-blue hover:text-white text-left cursor-pointer"
+                >
+                  <Headphones className="w-3.5 h-3.5" />
+                  {targetVp.serverDeafened ? 'Включить звук (сервер)' : 'Отключить звук (сервер)'}
+                </button>
+                {otherVoiceChannels.length > 0 && (
+                  <div className="pt-0.5">
+                    <div className="px-2 py-0.5 text-[10px] font-bold uppercase text-discord-gray-400">
+                      Переместить в...
+                    </div>
+                    {otherVoiceChannels.slice(0, 5).map((dest) => (
+                      <button
+                        key={dest.id}
+                        type="button"
+                        onClick={() => {
+                          socketClient.sendVoiceModAction({
+                            serverId: server.id,
+                            targetUserId: voiceCtx.userId,
+                            kind: 'move',
+                            targetChannelId: dest.id
+                          });
+                          setVoiceCtx(null);
+                        }}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs text-gray-200 hover:bg-white/10 text-left cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5 text-discord-gray-400 flex-shrink-0" />
+                        <span className="truncate">{dest.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    socketClient.sendVoiceModAction({
+                      serverId: server.id,
+                      targetUserId: voiceCtx.userId,
+                      kind: 'disconnect'
+                    });
+                    setVoiceCtx(null);
+                  }}
+                  className="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  Отключить от канала
+                </button>
+              </>
+            )}
           </div>,
           document.body
-        )}
+        );
+      })()}
 
       <UserPanel />
 

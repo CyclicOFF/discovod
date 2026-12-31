@@ -44,6 +44,13 @@ export interface UserPublic {
   clientThemeColor1?: string | null;
   clientThemeColor2?: string | null;
   clientThemeAngle?: number | null;
+  serverFolders?: Array<{
+    id: string;
+    name: string;
+    color: string;
+    serverIds: string[];
+    collapsed?: boolean;
+  }>;
 }
 
 export type RelationshipStatus = 'friend' | 'pending_in' | 'pending_out' | 'blocked';
@@ -515,6 +522,13 @@ export const api = {
       clientThemeColor1: string | null;
       clientThemeColor2: string | null;
       clientThemeAngle: number | null;
+      serverFolders: Array<{
+        id: string;
+        name: string;
+        color: string;
+        serverIds: string[];
+        collapsed?: boolean;
+      }> | null;
     }>
   ) {
     return request<{ user: UserPublic }>('/users/me', {
@@ -814,11 +828,43 @@ export const api = {
     });
   },
 
-  searchServerMessages(serverId: string, q: string, authorId?: string) {
-    const params = new URLSearchParams({ q });
-    if (authorId) params.set('authorId', authorId);
+  searchServerMessages(
+    serverId: string,
+    q: string,
+    opts?: string | { authorId?: string; from?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
+  ) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (typeof opts === 'string') {
+      if (opts) params.set('authorId', opts);
+    } else if (opts) {
+      if (opts.authorId) params.set('authorId', opts.authorId);
+      if (opts.from) params.set('from', opts.from);
+      if (opts.has) params.set('has', opts.has);
+      if (typeof opts.before === 'number') params.set('before', String(opts.before));
+      if (typeof opts.after === 'number') params.set('after', String(opts.after));
+    }
     return request<{ messages: any[] }>(
       `/servers/${encodeURIComponent(serverId)}/search?${params.toString()}`
+    );
+  },
+
+  searchChannelMessages(
+    channelId: string,
+    q: string,
+    opts?: { authorId?: string; from?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
+  ) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (opts) {
+      if (opts.authorId) params.set('authorId', opts.authorId);
+      if (opts.from) params.set('from', opts.from);
+      if (opts.has) params.set('has', opts.has);
+      if (typeof opts.before === 'number') params.set('before', String(opts.before));
+      if (typeof opts.after === 'number') params.set('after', String(opts.after));
+    }
+    return request<{ messages: any[] }>(
+      `/channels/${encodeURIComponent(channelId)}/search?${params.toString()}`
     );
   },
 

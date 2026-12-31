@@ -48,6 +48,7 @@ import {
 } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
 import { VoiceSettingsTab } from './VoiceSettingsTab';
+import { ImageCropModal } from './ImageCropModal';
 
 const BANNER_PRESETS = ['#5865F2', '#23a559', '#f0b232', '#f23f43', '#eb459e', '#1e1f22', '#3498db', '#9b59b6'];
 const NITRO_THEME_PRESETS: Array<{ label: string; primary: string; accent: string }> = [
@@ -158,6 +159,7 @@ export function UserSettingsModal() {
   const [sessions, setSessions] = useState<UserSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ file: File; kind: 'avatar' | 'banner' } | null>(null);
 
   // Admin DB backups state
   const [backups, setBackups] = useState<BackupFileInfo[]>([]);
@@ -408,10 +410,7 @@ export function UserSettingsModal() {
     }
   };
 
-  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const uploadAvatarFile = async (file: File) => {
     setProfileFeedback(null);
     setUploadingAvatar(true);
     try {
@@ -423,6 +422,17 @@ export function UserSettingsModal() {
     } finally {
       setUploadingAvatar(false);
     }
+  };
+
+  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type === 'image/gif') {
+      await uploadAvatarFile(file);
+      return;
+    }
+    setCropTarget({ file, kind: 'avatar' });
   };
 
   const handleDeleteAvatar = async () => {
@@ -439,10 +449,7 @@ export function UserSettingsModal() {
     }
   };
 
-  const handleBannerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const uploadBannerFile = async (file: File) => {
     setProfileFeedback(null);
     setUploadingBanner(true);
     try {
@@ -454,6 +461,17 @@ export function UserSettingsModal() {
     } finally {
       setUploadingBanner(false);
     }
+  };
+
+  const handleBannerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type === 'image/gif') {
+      await uploadBannerFile(file);
+      return;
+    }
+    setCropTarget({ file, kind: 'banner' });
   };
 
   const handleDeleteBanner = async () => {
@@ -2333,6 +2351,21 @@ export function UserSettingsModal() {
         </button>
       </div>
       </div>
+      <ImageCropModal
+        file={cropTarget?.file || null}
+        aspect={cropTarget?.kind === 'banner' ? 3 : 1}
+        title={cropTarget?.kind === 'banner' ? 'Обрезать баннер' : 'Обрезать аватар'}
+        onCancel={() => setCropTarget(null)}
+        onConfirm={async (croppedFile) => {
+          const kind = cropTarget?.kind;
+          setCropTarget(null);
+          if (kind === 'banner') {
+            await uploadBannerFile(croppedFile);
+          } else if (kind === 'avatar') {
+            await uploadAvatarFile(croppedFile);
+          }
+        }}
+      />
     </div>,
     document.body
   );

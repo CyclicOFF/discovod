@@ -246,7 +246,8 @@ export function ChatArea() {
     setActiveServer,
     setActiveDm,
     setUserPopout,
-    setProfileModalUserId
+    setProfileModalUserId,
+    setChannelDraft
   } = useAppStore();
 
   const [inputValue, setInputValue] = useState('');
@@ -421,6 +422,7 @@ export function ChatArea() {
   useEffect(() => {
     if (prevChannelRef.current !== activeChannelId) {
       prevChannelRef.current = activeChannelId;
+      setInputValue(activeChannelId ? (useAppStore.getState().draftsByChannel[activeChannelId] || '') : '');
       setReplyTo(null);
       setEditingMessageId(null);
       setPinsOpen(false);
@@ -503,6 +505,9 @@ export function ChatArea() {
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setInputValue(val);
+    if (activeChannelId) {
+      setChannelDraft(activeChannelId, val);
+    }
 
     // Check mention token at end of input
     const m = val.match(/@([a-zA-Z0-9_.-]*)$/);
@@ -662,6 +667,9 @@ export function ChatArea() {
       setSlowmodeNow(Date.now());
     }
     setInputValue('');
+    if (activeChannelId) {
+      setChannelDraft(activeChannelId, '');
+    }
     setReplyTo(null);
     setMentionQuery(null);
   };
@@ -881,19 +889,68 @@ export function ChatArea() {
     }
   };
 
-  const handleSearchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim() || !activeServerId) return;
+  const parseSearchFilters = (raw: string) => {
+    let text = raw;
+    let from: string | undefined;
+    let has: 'file' | 'image' | 'link' | undefined;
+    let before: number | undefined;
+    let after: number | undefined;
+
+    text = text.replace(/(?:от|from):@?([^\s]+)/gi, (_, u) => {
+      from = u;
+      return '';
+    });
+    text = text.replace(/(?:есть|has):(файл|file|картинка|изображение|image|ссылка|link)/gi, (_, kind) => {
+      const k = String(kind).toLowerCase();
+      if (k === 'файл' || k === 'file') has = 'file';
+      else if (k === 'картинка' || k === 'изображение' || k === 'image') has = 'image';
+      else if (k === 'ссылка' || k === 'link') has = 'link';
+      return '';
+    });
+    text = text.replace(/(?:до|before):(\d{4}-\d{2}-\d{2})/gi, (_, d) => {
+      const ts = Date.parse(`${d}T23:59:59.999Z`);
+      if (Number.isFinite(ts)) before = ts;
+      return '';
+    });
+    text = text.replace(/(?:после|after):(\d{4}-\d{2}-\d{2})/gi, (_, d) => {
+      const ts = Date.parse(`${d}T00:00:00.000Z`);
+      if (Number.isFinite(ts)) after = ts;
+      return '';
+    });
+
+    return { q: text.replace(/\s+/g, ' ').trim(), from, has, before, after };
+  };
+
+  const runSearch = async (rawQuery: string) => {
+    if (!rawQuery.trim() || (!activeServerId && !activeChannelId)) return;
     setSearchOpen(true);
     setSearchLoading(true);
     try {
-      const res = await api.searchServerMessages(activeServerId, searchQuery.trim());
+      const parsed = parseSearchFilters(rawQuery);
+      const res = activeServerId && activeServerId !== 'home'
+        ? await api.searchServerMessages(activeServerId, parsed.q, {
+            from: parsed.from,
+            has: parsed.has,
+            before: parsed.before,
+            after: parsed.after
+          })
+        : await api.searchChannelMessages(activeChannelId!, parsed.q, {
+            from: parsed.from,
+            has: parsed.has,
+            before: parsed.before,
+            after: parsed.after
+          });
       setSearchResults(res.messages);
     } catch (err) {
       console.error('Search error:', err);
     } finally {
       setSearchLoading(false);
     }
+  };
+
+  const handleSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runSearch(searchQuery);
   };
 
   const handleLoadOlder = async () => {
@@ -2112,6 +2169,26 @@ export function ChatArea() {
             >
               <X className="w-4 h-4" />
             </button>
+          </div>
+          <div className="px-3 py-2 border-b border-[#1e1f22] flex flex-wrap gap-1.5">
+            {['от:', 'есть:картинка', 'есть:файл', 'есть:ссылка'].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => {
+                  const next = searchQuery.includes(chip)
+                    ? searchQuery
+                    : `${searchQuery.trim()} ${chip}`.trim();
+                  setSearchQuery(next);
+                  if (!chip.endsWith(':')) {
+                    runSearch(next);
+                  }
+                }}
+                className="px-2 py-0.5 rounded bg-[#1e1f22] hover:bg-discord-blue/30 border border-white/[0.06] text-[11px] text-discord-gray-300 hover:text-white cursor-pointer transition-colors"
+              >
+                {chip}
+              </button>
+            ))}
           </div>
           <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 scrollbar-thin">
             {searchLoading ? (

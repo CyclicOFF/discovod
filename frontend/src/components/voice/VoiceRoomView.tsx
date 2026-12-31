@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Eye,
   EyeOff,
   Headphones,
@@ -14,6 +15,7 @@ import {
   PhoneOff,
   Radio,
   Send,
+  Smile,
   Video,
   VideoOff,
   Volume2,
@@ -93,8 +95,10 @@ function VoiceParticipantTile({
     speakingUserIds,
     watchedStreamUserId,
     mediaVersion,
-    streamVolumes
+    streamVolumes,
+    voiceReactions
   } = useAppStore();
+  const activeReaction = voiceReactions[p.userId];
 
   const user = users.find((u) => u.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
   const name = user?.displayName || 'Участник';
@@ -187,6 +191,15 @@ function VoiceParticipantTile({
         </span>
       )}
 
+      {activeReaction && (
+        <div
+          key={activeReaction.ts}
+          className="absolute top-2 left-2 z-30 w-10 h-10 rounded-full bg-black/75 border border-white/20 flex items-center justify-center text-2xl shadow-xl animate-bounce pointer-events-none"
+        >
+          {activeReaction.emoji}
+        </div>
+      )}
+
       <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
         {!isSelf && isWatchingThis && (
           <div
@@ -242,8 +255,16 @@ function VoiceParticipantTile({
 
       <div className="absolute bottom-2 left-2 z-20 px-2 py-0.5 rounded bg-black/65 text-white text-xs font-medium flex items-center gap-1.5 max-w-[70%]">
         <span className="truncate">{name}</span>
-        {p.muted && <MicOff className="w-3 h-3 text-red-400 flex-shrink-0" />}
-        {p.deafened && <Headphones className="w-3 h-3 text-red-400 flex-shrink-0" />}
+        {p.muted && (
+          <MicOff
+            className={cn('w-3 h-3 flex-shrink-0', (p as any).serverMuted ? 'text-red-500' : 'text-red-400')}
+          />
+        )}
+        {p.deafened && (
+          <Headphones
+            className={cn('w-3 h-3 flex-shrink-0', (p as any).serverDeafened ? 'text-red-500' : 'text-red-400')}
+          />
+        )}
       </div>
     </div>
   );
@@ -270,11 +291,13 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
     readStates,
     typingByChannel,
     addMessage,
-    deleteMessage
+    deleteMessage,
+    setMobileNavOpen
   } = useAppStore();
 
   const [focusedUserId, setFocusedUserId] = useState<string | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [reactionOpen, setReactionOpen] = useState(false);
 
   // Side text chat state
   const [chatInput, setChatInput] = useState('');
@@ -374,6 +397,14 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
         <div className="pt-safe md:pt-0 border-b border-[#1e1f22] flex-shrink-0">
         <div className="h-12 flex items-center justify-between px-4 gap-2">
           <div className="flex items-center gap-2 text-white font-bold min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Назад к каналам"
+              className="md:hidden p-1.5 -ml-1.5 rounded-full text-gray-200 hover:text-white active:bg-white/10 cursor-pointer flex-shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
             <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
             <span className="truncate">{channelName}</span>
             <span className="text-xs font-normal text-discord-gray-400 ml-1 flex-shrink-0">
@@ -553,6 +584,37 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
             />
 
             <SoundboardPopover size="md" align="up" />
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setReactionOpen((v) => !v)}
+                title="Реакция в голосе"
+                className={cn(
+                  'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                  reactionOpen ? 'bg-discord-blue text-white' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
+                )}
+              >
+                <Smile className="w-5 h-5" />
+              </button>
+              {reactionOpen && (
+                <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-50 bg-[#18191e] border border-white/[0.1] rounded-full shadow-2xl px-2 py-1.5 flex items-center gap-1 animate-popout-in">
+                  {['👍', '❤️', '😂', '🔥', '👏', '😮', '🎉', '💀'].map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => {
+                        socketClient.sendVoiceReaction(channelId, em);
+                        setReactionOpen(false);
+                      }}
+                      className="w-9 h-9 rounded-full hover:bg-white/10 active:scale-90 flex items-center justify-center text-xl cursor-pointer transition-transform"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <button
               type="button"

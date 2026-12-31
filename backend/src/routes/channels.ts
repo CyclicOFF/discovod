@@ -75,7 +75,22 @@ channelsRouter.get('/:channelId/search', (req, res) => {
   const channelId = String(req.params.channelId);
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const authorId = typeof req.query.authorId === 'string' ? req.query.authorId : undefined;
-  res.json({ messages: searchMessages({ channelId, query: q, authorId }) });
+  const fromUsername = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const rawHas = typeof req.query.has === 'string' ? req.query.has : '';
+  const has = rawHas === 'file' || rawHas === 'image' || rawHas === 'link' ? rawHas : undefined;
+  const before = req.query.before ? Number(req.query.before) : undefined;
+  const after = req.query.after ? Number(req.query.after) : undefined;
+  res.json({
+    messages: searchMessages({
+      channelId,
+      query: q,
+      authorId,
+      fromUsername,
+      has,
+      before: before && Number.isFinite(before) ? before : undefined,
+      after: after && Number.isFinite(after) ? after : undefined
+    })
+  });
 });
 
 channelsRouter.post('/:channelId/attachments', handleAttachmentsUpload, (req, res) => {

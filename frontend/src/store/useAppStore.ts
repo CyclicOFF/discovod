@@ -54,9 +54,31 @@ function loadServerFolders(): ServerFolder[] {
   }
 }
 
-function saveServerFolders(folders: ServerFolder[]) {
+function saveServerFolders(folders: ServerFolder[], syncRemote = true) {
   try {
     localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders));
+  } catch {
+    // ignore
+  }
+  if (syncRemote) {
+    api.updateProfile({ serverFolders: folders }).catch(() => {});
+  }
+}
+
+const DRAFTS_KEY = 'discovod_drafts';
+function loadDrafts(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DRAFTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function saveDrafts(drafts: Record<string, string>) {
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
   } catch {
     // ignore
   }
@@ -121,6 +143,8 @@ export interface VoiceParticipant {
   deafened: boolean;
   camera: boolean;
   screen: boolean;
+  serverMuted?: boolean;
+  serverDeafened?: boolean;
 }
 
 export interface IncomingCall {
@@ -386,12 +410,18 @@ interface AppState {
   setUserActivity: (userId: string, activity: UserActivity | null) => void;
 
   serverFolders: ServerFolder[];
-  createServerFolder: (serverId: string, name?: string, color?: string) => void;
+  createServerFolder: (serverId: string, name?: string, color?: string, extraServerIds?: string[]) => void;
   addServerToFolder: (folderId: string, serverId: string) => void;
   removeServerFromFolder: (serverId: string) => void;
   toggleServerFolder: (folderId: string) => void;
   updateServerFolder: (folderId: string, partial: Partial<Pick<ServerFolder, 'name' | 'color'>>) => void;
   deleteServerFolder: (folderId: string) => void;
+
+  draftsByChannel: Record<string, string>;
+  setChannelDraft: (channelId: string, text: string) => void;
+
+  voiceReactions: Record<string, { emoji: string; ts: number }>;
+  setVoiceReaction: (userId: string, emoji: string, ts: number) => void;
 
   desktopPrefs: DesktopPrefs;
   setDesktopPrefs: (partial: Partial<DesktopPrefs>) => void;
@@ -490,7 +520,16 @@ export const useAppStore = create<AppState>((set) => ({
       if (user.clientTheme) {
         applyClientTheme(user.clientTheme, user.clientThemeColor1, user.clientThemeColor2, user.clientThemeAngle);
       }
-      set({ token, currentUser: user, authLoading: false });
+      const syncedFolders = Array.isArray(user.serverFolders) && user.serverFolders.length > 0
+        ? user.serverFolders.map((f) => ({ ...f, collapsed: Boolean(f.collapsed) }))
+        : undefined;
+      if (syncedFolders) saveServerFolders(syncedFolders, false);
+      set({
+        token,
+        currentUser: user,
+        authLoading: false,
+        ...(syncedFolders ? { serverFolders: syncedFolders } : {})
+      });
       api
         .getRelationships()
         .then((res) => {
@@ -510,7 +549,16 @@ export const useAppStore = create<AppState>((set) => ({
     if (user.clientTheme) {
       applyClientTheme(user.clientTheme, user.clientThemeColor1, user.clientThemeColor2, user.clientThemeAngle);
     }
-    set({ token, currentUser: user, authLoading: false });
+    const syncedFolders = Array.isArray(user.serverFolders) && user.serverFolders.length > 0
+      ? user.serverFolders.map((f) => ({ ...f, collapsed: Boolean(f.collapsed) }))
+      : undefined;
+    if (syncedFolders) saveServerFolders(syncedFolders, false);
+    set({
+      token,
+      currentUser: user,
+      authLoading: false,
+      ...(syncedFolders ? { serverFolders: syncedFolders } : {})
+    });
     api
       .getRelationships()
       .then((res) => {
@@ -546,8 +594,15 @@ export const useAppStore = create<AppState>((set) => ({
           mergedUser.clientThemeAngle
         );
       }
+      const nextFolders = Array.isArray(mergedUser.serverFolders)
+        ? mergedUser.serverFolders.map((f) => ({ ...f, collapsed: Boolean(f.collapsed) }))
+        : state.serverFolders;
+      if (Array.isArray(mergedUser.serverFolders)) {
+        saveServerFolders(nextFolders, false);
+      }
       return {
         currentUser: mergedUser,
+        serverFolders: nextFolders,
         users: nextUsers,
         messagesByChannel: nextMessages
       };
@@ -825,10 +880,12 @@ export const useAppStore = create<AppState>((set) => ({
     }),
 
   serverFolders: loadServerFolders(),
-  createServerFolder: (serverId, name = 'Папка серверов', color = '#5865F2') =>
+  createServerFolder: (serverId, name = 'Папка серверов', color = '#5865F2', extraServerIds = []) =>
     set((state) => {
+      const allIds = Array.from(new Set([serverId, ...extraServerIds]));
+      const idSet = new Set(allIds);
       const cleaned = state.serverFolders
-        .map((f) => ({ ...f, serverIds: f.serverIds.filter((id) => id !== serverId) }))
+        .map((f) => ({ ...f, serverIds: f.serverIds.filter((id) => !idSet.has(id)) }))
         .filter((f) => f.serverIds.length > 0);
       const next: ServerFolder[] = [
         ...cleaned,
@@ -836,7 +893,7 @@ export const useAppStore = create<AppState>((set) => ({
           id: `folder-${Date.now()}`,
           name,
           color,
-          serverIds: [serverId],
+          serverIds: allIds,
           collapsed: false
         }
       ];
@@ -1276,6 +1333,31 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({
       streamVolumes: { ...state.streamVolumes, [userId]: Math.max(0, Math.min(200, volume)) }
     })),
+  draftsByChannel: loadDrafts(),
+  setChannelDraft: (channelId, text) =>
+    set((state) => {
+      const next = { ...state.draftsByChannel };
+      if (text) next[channelId] = text;
+      else delete next[channelId];
+      saveDrafts(next);
+      return { draftsByChannel: next };
+    }),
+
+  voiceReactions: {},
+  setVoiceReaction: (userId, emoji, ts) => {
+    set((state) => ({
+      voiceReactions: { ...state.voiceReactions, [userId]: { emoji, ts } }
+    }));
+    setTimeout(() => {
+      set((state) => {
+        if (state.voiceReactions[userId]?.ts !== ts) return state;
+        const next = { ...state.voiceReactions };
+        delete next[userId];
+        return { voiceReactions: next };
+      });
+    }, 3500);
+  },
+
   relationships: {},
   setRelationships: (list) => {
     const map: Record<string, RelationshipRecord> = {};

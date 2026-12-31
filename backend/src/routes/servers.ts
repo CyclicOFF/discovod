@@ -216,7 +216,24 @@ export function createServersRouter(gateway: GatewayController): Router {
     const authorId = typeof req.query.authorId === 'string' && req.query.authorId.trim()
       ? req.query.authorId.trim()
       : undefined;
-    res.json({ messages: searchMessages({ serverId, query: q, authorId }) });
+    const fromUsername = typeof req.query.from === 'string' && req.query.from.trim()
+      ? req.query.from.trim()
+      : undefined;
+    const rawHas = typeof req.query.has === 'string' ? req.query.has : '';
+    const has = rawHas === 'file' || rawHas === 'image' || rawHas === 'link' ? rawHas : undefined;
+    const before = req.query.before ? Number(req.query.before) : undefined;
+    const after = req.query.after ? Number(req.query.after) : undefined;
+    res.json({
+      messages: searchMessages({
+        serverId,
+        query: q,
+        authorId,
+        fromUsername,
+        has,
+        before: before && Number.isFinite(before) ? before : undefined,
+        after: after && Number.isFinite(after) ? after : undefined
+      })
+    });
   });
 
   // Create server

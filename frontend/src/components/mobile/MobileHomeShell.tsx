@@ -88,8 +88,16 @@ export function MobileHomeShell() {
     isMuted,
     isDeafened,
     toggleMute,
-    toggleDeafen
+    toggleDeafen,
+    serverFolders,
+    toggleServerFolder,
+    relationships
   } = useAppStore();
+
+  const pendingInCount = useMemo(
+    () => Object.values(relationships).filter((r) => r.status === 'pending_in').length,
+    [relationships]
+  );
 
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -269,61 +277,119 @@ export function MobileHomeShell() {
 
         <div className="w-8 h-[2px] rounded-full bg-white/10 my-0.5 flex-shrink-0" />
 
-        {/* Server Icons */}
-        {servers.map((srv) => {
-          const isSelected = activeServerId === srv.id;
-          const iconSrc = resolveAssetUrl(srv.iconUrl);
-          let srvMentions = 0;
-          let srvUnread = false;
-          const uname = currentUser?.username?.toLowerCase();
-          const mentionRe = uname
-            ? new RegExp(`@${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
-            : null;
-          for (const ch of srv.channels) {
-            if (ch.type !== 'text' || mutedChannels[ch.id]) continue;
-            const lastRead = readStates[ch.id] || 0;
-            for (const m of messagesByChannel[ch.id] || []) {
-              if (m.type === 'divider' || m.authorId === currentUser?.id) continue;
-              if ((m.createdAt || 0) > lastRead) {
-                srvUnread = true;
-                if (m.content && (/@(everyone|here)\b/i.test(m.content) || mentionRe?.test(m.content))) {
-                  srvMentions++;
+        {/* Server Folders + Ungrouped Icons */}
+        {(() => {
+          const serversById = new Map(servers.map((s) => [s.id, s]));
+          const folderedIds = new Set(serverFolders.flatMap((f) => f.serverIds));
+          const ungrouped = servers.filter((s) => !folderedIds.has(s.id));
+
+          const renderMobileServerIcon = (srv: (typeof servers)[number]) => {
+            const isSelected = activeServerId === srv.id;
+            const iconSrc = resolveAssetUrl(srv.iconUrl);
+            let srvMentions = 0;
+            let srvUnread = false;
+            const uname = currentUser?.username?.toLowerCase();
+            const mentionRe = uname
+              ? new RegExp(`@${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
+              : null;
+            for (const ch of srv.channels) {
+              if (ch.type !== 'text' || mutedChannels[ch.id]) continue;
+              const lastRead = readStates[ch.id] || 0;
+              for (const m of messagesByChannel[ch.id] || []) {
+                if (m.type === 'divider' || m.authorId === currentUser?.id) continue;
+                if ((m.createdAt || 0) > lastRead) {
+                  srvUnread = true;
+                  if (m.content && (/@(everyone|here)\b/i.test(m.content) || mentionRe?.test(m.content))) {
+                    srvMentions++;
+                  }
                 }
               }
             }
-          }
+
+            return (
+              <div key={srv.id} className="relative flex items-center justify-center w-full flex-shrink-0">
+                <div
+                  className={cn(
+                    'absolute left-0 w-1 rounded-r-full bg-white transition-all',
+                    isSelected ? 'h-9 opacity-100' : srvUnread ? 'h-2 opacity-100' : 'h-0 opacity-0'
+                  )}
+                />
+                <button
+                  type="button"
+                  aria-label={srv.name}
+                  onClick={() => setActiveServer(srv.id)}
+                  className={cn(
+                    'w-12 h-12 rounded-[16px] flex items-center justify-center overflow-hidden text-lg font-semibold cursor-pointer relative',
+                    isSelected ? 'bg-discord-blue text-white' : 'bg-[var(--bg-primary)] text-gray-100'
+                  )}
+                >
+                  {iconSrc ? (
+                    <img src={iconSrc} alt={srv.name} className="w-full h-full object-cover" />
+                  ) : (
+                    srv.name.charAt(0).toUpperCase()
+                  )}
+                </button>
+                {srvMentions > 0 && (
+                  <span className="absolute -bottom-0.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] border-2 border-[var(--bg-tertiary)] text-[10px] font-bold text-white flex items-center justify-center pointer-events-none">
+                    {srvMentions > 99 ? '99+' : srvMentions}
+                  </span>
+                )}
+              </div>
+            );
+          };
 
           return (
-            <div key={srv.id} className="relative flex items-center justify-center w-full flex-shrink-0">
-              <div
-                className={cn(
-                  'absolute left-0 w-1 rounded-r-full bg-white transition-all',
-                  isSelected ? 'h-9 opacity-100' : srvUnread ? 'h-2 opacity-100' : 'h-0 opacity-0'
-                )}
-              />
-              <button
-                type="button"
-                aria-label={srv.name}
-                onClick={() => setActiveServer(srv.id)}
-                className={cn(
-                  'w-12 h-12 rounded-[16px] flex items-center justify-center overflow-hidden text-lg font-semibold cursor-pointer relative',
-                  isSelected ? 'bg-discord-blue text-white' : 'bg-[var(--bg-primary)] text-gray-100'
-                )}
-              >
-                {iconSrc ? (
-                  <img src={iconSrc} alt={srv.name} className="w-full h-full object-cover" />
-                ) : (
-                  srv.name.charAt(0).toUpperCase()
-                )}
-              </button>
-              {srvMentions > 0 && (
-                <span className="absolute -bottom-0.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] border-2 border-[var(--bg-tertiary)] text-[10px] font-bold text-white flex items-center justify-center pointer-events-none">
-                  {srvMentions > 99 ? '99+' : srvMentions}
-                </span>
-              )}
-            </div>
+            <>
+              {serverFolders.map((folder) => {
+                const fServers = folder.serverIds
+                  .map((id) => serversById.get(id))
+                  .filter((s): s is (typeof servers)[number] => Boolean(s));
+                if (fServers.length === 0) return null;
+                if (folder.collapsed) {
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => toggleServerFolder(folder.id)}
+                      style={{ backgroundColor: `${folder.color}33` }}
+                      className="w-12 h-12 rounded-[16px] p-1.5 grid grid-cols-2 gap-1 cursor-pointer border border-white/[0.08] flex-shrink-0"
+                    >
+                      {fServers.slice(0, 4).map((s) => {
+                        const icon = resolveAssetUrl(s.iconUrl);
+                        return (
+                          <div
+                            key={s.id}
+                            className="w-full h-full rounded-[4px] bg-[var(--bg-primary)] overflow-hidden flex items-center justify-center text-[9px] font-bold text-white"
+                          >
+                            {icon ? <img src={icon} alt={s.name} className="w-full h-full object-cover" /> : s.name.charAt(0).toUpperCase()}
+                          </div>
+                        );
+                      })}
+                    </button>
+                  );
+                }
+                return (
+                  <div
+                    key={folder.id}
+                    style={{ backgroundColor: `${folder.color}22` }}
+                    className="w-14 rounded-[18px] py-1.5 flex flex-col items-center gap-1.5 border border-white/[0.06] flex-shrink-0"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleServerFolder(folder.id)}
+                      style={{ color: folder.color }}
+                      className="text-[10px] font-bold px-1 truncate max-w-full cursor-pointer"
+                    >
+                      {folder.name}
+                    </button>
+                    {fServers.map(renderMobileServerIcon)}
+                  </div>
+                );
+              })}
+              {ungrouped.map(renderMobileServerIcon)}
+            </>
           );
-        })}
+        })()}
 
         {/* Add Server */}
         <button
@@ -364,7 +430,12 @@ export function MobileHomeShell() {
                 className="flex-1 h-9 rounded-full bg-white/[0.08] text-gray-100 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:bg-white/[0.15] min-w-0"
               >
                 <UserPlus className="w-4 h-4 flex-shrink-0" />
-                <span className="truncate">Пользователи</span>
+                <span className="truncate">Друзья</span>
+                {pendingInCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0">
+                    {pendingInCount > 99 ? '99+' : pendingInCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"

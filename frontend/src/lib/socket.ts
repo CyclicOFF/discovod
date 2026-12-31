@@ -85,6 +85,23 @@ export type ServerEvent =
         userId: string;
         relationship: { userId: string; status: 'friend' | 'pending_in' | 'pending_out' | 'blocked'; createdAt: number } | null;
       };
+    }
+  | {
+      type: 'VOICE_MOD_ENFORCE';
+      payload: {
+        action: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'disconnect' | 'move';
+        targetChannelId?: string;
+        byName: string;
+      };
+    }
+  | {
+      type: 'VOICE_REACTION';
+      payload: {
+        channelId: string;
+        userId: string;
+        emoji: string;
+        ts: number;
+      };
     };
 
 type VoiceSyncHandler = (voiceStates: Record<string, VoiceParticipant[]>) => void;
@@ -412,6 +429,31 @@ class SocketClient {
         store.setRelationship(event.payload.userId, event.payload.relationship);
         break;
 
+      case 'VOICE_REACTION':
+        store.setVoiceReaction(event.payload.userId, event.payload.emoji, event.payload.ts);
+        break;
+
+      case 'VOICE_MOD_ENFORCE': {
+        const { action, targetChannelId } = event.payload;
+        import('./webrtc').then(({ voiceManager }) => {
+          const s = useAppStore.getState();
+          if (action === 'disconnect') {
+            voiceManager.leaveChannel();
+          } else if (action === 'move' && targetChannelId) {
+            voiceManager.joinChannel(targetChannelId);
+          } else if (action === 'mute') {
+            if (!s.isMuted) s.toggleMute();
+            setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+          } else if (action === 'deafen') {
+            if (!s.isDeafened) s.toggleDeafen();
+            setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+          } else if (action === 'unmute' || action === 'undeafen') {
+            setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+          }
+        });
+        break;
+      }
+
       default:
         console.warn('[WebSocket] Неизвестный тип события:', event);
     }
@@ -571,6 +613,29 @@ class SocketClient {
       this.ws.send(JSON.stringify({
         action: 'CLIENT_VISIBILITY',
         payload: { visible }
+      }));
+    }
+  }
+
+  sendVoiceModAction(payload: {
+    serverId: string;
+    targetUserId: string;
+    kind: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'disconnect' | 'move';
+    targetChannelId?: string;
+  }) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'VOICE_MOD_ACTION',
+        payload
+      }));
+    }
+  }
+
+  sendVoiceReaction(channelId: string, emoji: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'VOICE_REACTION',
+        payload: { channelId, emoji }
       }));
     }
   }

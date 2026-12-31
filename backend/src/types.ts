@@ -19,6 +19,14 @@ export interface RelationshipRecord {
   createdAt: number;
 }
 
+export interface ServerFolderRecord {
+  id: string;
+  name: string;
+  color: string;
+  serverIds: string[];
+  collapsed?: boolean;
+}
+
 export type Permission =
   | 'ADMINISTRATOR'
   | 'MANAGE_SERVER'
@@ -59,6 +67,7 @@ export interface UserRow {
   client_theme_color1?: string | null;
   client_theme_color2?: string | null;
   client_theme_angle?: number | null;
+  server_folders_json?: string | null;
 }
 
 export interface UserPublic {
@@ -90,6 +99,7 @@ export interface UserPublic {
   clientThemeColor1?: string | null;
   clientThemeColor2?: string | null;
   clientThemeAngle?: number | null;
+  serverFolders?: ServerFolderRecord[];
 }
 
 export interface UserSessionRow {
@@ -411,6 +421,8 @@ export interface VoiceParticipant {
   deafened: boolean;
   camera: boolean;
   screen: boolean;
+  serverMuted?: boolean;
+  serverDeafened?: boolean;
 }
 
 export interface WebRtcSignalPayload {
@@ -549,6 +561,22 @@ export type ClientAction =
       action: 'CLIENT_VISIBILITY';
       payload: {
         visible: boolean;
+      };
+    }
+  | {
+      action: 'VOICE_MOD_ACTION';
+      payload: {
+        serverId: string;
+        targetUserId: string;
+        kind: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'disconnect' | 'move';
+        targetChannelId?: string;
+      };
+    }
+  | {
+      action: 'VOICE_REACTION';
+      payload: {
+        channelId: string;
+        emoji: string;
       };
     };
 
@@ -695,5 +723,22 @@ export type ServerEvent =
       payload: {
         userId: string;
         relationship: RelationshipRecord | null;
+      };
+    }
+  | {
+      type: 'VOICE_MOD_ENFORCE';
+      payload: {
+        action: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'disconnect' | 'move';
+        targetChannelId?: string;
+        byName: string;
+      };
+    }
+  | {
+      type: 'VOICE_REACTION';
+      payload: {
+        channelId: string;
+        userId: string;
+        emoji: string;
+        ts: number;
       };
     };

@@ -86,9 +86,11 @@ export function MessageItem({
   const [lightboxZoom, setLightboxZoom] = useState<1 | 1.75 | 2.5>(1);
   const [playingYoutubeId, setPlayingYoutubeId] = useState<string | null>(null);
   const [msgCtx, setMsgCtx] = useState<{ x: number; y: number } | null>(null);
+  const [swipeX, setSwipeX] = useState(0);
   const editInputRef = useRef<HTMLInputElement>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
@@ -350,28 +352,54 @@ export function MessageItem({
     <div
       data-message-id={message.id}
       onTouchStart={(e) => {
-        if (!onLongPress || isEditing) return;
+        if (isEditing) return;
         const target = e.target as HTMLElement | null;
         if (target && target.closest('button, a, input, video, audio')) return;
         const t = e.touches[0];
         if (!t) return;
-        longPressStartRef.current = { x: t.clientX, y: t.clientY };
-        longPressTimerRef.current = setTimeout(() => {
-          onLongPress(message);
-          longPressTimerRef.current = null;
-          longPressStartRef.current = null;
-        }, 450);
-      }}
-      onTouchMove={(e) => {
-        const start = longPressStartRef.current;
-        const t = e.touches[0];
-        if (!start || !t) return;
-        if (Math.abs(t.clientX - start.x) > 10 || Math.abs(t.clientY - start.y) > 10) {
-          clearLongPress();
+        swipeStartRef.current = { x: t.clientX, y: t.clientY };
+        if (onLongPress) {
+          longPressStartRef.current = { x: t.clientX, y: t.clientY };
+          longPressTimerRef.current = setTimeout(() => {
+            onLongPress(message);
+            longPressTimerRef.current = null;
+            longPressStartRef.current = null;
+          }, 450);
         }
       }}
-      onTouchEnd={clearLongPress}
-      onTouchCancel={clearLongPress}
+      onTouchMove={(e) => {
+        const t = e.touches[0];
+        if (!t) return;
+        const start = longPressStartRef.current;
+        if (start && (Math.abs(t.clientX - start.x) > 10 || Math.abs(t.clientY - start.y) > 10)) {
+          clearLongPress();
+        }
+        const sStart = swipeStartRef.current;
+        if (sStart && window.innerWidth < 768) {
+          const dx = t.clientX - sStart.x;
+          const dy = t.clientY - sStart.y;
+          if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            clearLongPress();
+            setSwipeX(Math.max(-64, dx));
+          } else if (swipeX !== 0 && dx > -8) {
+            setSwipeX(0);
+          }
+        }
+      }}
+      onTouchEnd={() => {
+        clearLongPress();
+        if (swipeX <= -52) {
+          onReply(message);
+        }
+        swipeStartRef.current = null;
+        setSwipeX(0);
+      }}
+      onTouchCancel={() => {
+        clearLongPress();
+        swipeStartRef.current = null;
+        setSwipeX(0);
+      }}
+      style={swipeX !== 0 ? { transform: `translateX(${swipeX}px)`, transition: 'none' } : undefined}
       onContextMenu={(e) => {
         if (onContextMenu) {
           onContextMenu(e, message.id);
@@ -393,6 +421,14 @@ export function MessageItem({
         isHighlighted && 'bg-discord-blue/20!'
       )}
     >
+      {swipeX < -16 && (
+        <div
+          className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-full pl-3 flex items-center text-discord-blue pointer-events-none"
+          style={{ opacity: Math.min(1, Math.abs(swipeX) / 52) }}
+        >
+          <CornerUpLeft className="w-5 h-5" />
+        </div>
+      )}
       {/* Hover Quick Actions */}
       {!isEditing && (
         <div

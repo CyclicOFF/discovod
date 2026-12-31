@@ -68,11 +68,32 @@ interface ServerIconProps {
   isHome?: boolean;
   hasUnread?: boolean;
   mentions?: number;
+  draggable?: boolean;
+  isDragOver?: boolean;
+  onDragStart?: (e: React.DragEvent) => void;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDragLeave?: () => void;
+  onDrop?: (e: React.DragEvent) => void;
   onHover: (tooltip: TooltipState | null) => void;
   onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
-function ServerIcon({ id, name, iconUrl, isHome, hasUnread, mentions = 0, onHover, onContextMenu }: ServerIconProps) {
+function ServerIcon({
+  id,
+  name,
+  iconUrl,
+  isHome,
+  hasUnread,
+  mentions = 0,
+  draggable,
+  isDragOver,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onHover,
+  onContextMenu
+}: ServerIconProps) {
   const { activeServerId, setActiveServer } = useAppStore();
   const isActive = activeServerId === id;
   const resolved = resolveAssetUrl(iconUrl);
@@ -95,6 +116,11 @@ function ServerIcon({ id, name, iconUrl, isHome, hasUnread, mentions = 0, onHove
       <button
         type="button"
         aria-label={name}
+        draggable={draggable}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
         onClick={() => setActiveServer(id)}
         onContextMenu={onContextMenu}
         onMouseEnter={(e) => onHover({ label: name, rect: e.currentTarget.getBoundingClientRect() })}
@@ -105,7 +131,8 @@ function ServerIcon({ id, name, iconUrl, isHome, hasUnread, mentions = 0, onHove
           'w-12 h-12 rounded-[16px] flex items-center justify-center transition-all duration-150 cursor-pointer overflow-hidden text-lg font-semibold select-none active:translate-y-[1px] focus:outline-none focus-visible:ring-2 focus-visible:ring-discord-blue/80',
           isActive
             ? 'bg-discord-blue text-white shadow-[0_4px_14px_rgba(88,101,242,0.35)]'
-            : 'bg-[var(--bg-primary)] text-[var(--text-header)] hover:bg-discord-blue hover:text-white'
+            : 'bg-[var(--bg-primary)] text-[var(--text-header)] hover:bg-discord-blue hover:text-white',
+          isDragOver && 'ring-2 ring-emerald-400 scale-105'
         )}
       >
         {resolved ? (
@@ -144,6 +171,8 @@ export function ServersSidebar() {
   } = useAppStore();
 
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const [dragServerId, setDragServerId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
@@ -271,10 +300,29 @@ export function ServersSidebar() {
                 type="button"
                 onClick={() => toggleServerFolder(folder.id)}
                 onContextMenu={(e) => openFolderCtx(e, folder)}
+                onDragOver={(e) => {
+                  if (!dragServerId) return;
+                  e.preventDefault();
+                  setDragOverId(`folder:${folder.id}`);
+                }}
+                onDragLeave={() => {
+                  if (dragOverId === `folder:${folder.id}`) setDragOverId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragServerId && !folder.serverIds.includes(dragServerId)) {
+                    addServerToFolder(folder.id, dragServerId);
+                  }
+                  setDragServerId(null);
+                  setDragOverId(null);
+                }}
                 onMouseEnter={(e) => setTooltip({ label: folder.name, rect: e.currentTarget.getBoundingClientRect() })}
                 onMouseLeave={() => setTooltip(null)}
                 style={{ backgroundColor: `${folder.color}33` }}
-                className="w-12 h-12 rounded-[16px] p-1.5 grid grid-cols-2 gap-1 cursor-pointer border border-white/[0.08] hover:border-white/25 transition-all"
+                className={cn(
+                  'w-12 h-12 rounded-[16px] p-1.5 grid grid-cols-2 gap-1 cursor-pointer border border-white/[0.08] hover:border-white/25 transition-all',
+                  dragOverId === `folder:${folder.id}` && 'ring-2 ring-emerald-400 scale-105'
+                )}
               >
                 {folderServers.slice(0, 4).map((s) => {
                   const icon = resolveAssetUrl(s.iconUrl);
@@ -301,7 +349,26 @@ export function ServersSidebar() {
           <div
             key={folder.id}
             style={{ backgroundColor: `${folder.color}22` }}
-            className="w-14 rounded-[18px] py-1.5 mb-2 flex flex-col items-center border border-white/[0.06]"
+            onDragOver={(e) => {
+              if (!dragServerId) return;
+              e.preventDefault();
+              setDragOverId(`folder:${folder.id}`);
+            }}
+            onDragLeave={() => {
+              if (dragOverId === `folder:${folder.id}`) setDragOverId(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragServerId && !folder.serverIds.includes(dragServerId)) {
+                addServerToFolder(folder.id, dragServerId);
+              }
+              setDragServerId(null);
+              setDragOverId(null);
+            }}
+            className={cn(
+              'w-14 rounded-[18px] py-1.5 mb-2 flex flex-col items-center border border-white/[0.06] transition-all',
+              dragOverId === `folder:${folder.id}` && 'ring-2 ring-emerald-400'
+            )}
           >
             <button
               type="button"
@@ -324,6 +391,11 @@ export function ServersSidebar() {
                   iconUrl={server.iconUrl}
                   hasUnread={srvUnread}
                   mentions={srvMentions}
+                  draggable
+                  onDragStart={() => {
+                    setTooltip(null);
+                    setDragServerId(server.id);
+                  }}
                   onHover={setTooltip}
                   onContextMenu={(e) => openServerCtx(e, server.id)}
                 />
@@ -344,6 +416,28 @@ export function ServersSidebar() {
             iconUrl={server.iconUrl}
             hasUnread={srvUnread}
             mentions={srvMentions}
+            draggable
+            isDragOver={dragOverId === `srv:${server.id}`}
+            onDragStart={() => {
+              setTooltip(null);
+              setDragServerId(server.id);
+            }}
+            onDragOver={(e) => {
+              if (!dragServerId || dragServerId === server.id) return;
+              e.preventDefault();
+              setDragOverId(`srv:${server.id}`);
+            }}
+            onDragLeave={() => {
+              if (dragOverId === `srv:${server.id}`) setDragOverId(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragServerId && dragServerId !== server.id) {
+                createServerFolder(server.id, 'Папка серверов', '#5865F2', [dragServerId]);
+              }
+              setDragServerId(null);
+              setDragOverId(null);
+            }}
             onHover={setTooltip}
             onContextMenu={(e) => openServerCtx(e, server.id)}
           />

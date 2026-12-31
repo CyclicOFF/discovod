@@ -894,11 +894,139 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         if (!chId) return;
         const participant = voiceByChannel.get(chId)?.get(client.userId);
         if (!participant) return;
-        if (typeof action.payload?.muted === 'boolean') participant.muted = action.payload.muted;
-        if (typeof action.payload?.deafened === 'boolean') participant.deafened = action.payload.deafened;
+        if (typeof action.payload?.muted === 'boolean') {
+          participant.muted = participant.serverMuted ? true : action.payload.muted;
+        }
+        if (typeof action.payload?.deafened === 'boolean') {
+          participant.deafened = participant.serverDeafened ? true : action.payload.deafened;
+        }
         if (typeof action.payload?.camera === 'boolean') participant.camera = action.payload.camera;
         if (typeof action.payload?.screen === 'boolean') participant.screen = action.payload.screen;
         broadcastVoiceStates();
+        break;
+      }
+
+      case 'VOICE_MOD_ACTION': {
+        const { serverId, targetUserId, kind, targetChannelId } = action.payload ?? {};
+        if (!serverId || !targetUserId || !kind) return;
+        const srv = db.prepare('SELECT owner_id FROM servers WHERE id = ?').get(serverId) as
+          | { owner_id: string }
+          | undefined;
+        if (!srv) return;
+        const canMod =
+          srv.owner_id === client.userId ||
+          client.isAdmin ||
+          hasPermission(serverId, client.userId, 'ADMINISTRATOR') ||
+          hasPermission(serverId, client.userId, 'KICK_MEMBERS') ||
+          hasPermission(serverId, client.userId, 'MANAGE_CHANNELS');
+        if (!canMod) return;
+
+        // Role hierarchy check (owner outranks everyone)
+        if (srv.owner_id !== client.userId && targetUserId !== client.userId) {
+          if (srv.owner_id === targetUserId) return;
+          const getMaxPos = (uid: string) => {
+            const r = db
+              .prepare(
+                `SELECT MAX(sr.position) as max_pos
+                 FROM server_member_roles smr
+                 JOIN server_roles sr ON sr.id = smr.role_id
+                 WHERE smr.server_id = ? AND smr.user_id = ?`
+              )
+              .get(serverId, uid) as { max_pos: number | null } | undefined;
+            return typeof r?.max_pos === 'number' ? r.max_pos : -1;
+          };
+          if (getMaxPos(client.userId) <= getMaxPos(targetUserId)) return;
+        }
+
+        const currentChId = userVoiceChannel.get(targetUserId);
+        if (!currentChId) return;
+        const currentChRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(currentChId) as
+          | { server_id: string }
+          | undefined;
+        if (currentChRow?.server_id !== serverId) return;
+
+        const targetParticipant = voiceByChannel.get(currentChId)?.get(targetUserId);
+        if (!targetParticipant) return;
+
+        if (kind === 'mute') {
+          targetParticipant.serverMuted = true;
+          targetParticipant.muted = true;
+          broadcastVoiceStates();
+          broadcastToUsers(
+            { type: 'VOICE_MOD_ENFORCE', payload: { action: 'mute', byName: client.displayName } },
+            new Set([targetUserId])
+          );
+        } else if (kind === 'unmute') {
+          targetParticipant.serverMuted = false;
+          broadcastVoiceStates();
+          broadcastToUsers(
+            { type: 'VOICE_MOD_ENFORCE', payload: { action: 'unmute', byName: client.displayName } },
+            new Set([targetUserId])
+          );
+        } else if (kind === 'deafen') {
+          targetParticipant.serverDeafened = true;
+          targetParticipant.deafened = true;
+          broadcastVoiceStates();
+          broadcastToUsers(
+            { type: 'VOICE_MOD_ENFORCE', payload: { action: 'deafen', byName: client.displayName } },
+            new Set([targetUserId])
+          );
+        } else if (kind === 'undeafen') {
+          targetParticipant.serverDeafened = false;
+          broadcastVoiceStates();
+          broadcastToUsers(
+            { type: 'VOICE_MOD_ENFORCE', payload: { action: 'undeafen', byName: client.displayName } },
+            new Set([targetUserId])
+          );
+        } else if (kind === 'disconnect') {
+          removeFromVoice(targetUserId);
+          broadcastVoiceStates();
+          broadcastToUsers(
+            { type: 'VOICE_MOD_ENFORCE', payload: { action: 'disconnect', byName: client.displayName } },
+            new Set([targetUserId])
+          );
+        } else if (kind === 'move' && targetChannelId && targetChannelId !== currentChId) {
+          const destRow = db
+            .prepare('SELECT id FROM channels WHERE id = ? AND server_id = ? AND type = ?')
+            .get(targetChannelId, serverId, 'voice') as { id: string } | undefined;
+          if (!destRow) return;
+          voiceByChannel.get(currentChId)?.delete(targetUserId);
+          if (voiceByChannel.get(currentChId)?.size === 0) voiceByChannel.delete(currentChId);
+          let destMap = voiceByChannel.get(targetChannelId);
+          if (!destMap) {
+            destMap = new Map();
+            voiceByChannel.set(targetChannelId, destMap);
+          }
+          targetParticipant.channelId = targetChannelId;
+          destMap.set(targetUserId, targetParticipant);
+          userVoiceChannel.set(targetUserId, targetChannelId);
+          broadcastVoiceStates();
+          broadcastToUsers(
+            {
+              type: 'VOICE_MOD_ENFORCE',
+              payload: { action: 'move', targetChannelId, byName: client.displayName }
+            },
+            new Set([targetUserId])
+          );
+        }
+        break;
+      }
+
+      case 'VOICE_REACTION': {
+        const { channelId, emoji } = action.payload ?? {};
+        if (!channelId || typeof emoji !== 'string') return;
+        const cleanEmoji = emoji.trim();
+        if (!cleanEmoji || cleanEmoji.length > 16) return;
+        if (userVoiceChannel.get(client.userId) !== channelId) return;
+        const chMap = voiceByChannel.get(channelId);
+        if (!chMap || chMap.size === 0) return;
+        broadcastToUsers(
+          {
+            type: 'VOICE_REACTION',
+            payload: { channelId, userId: client.userId, emoji: cleanEmoji, ts: Date.now() }
+          },
+          new Set(chMap.keys())
+        );
         break;
       }
 

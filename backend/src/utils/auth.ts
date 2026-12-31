@@ -129,7 +129,16 @@ export function toPublicUser(row: UserRow): UserPublic {
     clientTheme: (row.client_theme as UserPublic['clientTheme']) || null,
     clientThemeColor1: row.client_theme_color1 || null,
     clientThemeColor2: row.client_theme_color2 || null,
-    clientThemeAngle: typeof row.client_theme_angle === 'number' ? Number(row.client_theme_angle) : null
+    clientThemeAngle: typeof row.client_theme_angle === 'number' ? Number(row.client_theme_angle) : null,
+    serverFolders: (() => {
+      if (!row.server_folders_json) return [];
+      try {
+        const parsed = JSON.parse(row.server_folders_json);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    })()
   };
 }
 

@@ -1434,4 +1434,73 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const createdVch = vchBody.server.channels.find((c) => c.id === vchBody.channelId);
     assert.equal(createdVch.userLimit, 3);
   });
+
+  test('v1.7.0: serverFolders sync and smart search filters (has/from/before/after)', async () => {
+    // 1. Server folders sync via PATCH /api/users/me
+    const foldersPayload = [
+      { id: 'f1', name: 'Игры', color: '#23a559', serverIds: [createdServer.id], collapsed: false }
+    ];
+    const fRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ serverFolders: foldersPayload })
+    });
+    assert.equal(fRes.status, 200);
+    const fBody = await fRes.json();
+    assert.equal(fBody.user.serverFolders.length, 1);
+    assert.equal(fBody.user.serverFolders[0].name, 'Игры');
+
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const meBody = await meRes.json();
+    assert.equal(meBody.user.serverFolders[0].id, 'f1');
+
+    // 2. Smart search filters: create a message with a link via WS and find it with has=link&from=admin
+    const textCh = createdServer.channels.find((c) => c.type === 'text');
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(adminToken)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('WS timeout'));
+      }, 5000);
+      ws.on('message', (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          ws.send(
+            JSON.stringify({
+              action: 'SEND_MESSAGE',
+              payload: { channelId: textCh.id, content: 'Глянь ссылку https://discovod.cyclicoff.ru/test-link' }
+            })
+          );
+        } else if (ev.type === 'MESSAGE_CREATE' && ev.payload.message.content.includes('test-link')) {
+          clearTimeout(timer);
+          ws.close();
+          resolve(undefined);
+        }
+      });
+    });
+
+    const sLinkRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/search?has=link&from=${encodeURIComponent(adminUser.username)}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(sLinkRes.status, 200);
+    const sLinkBody = await sLinkRes.json();
+    assert.ok(sLinkBody.messages.some((m) => m.content.includes('test-link')));
+
+    const sFileRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/search?has=file&q=test-link`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    const sFileBody = await sFileRes.json();
+    assert.equal(sFileBody.messages.length, 0);
+
+    const futureRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/search?after=${Date.now() + 86_400_000}&has=link`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    const futureBody = await futureRes.json();
+    assert.equal(futureBody.messages.length, 0);
+  });
 });

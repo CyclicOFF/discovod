@@ -104,6 +104,9 @@ if (!userColSet.has('client_theme_color2')) {
 if (!userColSet.has('client_theme_angle')) {
   db.exec('ALTER TABLE users ADD COLUMN client_theme_angle INTEGER;');
 }
+if (!userColSet.has('server_folders_json')) {
+  db.exec('ALTER TABLE users ADD COLUMN server_folders_json TEXT;');
+}
 
 // Active user sessions table
 db.exec(`
@@ -984,6 +987,10 @@ export function searchMessages(opts: {
   channelId?: string;
   query: string;
   authorId?: string;
+  fromUsername?: string;
+  has?: 'file' | 'image' | 'link';
+  before?: number;
+  after?: number;
   limit?: number;
 }): Message[] {
   const q = opts.query.trim();
@@ -1007,6 +1014,32 @@ export function searchMessages(opts: {
   if (opts.authorId) {
     conditions.push('m.author_id = ?');
     params.push(opts.authorId);
+  }
+
+  if (opts.fromUsername && opts.fromUsername.trim()) {
+    const uClean = opts.fromUsername.trim().replace(/^@/, '');
+    conditions.push(
+      'm.author_id IN (SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(display_name) LIKE LOWER(?))'
+    );
+    params.push(uClean, `%${uClean}%`);
+  }
+
+  if (opts.has === 'file') {
+    conditions.push("m.attachments IS NOT NULL AND m.attachments != '[]'");
+  } else if (opts.has === 'image') {
+    conditions.push("m.attachments LIKE '%image/%'");
+  } else if (opts.has === 'link') {
+    conditions.push("(m.content LIKE '%http://%' OR m.content LIKE '%https://%')");
+  }
+
+  if (typeof opts.before === 'number' && Number.isFinite(opts.before)) {
+    conditions.push('m.created_at <= ?');
+    params.push(opts.before);
+  }
+
+  if (typeof opts.after === 'number' && Number.isFinite(opts.after)) {
+    conditions.push('m.created_at >= ?');
+    params.push(opts.after);
   }
 
   if (conditions.length === 0) return [];

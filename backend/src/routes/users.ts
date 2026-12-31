@@ -149,7 +149,8 @@ export function createUsersRouter(gateway: GatewayController): Router {
       clientTheme,
       clientThemeColor1,
       clientThemeColor2,
-      clientThemeAngle
+      clientThemeAngle,
+      serverFolders
     } = req.body ?? {};
 
     const updates: string[] = [];
@@ -367,6 +368,33 @@ export function createUsersRouter(gateway: GatewayController): Router {
         params.push(clamped);
       } else {
         res.status(400).json({ error: 'Угол градиента должен быть числом от 0 до 360' });
+        return;
+      }
+    }
+
+    if (serverFolders !== undefined) {
+      if (serverFolders === null) {
+        updates.push('server_folders_json = NULL');
+      } else if (Array.isArray(serverFolders)) {
+        const cleanFolders = serverFolders
+          .slice(0, 30)
+          .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+          .map((f) => {
+            const id = typeof f.id === 'string' && f.id.trim() ? f.id.trim().slice(0, 64) : '';
+            const name = typeof f.name === 'string' && f.name.trim() ? f.name.trim().slice(0, 40) : 'Папка';
+            const rawColor = typeof f.color === 'string' ? f.color.trim() : '#5865F2';
+            const color = HEX_COLOR_REGEX.test(rawColor) ? rawColor : '#5865F2';
+            const serverIds = Array.isArray(f.serverIds)
+              ? f.serverIds.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 50)
+              : [];
+            const collapsed = Boolean(f.collapsed);
+            return { id, name, color, serverIds, collapsed };
+          })
+          .filter((f) => f.id && f.serverIds.length > 0);
+        updates.push('server_folders_json = ?');
+        params.push(JSON.stringify(cleanFolders));
+      } else {
+        res.status(400).json({ error: 'Некорректный формат папок серверов' });
         return;
       }
     }
