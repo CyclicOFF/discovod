@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Ban,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,6 +12,8 @@ import {
   Plus,
   Smile,
   User as UserIcon,
+  UserMinus,
+  UserPlus,
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
@@ -54,7 +57,9 @@ export function UserProfilePopout() {
     upsertServer,
     upsertDm,
     setActiveDm,
-    addMessage
+    addMessage,
+    relationships,
+    setRelationship
   } = useAppStore();
 
   const popoutRef = useRef<HTMLDivElement>(null);
@@ -400,6 +405,88 @@ export function UserProfilePopout() {
                     <Copy className="w-3.5 h-3.5" />
                     Копировать ID
                   </button>
+                  {!isSelf && resolvedMember.id && (() => {
+                    const rel = relationships[resolvedMember.id]?.status;
+                    return (
+                      <>
+                        <div className="my-0.5 border-b border-white/[0.08]" />
+                        {rel === 'friend' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              api.removeRelationship(resolvedMember.id).then(() => setRelationship(resolvedMember.id, null)).catch(() => {});
+                            }}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+                          >
+                            <UserMinus className="w-3.5 h-3.5" />
+                            Удалить из друзей
+                          </button>
+                        ) : rel === 'pending_in' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              api.acceptFriendRequest(resolvedMember.id).then((r) => r.relationship && setRelationship(resolvedMember.id, r.relationship)).catch(() => {});
+                            }}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Принять заявку
+                          </button>
+                        ) : rel === 'pending_out' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              api.removeRelationship(resolvedMember.id).then(() => setRelationship(resolvedMember.id, null)).catch(() => {});
+                            }}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded text-gray-300 hover:bg-white/10 text-left cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Запрос отправлен
+                          </button>
+                        ) : rel !== 'blocked' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              api.sendFriendRequest({ userId: resolvedMember.id }).then((r) => r.relationship && setRelationship(resolvedMember.id, r.relationship)).catch(() => {});
+                            }}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Добавить в друзья
+                          </button>
+                        ) : null}
+                        {rel === 'blocked' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              api.unblockUser(resolvedMember.id).then(() => setRelationship(resolvedMember.id, null)).catch(() => {});
+                            }}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Разблокировать
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopMenuOpen(false);
+                              api.blockUser(resolvedMember.id).then((r) => setRelationship(resolvedMember.id, r.relationship)).catch(() => {});
+                            }}
+                            className="flex items-center gap-2 px-2.5 py-2 rounded text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            Заблокировать
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>

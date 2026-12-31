@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic } from 'lucide-react';
+import { Headphones, Mic } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { useAppStore } from '../../store/useAppStore';
@@ -9,12 +9,14 @@ export function VoiceSettingsTab() {
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [testingMic, setTestingMic] = useState(false);
+  const [micLoopback, setMicLoopback] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [recordingKey, setRecordingKey] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
 
   const testStreamRef = useRef<MediaStream | null>(null);
   const testCtxRef = useRef<AudioContext | null>(null);
+  const testSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -53,13 +55,41 @@ export function VoiceSettingsTab() {
       testStreamRef.current.getTracks().forEach((t) => t.stop());
       testStreamRef.current = null;
     }
+    if (testSourceRef.current) {
+      try {
+        testSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      testSourceRef.current = null;
+    }
     if (testCtxRef.current) {
       testCtxRef.current.close().catch(() => {});
       testCtxRef.current = null;
     }
     setTestingMic(false);
+    setMicLoopback(false);
     setMicLevel(0);
   };
+
+  useEffect(() => {
+    const src = testSourceRef.current;
+    const ctx = testCtxRef.current;
+    if (!src || !ctx) return;
+    if (micLoopback) {
+      try {
+        src.connect(ctx.destination);
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        src.disconnect(ctx.destination);
+      } catch {
+        // ignore
+      }
+    }
+  }, [micLoopback]);
 
   const toggleMicTest = async () => {
     if (testingMic) {
@@ -78,9 +108,13 @@ export function VoiceSettingsTab() {
       const ctx = new Ctx();
       testCtxRef.current = ctx;
       const src = ctx.createMediaStreamSource(stream);
+      testSourceRef.current = src;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       src.connect(analyser);
+      if (micLoopback) {
+        src.connect(ctx.destination);
+      }
 
       // Refresh labels once permission is granted
       const list = await navigator.mediaDevices.enumerateDevices();
@@ -217,6 +251,37 @@ export function VoiceSettingsTab() {
             )}
           </div>
         </div>
+        <label className="mt-3 inline-flex items-center gap-2 text-xs text-discord-gray-300 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={micLoopback}
+            onChange={(e) => setMicLoopback(e.target.checked)}
+            className="accent-discord-blue cursor-pointer"
+          />
+          <Headphones className="w-3.5 h-3.5 text-discord-gray-400" />
+          <span>Слышать себя (проверка звука)</span>
+        </label>
+      </div>
+
+      {/* Noise Suppression */}
+      <div className="mb-8 border-t border-discord-gray-700/50 pt-6">
+        <label className="flex items-center justify-between gap-4 cursor-pointer p-3.5 rounded-xl bg-[#1e1f22] border border-white/[0.06]">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white">Шумоподавление (фильтр голоса)</div>
+            <div className="text-xs text-discord-gray-400 mt-0.5">
+              Подавляет низкочастотный гул (85 Гц) и выравнивает громкость речи с помощью компрессора
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={audioSettings.noiseSuppression !== false}
+            onChange={(e) => {
+              setAudioSettings({ noiseSuppression: e.target.checked });
+              setTimeout(() => voiceManager.updateNoiseSuppression(), 0);
+            }}
+            className="w-4 h-4 accent-discord-blue cursor-pointer flex-shrink-0"
+          />
+        </label>
       </div>
 
       {/* Input mode */}

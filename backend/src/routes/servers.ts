@@ -747,9 +747,13 @@ export function createServersRouter(gateway: GatewayController): Router {
     const maxPos = (
       db.prepare('SELECT COALESCE(MAX(position), -1) as p FROM channels WHERE server_id = ?').get(serverId) as { p: number }
     ).p;
+    const rawLimit = typeof req.body?.userLimit === 'number' && Number.isFinite(req.body.userLimit)
+      ? Math.max(0, Math.min(99, Math.floor(req.body.userLimit)))
+      : 0;
+    const userLimit = type === 'voice' ? rawLimit : 0;
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, serverId, categoryId, name, type, maxPos + 1, Date.now());
+    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, user_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, categoryId, name, type, maxPos + 1, userLimit, Date.now());
     addAuditLog(serverId, req.user!.id, 'CHANNEL_CREATE', `#${name}`, type === 'voice' ? 'Голосовой канал' : 'Текстовый канал');
 
     const server = getServerFull(serverId);
@@ -899,6 +903,12 @@ export function createServersRouter(gateway: GatewayController): Router {
       const cleanSlow = Math.max(0, Math.min(21600, Math.floor(req.body.slowmodeSeconds)));
       updates.push('slowmode_seconds = ?');
       params.push(cleanSlow);
+    }
+
+    if (req.body?.userLimit !== undefined && typeof req.body.userLimit === 'number' && Number.isFinite(req.body.userLimit)) {
+      const cleanLimit = Math.max(0, Math.min(99, Math.floor(req.body.userLimit)));
+      updates.push('user_limit = ?');
+      params.push(cleanLimit);
     }
 
     if (updates.length > 0) {

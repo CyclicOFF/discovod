@@ -34,6 +34,8 @@ import {
   listRunningDesktopProcesses,
   setAutostartEnabled
 } from '../../lib/desktop';
+import { applyClientTheme, CLIENT_THEME_PRESETS } from '../../lib/themes';
+import type { ClientThemeId } from '../../lib/themes';
 import { useAppStore } from '../../store/useAppStore';
 import { cn } from '../../lib/utils';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
@@ -73,6 +75,45 @@ export function UserSettingsModal() {
     setDesktopPrefs
   } = useAppStore();
   const [activeTab, setActiveTab] = useState('account');
+  const [customThemeColor1, setCustomThemeColor1] = useState(currentUser?.clientThemeColor1 || '#3b1d6e');
+  const [customThemeColor2, setCustomThemeColor2] = useState(currentUser?.clientThemeColor2 || '#6b1d4f');
+  const [customThemeAngle, setCustomThemeAngle] = useState(currentUser?.clientThemeAngle ?? 145);
+  const [savingTheme, setSavingTheme] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    if (currentUser.clientThemeColor1) setCustomThemeColor1(currentUser.clientThemeColor1);
+    if (currentUser.clientThemeColor2) setCustomThemeColor2(currentUser.clientThemeColor2);
+    if (typeof currentUser.clientThemeAngle === 'number') setCustomThemeAngle(currentUser.clientThemeAngle);
+  }, [currentUser?.clientThemeColor1, currentUser?.clientThemeColor2, currentUser?.clientThemeAngle]);
+
+  const activeClientTheme: ClientThemeId = (currentUser?.clientTheme as ClientThemeId) || (theme === 'onyx' ? 'onyx' : 'ash');
+
+  const handleSelectClientTheme = async (
+    nextTheme: ClientThemeId,
+    c1 = customThemeColor1,
+    c2 = customThemeColor2,
+    ang = customThemeAngle
+  ) => {
+    applyClientTheme(nextTheme, c1, c2, ang);
+    if (nextTheme === 'ash' || nextTheme === 'onyx') {
+      setAppearance({ theme: nextTheme });
+    }
+    setSavingTheme(true);
+    try {
+      const { user } = await api.updateProfile({
+        clientTheme: nextTheme,
+        clientThemeColor1: nextTheme === 'custom' ? c1 : null,
+        clientThemeColor2: nextTheme === 'custom' ? c2 : null,
+        clientThemeAngle: nextTheme === 'custom' ? ang : null
+      });
+      setCurrentUser(user);
+    } catch {
+      // ignore
+    } finally {
+      setSavingTheme(false);
+    }
+  };
 
   // Web Push notifications state
   const [pushSubscribed, setPushSubscribed] = useState(false);
@@ -1674,55 +1715,111 @@ export function UserSettingsModal() {
             <div className="animate-in fade-in slide-in-from-right-4 duration-300">
               <h2 className="text-xl font-bold text-white mb-6">Внешний вид</h2>
 
-              <p className="text-discord-gray-400 mb-3 font-bold uppercase text-xs">Тема приложения</p>
-              <div className="flex gap-4 mb-8 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setAppearance({ theme: 'ash' })}
-                  className={cn(
-                    'w-40 h-24 rounded-lg border-2 flex flex-col justify-between p-3 text-left cursor-pointer relative overflow-hidden transition-all bg-[#313338]',
-                    theme === 'ash' ? 'border-discord-blue shadow-[0_0_0_1px_var(--brand)]' : 'border-white/[0.08] hover:border-white/25'
-                  )}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-[#1e1f22] border border-white/10" />
-                    <span className="w-3 h-3 rounded-full bg-[#2b2d31] border border-white/10" />
-                    <span className="w-3 h-3 rounded-full bg-[#383a40] border border-white/10" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-semibold text-[#f2f3f5]">Тёмная (Ash)</div>
-                    <div className="text-[11px] text-[#949ba4]">Классика Discord</div>
-                  </div>
-                  {theme === 'ash' && (
-                    <div className="absolute top-2.5 right-2.5 w-5 h-5 bg-discord-blue rounded-full flex items-center justify-center">
-                      <Check className="w-3 h-3 text-white" />
-                    </div>
-                  )}
-                </button>
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-discord-gray-400 font-bold uppercase text-xs">
+                  Темы приложения (синхронизируются с аккаунтом на ПК и iPhone)
+                </p>
+                {savingTheme && <span className="text-[11px] text-emerald-400">Сохранение...</span>}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">
+                {CLIENT_THEME_PRESETS.map((preset) => {
+                  const selected = activeClientTheme === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectClientTheme(preset.id)}
+                      style={{
+                        background: preset.isGradient
+                          ? `linear-gradient(${preset.angle}deg, ${preset.color1} 0%, ${preset.color2} 100%)`
+                          : preset.color1
+                      }}
+                      className={cn(
+                        'h-20 rounded-xl border-2 flex flex-col justify-between p-3 text-left cursor-pointer relative overflow-hidden transition-all',
+                        selected ? 'border-discord-blue shadow-[0_0_0_1px_var(--brand)]' : 'border-white/[0.1] hover:border-white/30'
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-white/80 border border-black/20" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-white/40" />
+                        {preset.isGradient && (
+                          <span className="ml-auto px-1.5 py-0.2 rounded bg-black/35 text-[9px] font-bold uppercase text-white/90">
+                            Nitro
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-white drop-shadow">{preset.label}</div>
+                      {selected && (
+                        <div className="absolute top-2 right-2 w-5 h-5 bg-discord-blue rounded-full flex items-center justify-center shadow">
+                          <Check className="w-3 h-3 text-white" />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
 
-                <button
-                  type="button"
-                  onClick={() => setAppearance({ theme: 'onyx' })}
-                  className={cn(
-                    'w-40 h-24 rounded-lg border-2 flex flex-col justify-between p-3 text-left cursor-pointer relative overflow-hidden transition-all bg-[#1a1a1e]',
-                    theme === 'onyx' ? 'border-discord-blue shadow-[0_0_0_1px_var(--brand)]' : 'border-white/[0.08] hover:border-white/25'
-                  )}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-[#0c0c0e] border border-white/10" />
-                    <span className="w-3 h-3 rounded-full bg-[#121214] border border-white/10" />
-                    <span className="w-3 h-3 rounded-full bg-[#222328] border border-white/10" />
+              {/* Custom Gradient Builder */}
+              <div className="bg-[#1e1f22] border border-white/[0.06] rounded-xl p-4 mb-8">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div>
+                    <div className="text-sm font-bold text-white">Свой градиент</div>
+                    <div className="text-xs text-discord-gray-400">Выберите два HEX-цвета и угол наклона</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectClientTheme('custom', customThemeColor1, customThemeColor2, customThemeAngle)}
+                    className="px-3.5 py-1.5 rounded-lg bg-discord-blue hover:bg-discord-blue-hover text-xs font-semibold text-white cursor-pointer"
+                  >
+                    {activeClientTheme === 'custom' ? 'Обновить тему' : 'Применить'}
+                  </button>
+                </div>
+                <div
+                  className="h-10 rounded-lg border border-white/[0.1] mb-3"
+                  style={{
+                    background: `linear-gradient(${customThemeAngle}deg, ${customThemeColor1} 0%, ${customThemeColor2} 100%)`
+                  }}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Цвет 1</div>
+                    <HexColorInput
+                      value={customThemeColor1}
+                      onChange={(hex) => {
+                        setCustomThemeColor1(hex);
+                        applyClientTheme('custom', hex, customThemeColor2, customThemeAngle);
+                      }}
+                    />
                   </div>
                   <div>
-                    <div className="text-sm font-semibold text-[#f2f3f5]">Глубокая (Onyx)</div>
-                    <div className="text-[11px] text-[#8e929c]">Тёмный графит</div>
+                    <div className="text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Цвет 2</div>
+                    <HexColorInput
+                      value={customThemeColor2}
+                      onChange={(hex) => {
+                        setCustomThemeColor2(hex);
+                        applyClientTheme('custom', customThemeColor1, hex, customThemeAngle);
+                      }}
+                    />
                   </div>
-                  {theme === 'onyx' && (
-                    <div className="absolute top-2.5 right-2.5 w-5 h-5 bg-discord-blue rounded-full flex items-center justify-center">
-                      <Check className="w-3 h-3 text-white" />
+                  <div>
+                    <div className="flex justify-between text-[11px] font-bold uppercase text-discord-gray-400 mb-1">
+                      <span>Угол</span>
+                      <span className="text-white">{customThemeAngle}°</span>
                     </div>
-                  )}
-                </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      value={customThemeAngle}
+                      onChange={(e) => {
+                        const deg = Number(e.target.value);
+                        setCustomThemeAngle(deg);
+                        applyClientTheme('custom', customThemeColor1, customThemeColor2, deg);
+                      }}
+                      className="w-full accent-discord-blue cursor-pointer"
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="border-t border-discord-gray-700/50 pt-6 mb-8">

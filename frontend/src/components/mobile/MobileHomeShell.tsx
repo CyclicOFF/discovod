@@ -607,6 +607,16 @@ export function MobileHomeShell() {
                           <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
                         )}
                         <span className="truncate flex-1">{ch.name}</span>
+                        {ch.type === 'voice' && (ch.userLimit || 0) > 0 && (
+                          <span
+                            className={cn(
+                              'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/30 tabular-nums flex-shrink-0',
+                              vpList.length >= (ch.userLimit || 0) ? 'text-red-400' : 'text-discord-gray-300'
+                            )}
+                          >
+                            {vpList.length} / {ch.userLimit}
+                          </span>
+                        )}
                         {hasUnread && <span className="w-2 h-2 rounded-full bg-white flex-shrink-0" />}
                       </button>
 

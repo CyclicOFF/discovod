@@ -4,7 +4,23 @@ import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
-import { addBookmark, db, getUserBookmarkedIds, getUserBookmarks, getUserNote, removeBookmark, setUserNote } from '../db/index.js';
+import {
+  acceptFriendRequest,
+  addBookmark,
+  blockUser,
+  db,
+  getRelationship,
+  getRelationshipsForUser,
+  getUserBookmarkedIds,
+  getUserBookmarks,
+  getUserNote,
+  removeBookmark,
+  removeRelationship,
+  sendFriendRequest,
+  setUserNote,
+  unblockUser
+} from '../db/index.js';
+import { sendPushToUsers } from '../utils/push.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { UserRow, UserStatus } from '../types.js';
 import { toPublicUser } from '../utils/auth.js';
@@ -25,6 +41,18 @@ const ALLOWED_IMAGE_MIME: Record<string, string> = {
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const ALLOWED_STATUSES: UserStatus[] = ['online', 'idle', 'dnd', 'invisible'];
 const ALLOWED_NAME_EFFECTS = new Set(['solid', 'gradient', 'neon', 'toon', 'pop', 'gummy', 'prism']);
+const ALLOWED_CLIENT_THEMES = new Set([
+  'ash',
+  'onyx',
+  'midnight',
+  'twilight',
+  'sunset',
+  'cyberpunk',
+  'ocean',
+  'emerald',
+  'sakura',
+  'custom'
+]);
 
 function safeRemoveUploadedFile(url: string | null | undefined) {
   if (!url || !url.startsWith('/uploads/')) return;
@@ -117,7 +145,11 @@ export function createUsersRouter(gateway: GatewayController): Router {
       profileTagText,
       nameEffect,
       nameColorPrimary,
-      nameColorSecondary
+      nameColorSecondary,
+      clientTheme,
+      clientThemeColor1,
+      clientThemeColor2,
+      clientThemeAngle
     } = req.body ?? {};
 
     const updates: string[] = [];
@@ -286,6 +318,59 @@ export function createUsersRouter(gateway: GatewayController): Router {
       }
     }
 
+    if (clientTheme !== undefined) {
+      if (clientTheme === null || clientTheme === '') {
+        updates.push('client_theme = NULL');
+      } else if (typeof clientTheme === 'string' && ALLOWED_CLIENT_THEMES.has(clientTheme)) {
+        updates.push('client_theme = ?');
+        params.push(clientTheme);
+      } else {
+        res.status(400).json({ error: 'Неизвестная тема оформления' });
+        return;
+      }
+    }
+
+    if (clientThemeColor1 !== undefined) {
+      if (clientThemeColor1 === null || clientThemeColor1 === '') {
+        updates.push('client_theme_color1 = NULL');
+      } else {
+        const clean = typeof clientThemeColor1 === 'string' ? clientThemeColor1.trim() : '';
+        if (!HEX_COLOR_REGEX.test(clean)) {
+          res.status(400).json({ error: 'Первый цвет темы должен быть в формате #RRGGBB' });
+          return;
+        }
+        updates.push('client_theme_color1 = ?');
+        params.push(clean);
+      }
+    }
+
+    if (clientThemeColor2 !== undefined) {
+      if (clientThemeColor2 === null || clientThemeColor2 === '') {
+        updates.push('client_theme_color2 = NULL');
+      } else {
+        const clean = typeof clientThemeColor2 === 'string' ? clientThemeColor2.trim() : '';
+        if (!HEX_COLOR_REGEX.test(clean)) {
+          res.status(400).json({ error: 'Второй цвет темы должен быть в формате #RRGGBB' });
+          return;
+        }
+        updates.push('client_theme_color2 = ?');
+        params.push(clean);
+      }
+    }
+
+    if (clientThemeAngle !== undefined) {
+      if (clientThemeAngle === null) {
+        updates.push('client_theme_angle = NULL');
+      } else if (typeof clientThemeAngle === 'number' && Number.isFinite(clientThemeAngle)) {
+        const clamped = Math.max(0, Math.min(360, Math.round(clientThemeAngle)));
+        updates.push('client_theme_angle = ?');
+        params.push(clamped);
+      } else {
+        res.status(400).json({ error: 'Угол градиента должен быть числом от 0 до 360' });
+        return;
+      }
+    }
+
     if (updates.length > 0) {
       params.push(user.id);
       db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...params);
@@ -350,6 +435,135 @@ export function createUsersRouter(gateway: GatewayController): Router {
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as unknown as UserRow;
     gateway.broadcastUserUpdate(updated);
     res.json({ user: toPublicUser(updated) });
+  });
+
+  // User Relationships (Friends & Blocks)
+  router.get('/me/relationships', (req, res) => {
+    res.json({ relationships: getRelationshipsForUser(req.user!.id) });
+  });
+
+  router.post('/me/friends/request', (req, res) => {
+    const me = req.user!;
+    const rawUserId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+    const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim().replace(/^@/, '') : '';
+
+    let target: UserRow | undefined;
+    if (rawUserId) {
+      target = db.prepare('SELECT * FROM users WHERE id = ?').get(rawUserId) as unknown as UserRow | undefined;
+    } else if (rawUsername) {
+      target = db
+        .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)')
+        .get(rawUsername) as unknown as UserRow | undefined;
+    } else {
+      res.status(400).json({ error: 'Укажите никнейм пользователя' });
+      return;
+    }
+
+    if (!target) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+
+    const result = sendFriendRequest(me.id, target.id);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+
+    if (result.autoAccepted) {
+      gateway.broadcastRelationshipUpdate(me.id, target.id, {
+        userId: target.id,
+        status: 'friend',
+        createdAt: result.createdAt
+      });
+      gateway.broadcastRelationshipUpdate(target.id, me.id, {
+        userId: me.id,
+        status: 'friend',
+        createdAt: result.createdAt
+      });
+    } else {
+      gateway.broadcastRelationshipUpdate(me.id, target.id, {
+        userId: target.id,
+        status: 'pending_out',
+        createdAt: result.createdAt
+      });
+      gateway.broadcastRelationshipUpdate(target.id, me.id, {
+        userId: me.id,
+        status: 'pending_in',
+        createdAt: result.createdAt
+      });
+      void sendPushToUsers([target.id], {
+        title: 'Заявка в друзья',
+        body: `${me.display_name} хочет добавить вас в друзья`,
+        tag: `friend-${me.id}`
+      }).catch(() => {});
+    }
+
+    res.status(201).json({
+      ok: true,
+      autoAccepted: result.autoAccepted,
+      relationship: getRelationship(me.id, target.id)
+    });
+  });
+
+  router.post('/me/friends/:userId/accept', (req, res) => {
+    const me = req.user!;
+    const targetId = String(req.params.userId);
+    const result = acceptFriendRequest(me.id, targetId);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    gateway.broadcastRelationshipUpdate(me.id, targetId, {
+      userId: targetId,
+      status: 'friend',
+      createdAt: result.createdAt
+    });
+    gateway.broadcastRelationshipUpdate(targetId, me.id, {
+      userId: me.id,
+      status: 'friend',
+      createdAt: result.createdAt
+    });
+    res.json({ ok: true, relationship: getRelationship(me.id, targetId) });
+  });
+
+  router.delete('/me/friends/:userId', (req, res) => {
+    const me = req.user!;
+    const targetId = String(req.params.userId);
+    removeRelationship(me.id, targetId);
+    gateway.broadcastRelationshipUpdate(me.id, targetId, getRelationship(me.id, targetId));
+    gateway.broadcastRelationshipUpdate(targetId, me.id, getRelationship(targetId, me.id));
+    res.json({ ok: true });
+  });
+
+  router.post('/me/blocks/:userId', (req, res) => {
+    const me = req.user!;
+    const targetId = String(req.params.userId);
+    if (targetId === me.id) {
+      res.status(400).json({ error: 'Нельзя заблокировать самого себя' });
+      return;
+    }
+    const target = db.prepare('SELECT id FROM users WHERE id = ?').get(targetId);
+    if (!target) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    const createdAt = blockUser(me.id, targetId);
+    gateway.broadcastRelationshipUpdate(me.id, targetId, {
+      userId: targetId,
+      status: 'blocked',
+      createdAt
+    });
+    gateway.broadcastRelationshipUpdate(targetId, me.id, getRelationship(targetId, me.id));
+    res.json({ ok: true, relationship: getRelationship(me.id, targetId) });
+  });
+
+  router.delete('/me/blocks/:userId', (req, res) => {
+    const me = req.user!;
+    const targetId = String(req.params.userId);
+    unblockUser(me.id, targetId);
+    gateway.broadcastRelationshipUpdate(me.id, targetId, null);
+    res.json({ ok: true });
   });
 
   // User Bookmarks

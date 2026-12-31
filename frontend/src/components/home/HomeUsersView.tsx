@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  Ban,
+  Check,
   Copy,
   Gamepad2,
   MessageCircle,
@@ -9,6 +11,7 @@ import {
   PhoneCall,
   Search,
   User as UserIcon,
+  UserPlus,
   Users,
   Volume2,
   X
@@ -34,11 +37,15 @@ export function HomeUsersView() {
     setUserPopout,
     setProfileModalUserId,
     setMobileNavOpen,
-    setQuickSwitcherOpen
+    relationships,
+    setRelationship
   } = useAppStore();
 
-  const [filter, setFilter] = useState<'online' | 'all'>('online');
+  const [filter, setFilter] = useState<'online' | 'all' | 'pending' | 'blocked' | 'add'>('online');
   const [search, setSearch] = useState('');
+  const [addUsername, setAddUsername] = useState('');
+  const [addStatus, setAddStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [addBusy, setAddBusy] = useState(false);
   const [actionMenu, setActionMenu] = useState<{
     x: number;
     y: number;
@@ -72,13 +79,49 @@ export function HomeUsersView() {
   }
 
   const others = users.filter((u) => u.id !== currentUser?.id);
+  const pendingInCount = others.filter((u) => relationships[u.id]?.status === 'pending_in').length;
   const filtered = others
-    .filter((u) => (filter === 'online' ? u.status !== 'offline' && u.status !== 'invisible' : true))
+    .filter((u) => {
+      const rel = relationships[u.id]?.status;
+      if (filter === 'online') return rel === 'friend' && u.status !== 'offline' && u.status !== 'invisible';
+      if (filter === 'all') return rel === 'friend';
+      if (filter === 'pending') return rel === 'pending_in' || rel === 'pending_out';
+      if (filter === 'blocked') return rel === 'blocked';
+      return false;
+    })
     .filter((u) => {
       const q = search.trim().toLowerCase();
       if (!q) return true;
       return u.displayName.toLowerCase().includes(q) || u.username.toLowerCase().includes(q);
     });
+
+  const handleSendFriendRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = addUsername.trim().replace(/^@/, '');
+    if (!clean) return;
+    setAddBusy(true);
+    setAddStatus(null);
+    try {
+      const res = await api.sendFriendRequest({ username: clean });
+      if (res.relationship) {
+        setRelationship(res.relationship.userId, res.relationship);
+      }
+      setAddUsername('');
+      setAddStatus({
+        type: 'ok',
+        text: res.autoAccepted
+          ? `Вы и @${clean} теперь друзья!`
+          : `Запрос в друзья отправлен пользователю @${clean}.`
+      });
+    } catch (err) {
+      setAddStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Не удалось отправить запрос.'
+      });
+    } finally {
+      setAddBusy(false);
+    }
+  };
 
   // Build active server voice room cards for the "Активные контакты" panel
   const activeVoiceCards: Array<{
@@ -180,40 +223,51 @@ export function HomeUsersView() {
 
         <div className="hidden sm:flex items-center gap-2 font-bold text-white pr-3 border-r border-white/[0.08] flex-shrink-0">
           <Users className="w-5 h-5 text-discord-gray-400" />
-          <span>Пользователи</span>
+          <span>Друзья</span>
         </div>
 
         <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1 overflow-x-auto scrollbar-none">
+          {(
+            [
+              { id: 'online', label: 'В сети' },
+              { id: 'all', label: 'Все' },
+              { id: 'pending', label: 'Ожидание', badge: pendingInCount },
+              { id: 'blocked', label: 'Заблокированные' }
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setFilter(t.id)}
+              className={cn(
+                'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0 flex items-center gap-1.5',
+                filter === t.id
+                  ? 'bg-[var(--bg-modifier-selected)] text-white'
+                  : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
+              )}
+            >
+              <span>{t.label}</span>
+              {'badge' in t && t.badge > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center">
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          ))}
           <button
             type="button"
-            onClick={() => setFilter('online')}
+            onClick={() => {
+              setFilter('add');
+              setAddStatus(null);
+            }}
             className={cn(
-              'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0',
-              filter === 'online'
-                ? 'bg-[var(--bg-modifier-selected)] text-white'
-                : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
+              'ml-auto md:ml-1 px-3 py-1 rounded text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap flex-shrink-0',
+              filter === 'add'
+                ? 'bg-emerald-600/25 text-emerald-400 border border-emerald-500/40'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
             )}
           >
-            В сети
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('all')}
-            className={cn(
-              'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0',
-              filter === 'all'
-                ? 'bg-[var(--bg-modifier-selected)] text-white'
-                : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
-            )}
-          >
-            Все
-          </button>
-          <button
-            type="button"
-            onClick={() => setQuickSwitcherOpen(true)}
-            className="ml-auto md:ml-1 px-3 py-1 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0"
-          >
-            Начать беседу
+            Добавить в друзья
           </button>
         </div>
       </div>
@@ -245,13 +299,112 @@ export function HomeUsersView() {
             )}
           </div>
 
+          {filter === 'add' ? (
+            <div className="max-w-lg py-2">
+              <h2 className="text-lg font-bold text-white mb-1">Добавить в друзья</h2>
+              <p className="text-sm text-discord-gray-400 mb-4">
+                Вы можете добавить друга по его имени пользователя (@username).
+              </p>
+              <form
+                onSubmit={handleSendFriendRequest}
+                className="flex items-center gap-2 p-1.5 pl-3.5 rounded-xl bg-[#1e1f22] border border-white/[0.08] focus-within:border-discord-blue"
+              >
+                <input
+                  type="text"
+                  value={addUsername}
+                  onChange={(e) => setAddUsername(e.target.value)}
+                  placeholder="Введите имя пользователя..."
+                  className="flex-1 bg-transparent text-[16px] md:text-sm text-white placeholder-discord-gray-400 outline-none min-w-0"
+                />
+                <button
+                  type="submit"
+                  disabled={addBusy || !addUsername.trim()}
+                  className="px-4 py-2 rounded-lg bg-discord-blue hover:bg-discord-blue-hover disabled:opacity-50 text-xs font-semibold text-white cursor-pointer flex-shrink-0"
+                >
+                  {addBusy ? '...' : 'Отправить запрос'}
+                </button>
+              </form>
+              {addStatus && (
+                <div
+                  className={cn(
+                    'mt-3 px-3 py-2 rounded-lg text-sm border',
+                    addStatus.type === 'ok'
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-red-500/15 border-red-500/40 text-red-300'
+                  )}
+                >
+                  {addStatus.text}
+                </div>
+              )}
+
+              <div className="mt-8">
+                <div className="text-xs font-bold uppercase text-discord-gray-400 mb-3">
+                  Все пользователи в Дисководе
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {others.slice(0, 20).map((u) => {
+                    const rel = relationships[u.id]?.status;
+                    return (
+                      <div
+                        key={u.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-[#232428]/70 border border-white/[0.05]"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-white truncate">{u.displayName}</div>
+                          <div className="text-xs text-discord-gray-400 truncate">@{u.username}</div>
+                        </div>
+                        {rel === 'friend' ? (
+                          <span className="text-xs text-emerald-400 font-medium">В друзьях</span>
+                        ) : rel === 'pending_out' ? (
+                          <span className="text-xs text-discord-gray-400">Запрос отправлен</span>
+                        ) : rel === 'pending_in' ? (
+                          <button
+                            type="button"
+                            onClick={() => api.acceptFriendRequest(u.id).then((r) => r.relationship && setRelationship(u.id, r.relationship)).catch(() => {})}
+                            className="px-2.5 py-1 rounded bg-emerald-600 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Принять
+                          </button>
+                        ) : rel === 'blocked' ? (
+                          <span className="text-xs text-red-400">Заблокирован</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => api.sendFriendRequest({ userId: u.id }).then((r) => r.relationship && setRelationship(u.id, r.relationship)).catch(() => {})}
+                            className="px-2.5 py-1 rounded bg-discord-blue text-xs font-semibold text-white flex items-center gap-1 cursor-pointer"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Добавить
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+          <>
           <div className="text-xs font-bold uppercase text-discord-gray-400 mb-3 tracking-wide">
-            {filter === 'online' ? 'В сети' : 'Все пользователи'} — {filtered.length}
+            {filter === 'online'
+              ? 'В сети'
+              : filter === 'all'
+                ? 'Все друзья'
+                : filter === 'pending'
+                  ? 'Ожидающие запросы'
+                  : 'Заблокированные'}{' '}
+            — {filtered.length}
           </div>
 
           {filtered.length === 0 ? (
             <div className="text-sm text-discord-gray-400 py-12 text-center">
-              Пользователи не найдены.
+              {filter === 'online'
+                ? 'Сейчас никого из друзей нет в сети.'
+                : filter === 'all'
+                  ? 'Список друзей пуст — нажмите «Добавить в друзья».'
+                  : filter === 'pending'
+                    ? 'Нет входящих или исходящих заявок.'
+                    : 'Нет заблокированных пользователей.'}
             </div>
           ) : (
             <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
@@ -331,33 +484,78 @@ export function HomeUsersView() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleMessageUser(user);
-                        }}
-                        title="Сообщение"
-                        className="w-9 h-9 rounded-full bg-[var(--bg-secondary)] group-hover:bg-[var(--bg-tertiary)] text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          const row = e.currentTarget.closest('.group')?.getBoundingClientRect();
-                          openActionMenu(e, user, row);
-                        }}
-                        title="Ещё"
-                        className="w-9 h-9 rounded-full bg-[var(--bg-secondary)] group-hover:bg-[var(--bg-tertiary)] text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-                      >
-                        <MoreVertical className="w-4 h-4" />
-                      </button>
+                      {filter === 'pending' ? (
+                        <>
+                          {relationships[user.id]?.status === 'pending_in' && (
+                            <button
+                              type="button"
+                              title="Принять заявку"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                api.acceptFriendRequest(user.id).then((r) => r.relationship && setRelationship(user.id, r.relationship)).catch(() => {});
+                              }}
+                              className="w-9 h-9 rounded-full bg-[#1e1f22] hover:bg-emerald-600 text-emerald-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title={relationships[user.id]?.status === 'pending_in' ? 'Отклонить' : 'Отменить'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              api.removeRelationship(user.id).then(() => setRelationship(user.id, null)).catch(() => {});
+                            }}
+                            className="w-9 h-9 rounded-full bg-[#1e1f22] hover:bg-red-600 text-red-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </>
+                      ) : filter === 'blocked' ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            api.unblockUser(user.id).then(() => setRelationship(user.id, null)).catch(() => {});
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#1e1f22] hover:bg-white/10 text-xs font-semibold text-gray-200 cursor-pointer flex items-center gap-1"
+                        >
+                          <Ban className="w-3.5 h-3.5 text-red-400" />
+                          Разблокировать
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleMessageUser(user);
+                            }}
+                            title="Сообщение"
+                            className="w-9 h-9 rounded-full bg-[var(--bg-secondary)] group-hover:bg-[var(--bg-tertiary)] text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              const row = e.currentTarget.closest('.group')?.getBoundingClientRect();
+                              openActionMenu(e, user, row);
+                            }}
+                            title="Ещё"
+                            className="w-9 h-9 rounded-full bg-[var(--bg-secondary)] group-hover:bg-[var(--bg-tertiary)] text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
+          )}
+          </>
           )}
         </div>
 
@@ -611,6 +809,47 @@ export function HomeUsersView() {
               Позвонить
             </button>
             <div className="my-0.5 border-b border-[var(--border-subtle)]" />
+            {relationships[actionMenu.user.id]?.status === 'friend' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const uid = actionMenu.user.id;
+                  api.removeRelationship(uid).then(() => setRelationship(uid, null)).catch(() => {});
+                  setActionMenu(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                Удалить из друзей
+              </button>
+            )}
+            {relationships[actionMenu.user.id]?.status === 'blocked' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const uid = actionMenu.user.id;
+                  api.unblockUser(uid).then(() => setRelationship(uid, null)).catch(() => {});
+                  setActionMenu(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-emerald-400 hover:bg-emerald-500/20 text-left cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                Разблокировать
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const uid = actionMenu.user.id;
+                  api.blockUser(uid).then((r) => setRelationship(uid, r.relationship)).catch(() => {});
+                  setActionMenu(null);
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded text-red-400 hover:bg-red-500/20 text-left cursor-pointer"
+              >
+                <Ban className="w-4 h-4" />
+                Заблокировать
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

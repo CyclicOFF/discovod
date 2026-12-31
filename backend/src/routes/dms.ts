@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { db, findDirectDm, getDmChannel, getDmsForUser } from '../db/index.js';
+import { db, findDirectDm, getDmChannel, getDmsForUser, isBlockedEitherWay } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { GatewayController } from '../ws/gateway.js';
 
@@ -25,6 +25,10 @@ export function createDmsRouter(gateway: GatewayController): Router {
     const targetUser = db.prepare('SELECT id FROM users WHERE id = ?').get(targetUserId);
     if (!targetUser) {
       res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    if (isBlockedEitherWay(userId, targetUserId)) {
+      res.status(403).json({ error: 'Невозможно открыть личный чат из-за блокировки' });
       return;
     }
 

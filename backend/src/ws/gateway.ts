@@ -13,6 +13,7 @@ import {
   getUserBookmarkedIds,
   getUserFavoriteGifs,
   getUserReadStates,
+  isBlockedEitherWay,
   isMemberTimedOut,
   markChannelRead,
   removeMessage,
@@ -31,6 +32,7 @@ import type {
   MessageAttachment,
   MessageForwardedFrom,
   MessagePoll,
+  RelationshipRecord,
   ServerEvent,
   UserActivity,
   UserRow,
@@ -66,6 +68,7 @@ export interface GatewayController {
   broadcastMessageCreate: (channelId: string, message: Message) => void;
   disconnectSessions: (userId: string, sessionIds: string[]) => void;
   kickFromServerVoice: (serverId: string, userId: string) => void;
+  broadcastRelationshipUpdate: (recipientUserId: string, otherUserId: string, relationship: RelationshipRecord | null) => void;
 }
 
 export function attachWebSocketGateway(server: http.Server): GatewayController {
@@ -416,6 +419,15 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
             return;
           }
+          if (!chRow) {
+            const dmCheck = getDmChannel(channelId);
+            if (dmCheck && dmCheck.type === 'direct') {
+              const otherId = dmCheck.memberIds.find((id) => id !== client.userId);
+              if (otherId && isBlockedEitherWay(client.userId, otherId)) {
+                return;
+              }
+            }
+          }
         }
         const cleanContent = typeof content === 'string' ? content.trim() : '';
         const cleanAttachments: MessageAttachment[] = Array.isArray(attachments)
@@ -718,11 +730,21 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       case 'REACTION_TOGGLE': {
         const { channelId, messageId, emoji } = action.payload ?? {};
         if (!channelId || !messageId || typeof emoji !== 'string' || !emoji.trim()) return;
-        const chRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
-          | { server_id: string }
+        const chRow = db.prepare('SELECT server_id, user_limit FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string; user_limit: number | null }
           | undefined;
         if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
           return;
+        }
+        if (chRow && chRow.user_limit && chRow.user_limit > 0) {
+          const existingMap = voiceByChannel.get(channelId);
+          const alreadyIn = Boolean(existingMap?.has(client.userId));
+          const isManager =
+            hasPermission(chRow.server_id, client.userId, 'MANAGE_CHANNELS') ||
+            hasPermission(chRow.server_id, client.userId, 'ADMINISTRATOR');
+          if (!alreadyIn && !isManager && existingMap && existingMap.size >= chRow.user_limit) {
+            return;
+          }
         }
 
         const existing = getMessageById(messageId);
@@ -806,11 +828,21 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       case 'VOICE_JOIN': {
         const channelId = action.payload?.channelId;
         if (!channelId || typeof channelId !== 'string') return;
-        const chRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
-          | { server_id: string }
+        const chRow = db.prepare('SELECT server_id, user_limit FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string; user_limit: number | null }
           | undefined;
         if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
           return;
+        }
+        if (chRow && chRow.user_limit && chRow.user_limit > 0) {
+          const existingMap = voiceByChannel.get(channelId);
+          const alreadyIn = Boolean(existingMap?.has(client.userId));
+          const isManager =
+            hasPermission(chRow.server_id, client.userId, 'MANAGE_CHANNELS') ||
+            hasPermission(chRow.server_id, client.userId, 'ADMINISTRATOR');
+          if (!alreadyIn && !isManager && existingMap && existingMap.size >= chRow.user_limit) {
+            return;
+          }
         }
         removeFromVoice(client.userId);
         let chMap = voiceByChannel.get(channelId);
@@ -892,6 +924,10 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         if (!dmId || typeof dmId !== 'string') return;
         const dm = getDmChannel(dmId);
         if (!dm || !dm.memberIds.includes(client.userId)) return;
+        if (dm.type === 'direct') {
+          const otherId = dm.memberIds.find((id) => id !== client.userId);
+          if (otherId && isBlockedEitherWay(client.userId, otherId)) return;
+        }
 
         const targets = new Set(dm.memberIds.filter((id) => id !== client.userId));
         if (targets.size === 0) return;
@@ -977,6 +1013,10 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         if (!dmId || typeof dmId !== 'string') return;
         const dm = getDmChannel(dmId);
         if (!dm || !dm.memberIds.includes(client.userId)) return;
+        if (dm.type === 'direct') {
+          const otherId = dm.memberIds.find((id) => id !== client.userId);
+          if (otherId && isBlockedEitherWay(client.userId, otherId)) return;
+        }
 
         const targets = new Set(dm.memberIds.filter((id) => id !== client.userId));
         if (targets.size === 0) return;
@@ -1094,6 +1134,20 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     clearInterval(pingInterval);
   });
 
+  function broadcastRelationshipUpdate(
+    recipientUserId: string,
+    otherUserId: string,
+    relationship: RelationshipRecord | null
+  ) {
+    broadcastToUsers(
+      {
+        type: 'RELATIONSHIP_UPDATE',
+        payload: { userId: otherUserId, relationship }
+      },
+      new Set([recipientUserId])
+    );
+  }
+
   return {
     wss,
     isUserConnected,
@@ -1106,6 +1160,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     broadcastDmDelete,
     broadcastMessageCreate,
     disconnectSessions,
-    kickFromServerVoice
+    kickFromServerVoice,
+    broadcastRelationshipUpdate
   };
 }

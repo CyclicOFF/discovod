@@ -92,6 +92,18 @@ if (!userColSet.has('name_color_secondary')) {
 if (!userColSet.has('custom_status_expires_at')) {
   db.exec('ALTER TABLE users ADD COLUMN custom_status_expires_at INTEGER;');
 }
+if (!userColSet.has('client_theme')) {
+  db.exec('ALTER TABLE users ADD COLUMN client_theme TEXT;');
+}
+if (!userColSet.has('client_theme_color1')) {
+  db.exec('ALTER TABLE users ADD COLUMN client_theme_color1 TEXT;');
+}
+if (!userColSet.has('client_theme_color2')) {
+  db.exec('ALTER TABLE users ADD COLUMN client_theme_color2 TEXT;');
+}
+if (!userColSet.has('client_theme_angle')) {
+  db.exec('ALTER TABLE users ADD COLUMN client_theme_angle INTEGER;');
+}
 
 // Active user sessions table
 db.exec(`
@@ -220,6 +232,17 @@ db.exec(`
     created_at INTEGER NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS friendships (
+    user_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, target_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_friendships_user ON friendships(user_id);
 `);
 
 // Migrate existing channels table for Stage 10 (topic, privacy, allowed roles)
@@ -236,6 +259,9 @@ if (!chColSet.has('allowed_role_ids')) {
 }
 if (!chColSet.has('slowmode_seconds')) {
   db.exec('ALTER TABLE channels ADD COLUMN slowmode_seconds INTEGER NOT NULL DEFAULT 0;');
+}
+if (!chColSet.has('user_limit')) {
+  db.exec('ALTER TABLE channels ADD COLUMN user_limit INTEGER NOT NULL DEFAULT 0;');
 }
 
 const srvColumns = db.prepare('PRAGMA table_info(servers)').all() as Array<{ name: string }>;
@@ -516,6 +542,7 @@ export function getServerFull(serverId: string): ServerFull | null {
       is_private: number | null;
       allowed_role_ids: string | null;
       slowmode_seconds: number | null;
+      user_limit: number | null;
       created_at: number;
     }>
   ).map<ServerChannel>((ch) => ({
@@ -529,6 +556,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     isPrivate: Boolean(ch.is_private),
     allowedRoleIds: safeParseJsonArray<string>(ch.allowed_role_ids),
     slowmodeSeconds: Number(ch.slowmode_seconds || 0),
+    userLimit: Number(ch.user_limit || 0),
     createdAt: Number(ch.created_at)
   }));
 
@@ -1538,4 +1566,120 @@ export function getPushSubscriptionsForUsers(userIds: string[]): StoredPushSubsc
     userAgent: r.user_agent,
     createdAt: Number(r.created_at)
   }));
+}
+
+// Friendships & Blocks
+export type DbRelationshipStatus = 'friend' | 'pending_in' | 'pending_out' | 'blocked';
+
+export function getRelationshipsForUser(
+  userId: string
+): Array<{ userId: string; status: DbRelationshipStatus; createdAt: number }> {
+  const rows = db
+    .prepare('SELECT target_id, status, created_at FROM friendships WHERE user_id = ? ORDER BY created_at DESC')
+    .all(userId) as Array<{ target_id: string; status: DbRelationshipStatus; created_at: number }>;
+  return rows.map((r) => ({
+    userId: r.target_id,
+    status: r.status,
+    createdAt: Number(r.created_at)
+  }));
+}
+
+export function getRelationship(
+  userId: string,
+  targetId: string
+): { userId: string; status: DbRelationshipStatus; createdAt: number } | null {
+  const row = db
+    .prepare('SELECT target_id, status, created_at FROM friendships WHERE user_id = ? AND target_id = ?')
+    .get(userId, targetId) as { target_id: string; status: DbRelationshipStatus; created_at: number } | undefined;
+  if (!row) return null;
+  return { userId: row.target_id, status: row.status, createdAt: Number(row.created_at) };
+}
+
+export function isBlockedEitherWay(userA: string, userB: string): boolean {
+  const row = db
+    .prepare(
+      `SELECT 1 FROM friendships
+       WHERE ((user_id = ? AND target_id = ?) OR (user_id = ? AND target_id = ?))
+         AND status = 'blocked'
+       LIMIT 1`
+    )
+    .get(userA, userB, userB, userA);
+  return Boolean(row);
+}
+
+export function sendFriendRequest(
+  fromId: string,
+  toId: string
+): { ok: true; autoAccepted: boolean; createdAt: number } | { ok: false; error: string } {
+  if (fromId === toId) return { ok: false, error: 'Нельзя добавить в друзья самого себя' };
+  if (isBlockedEitherWay(fromId, toId)) return { ok: false, error: 'Невозможно отправить заявку заблокированному пользователю' };
+  const existing = getRelationship(fromId, toId);
+  const now = Date.now();
+  if (existing) {
+    if (existing.status === 'friend') return { ok: false, error: 'Вы уже друзья' };
+    if (existing.status === 'pending_out') return { ok: false, error: 'Заявка уже отправлена' };
+    if (existing.status === 'pending_in') {
+      db.prepare("UPDATE friendships SET status = 'friend', created_at = ? WHERE user_id = ? AND target_id = ?").run(
+        now,
+        fromId,
+        toId
+      );
+      db.prepare("UPDATE friendships SET status = 'friend', created_at = ? WHERE user_id = ? AND target_id = ?").run(
+        now,
+        toId,
+        fromId
+      );
+      return { ok: true, autoAccepted: true, createdAt: now };
+    }
+  }
+  db.prepare(
+    'INSERT OR REPLACE INTO friendships (user_id, target_id, status, created_at) VALUES (?, ?, ?, ?)'
+  ).run(fromId, toId, 'pending_out', now);
+  db.prepare(
+    'INSERT OR REPLACE INTO friendships (user_id, target_id, status, created_at) VALUES (?, ?, ?, ?)'
+  ).run(toId, fromId, 'pending_in', now);
+  return { ok: true, autoAccepted: false, createdAt: now };
+}
+
+export function acceptFriendRequest(userId: string, fromId: string): { ok: true; createdAt: number } | { ok: false; error: string } {
+  const rel = getRelationship(userId, fromId);
+  if (!rel || rel.status !== 'pending_in') {
+    return { ok: false, error: 'Входящая заявка в друзья не найдена' };
+  }
+  const now = Date.now();
+  db.prepare("UPDATE friendships SET status = 'friend', created_at = ? WHERE user_id = ? AND target_id = ?").run(
+    now,
+    userId,
+    fromId
+  );
+  db.prepare("UPDATE friendships SET status = 'friend', created_at = ? WHERE user_id = ? AND target_id = ?").run(
+    now,
+    fromId,
+    userId
+  );
+  return { ok: true, createdAt: now };
+}
+
+export function removeRelationship(userId: string, targetId: string): void {
+  const myRel = getRelationship(userId, targetId);
+  if (myRel?.status === 'blocked') {
+    db.prepare('DELETE FROM friendships WHERE user_id = ? AND target_id = ?').run(userId, targetId);
+    return;
+  }
+  db.prepare(
+    "DELETE FROM friendships WHERE (user_id = ? AND target_id = ?) OR (user_id = ? AND target_id = ? AND status != 'blocked')"
+  ).run(userId, targetId, targetId, userId);
+}
+
+export function blockUser(userId: string, targetId: string): number {
+  const now = Date.now();
+  db.prepare("DELETE FROM friendships WHERE user_id = ? AND target_id = ? AND status != 'blocked'").run(targetId, userId);
+  db.prepare(
+    'INSERT OR REPLACE INTO friendships (user_id, target_id, status, created_at) VALUES (?, ?, ?, ?)'
+  ).run(userId, targetId, 'blocked', now);
+  return now;
+}
+
+export function unblockUser(userId: string, targetId: string): void {
+  db.prepare("DELETE FROM friendships WHERE user_id = ? AND target_id = ? AND status = 'blocked'").run(userId, targetId);
 }

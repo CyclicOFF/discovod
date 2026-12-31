@@ -1,5 +1,23 @@
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
 export type NameEffect = 'solid' | 'gradient' | 'neon' | 'toon' | 'pop' | 'gummy' | 'prism';
+export type ClientTheme =
+  | 'ash'
+  | 'onyx'
+  | 'midnight'
+  | 'twilight'
+  | 'sunset'
+  | 'cyberpunk'
+  | 'ocean'
+  | 'emerald'
+  | 'sakura'
+  | 'custom';
+export type RelationshipStatus = 'friend' | 'pending_in' | 'pending_out' | 'blocked';
+
+export interface RelationshipRecord {
+  userId: string;
+  status: RelationshipStatus;
+  createdAt: number;
+}
 
 export type Permission =
   | 'ADMINISTRATOR'
@@ -37,6 +55,10 @@ export interface UserRow {
   name_color_primary?: string | null;
   name_color_secondary?: string | null;
   custom_status_expires_at?: number | null;
+  client_theme?: ClientTheme | null;
+  client_theme_color1?: string | null;
+  client_theme_color2?: string | null;
+  client_theme_angle?: number | null;
 }
 
 export interface UserPublic {
@@ -64,6 +86,10 @@ export interface UserPublic {
   nameColorPrimary?: string | null;
   nameColorSecondary?: string | null;
   customStatusExpiresAt?: number | null;
+  clientTheme?: ClientTheme | null;
+  clientThemeColor1?: string | null;
+  clientThemeColor2?: string | null;
+  clientThemeAngle?: number | null;
 }
 
 export interface UserSessionRow {
@@ -128,6 +154,7 @@ export interface ServerChannel {
   isPrivate?: boolean;
   allowedRoleIds?: string[];
   slowmodeSeconds?: number;
+  userLimit?: number;
   createdAt: number;
 }
 
@@ -655,5 +682,12 @@ export type ServerEvent =
       payload: {
         channelId: string;
         retryAfterSec: number;
+      };
+    }
+  | {
+      type: 'RELATIONSHIP_UPDATE';
+      payload: {
+        userId: string;
+        relationship: RelationshipRecord | null;
       };
     };

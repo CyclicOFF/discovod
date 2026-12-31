@@ -78,6 +78,13 @@ export type ServerEvent =
         channelId: string;
         retryAfterSec: number;
       };
+    }
+  | {
+      type: 'RELATIONSHIP_UPDATE';
+      payload: {
+        userId: string;
+        relationship: { userId: string; status: 'friend' | 'pending_in' | 'pending_out' | 'blocked'; createdAt: number } | null;
+      };
     };
 
 type VoiceSyncHandler = (voiceStates: Record<string, VoiceParticipant[]>) => void;
@@ -379,6 +386,10 @@ class SocketClient {
 
       case 'SLOWMODE_REJECT':
         store.rejectSlowmode(event.payload.channelId, event.payload.retryAfterSec);
+        break;
+
+      case 'RELATIONSHIP_UPDATE':
+        store.setRelationship(event.payload.userId, event.payload.relationship);
         break;
 
       default:

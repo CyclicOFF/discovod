@@ -1,6 +1,6 @@
 [package]
 name = "discovod-desktop"
-version = "1.4.2"
+version = "1.6.0"
 description = "Дисковод — десктопный клиент на Tauri v2 (Rust)"
 authors = ["CyclicOFF"]
 edition = "2021"

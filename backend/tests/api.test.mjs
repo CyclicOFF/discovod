@@ -1351,4 +1351,87 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const unsubBody = await unsubRes.json();
     assert.equal(unsubBody.removed, true);
   });
+
+  test('v1.6.0: client theme sync, friends lifecycle, block protection, and voice userLimit', async () => {
+    // 1. Client theme sync
+    const themeRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        clientTheme: 'twilight',
+        clientThemeColor1: '#2e1065',
+        clientThemeColor2: '#9d174d',
+        clientThemeAngle: 145
+      })
+    });
+    assert.equal(themeRes.status, 200);
+    const themeBody = await themeRes.json();
+    assert.equal(themeBody.user.clientTheme, 'twilight');
+    assert.equal(themeBody.user.clientThemeColor1, '#2e1065');
+    assert.equal(themeBody.user.clientThemeColor2, '#9d174d');
+    assert.equal(themeBody.user.clientThemeAngle, 145);
+
+    // 2. Friends lifecycle: request -> accept -> remove
+    const reqRes = await fetch(`${baseUrl}/api/users/me/friends/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ userId: secondUser.id })
+    });
+    assert.equal(reqRes.status, 201);
+
+    const rel2Res = await fetch(`${baseUrl}/api/users/me/relationships`, {
+      headers: { Authorization: `Bearer ${secondToken}` }
+    });
+    const rel2Body = await rel2Res.json();
+    assert.ok(rel2Body.relationships.some((r) => r.userId === adminUser.id && r.status === 'pending_in'));
+
+    const accRes = await fetch(`${baseUrl}/api/users/me/friends/${adminUser.id}/accept`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secondToken}` }
+    });
+    assert.equal(accRes.status, 200);
+
+    const rel1Res = await fetch(`${baseUrl}/api/users/me/relationships`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const rel1Body = await rel1Res.json();
+    assert.ok(rel1Body.relationships.some((r) => r.userId === secondUser.id && r.status === 'friend'));
+
+    const delFriendRes = await fetch(`${baseUrl}/api/users/me/friends/${secondUser.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(delFriendRes.status, 200);
+
+    // 3. Block prevents opening direct DM
+    const blockRes = await fetch(`${baseUrl}/api/users/me/blocks/${secondUser.id}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(blockRes.status, 200);
+
+    const blockedDmRes = await fetch(`${baseUrl}/api/dms/direct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secondToken}` },
+      body: JSON.stringify({ targetUserId: adminUser.id })
+    });
+    assert.equal(blockedDmRes.status, 403);
+
+    const unblockRes = await fetch(`${baseUrl}/api/users/me/blocks/${secondUser.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(unblockRes.status, 200);
+
+    // 4. Voice channel userLimit persists
+    const vchRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'Limited Voice', type: 'voice', userLimit: 3 })
+    });
+    assert.equal(vchRes.status, 201);
+    const vchBody = await vchRes.json();
+    const createdVch = vchBody.server.channels.find((c) => c.id === vchBody.channelId);
+    assert.equal(createdVch.userLimit, 3);
+  });
 });

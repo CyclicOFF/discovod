@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Check, Gamepad2, MessageSquare, Pencil, Server, X } from 'lucide-react';
+import { Ban, Calendar, Check, Gamepad2, MessageSquare, Pencil, Server, UserMinus, UserPlus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
@@ -22,7 +22,9 @@ export function UserProfileModal() {
     upsertDm,
     setActiveDm,
     openSettingsTab,
-    userActivities
+    userActivities,
+    relationships,
+    setRelationship
   } = useAppStore();
 
   const [tab, setTab] = useState<'about' | 'servers'>('about');
@@ -158,7 +160,7 @@ export function UserProfileModal() {
         </div>
 
         {/* Action button row */}
-        <div className="px-6 pt-3 pb-2 flex justify-end flex-shrink-0">
+        <div className="px-6 pt-3 pb-2 flex justify-end items-center gap-2 flex-wrap flex-shrink-0">
           {isSelf ? (
             <button
               type="button"
@@ -175,17 +177,83 @@ export function UserProfileModal() {
               <Pencil className="w-4 h-4" />
               Редактировать профиль
             </button>
-          ) : (
-            <button
-              type="button"
-              disabled={openingDm}
-              onClick={handleOpenDm}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium cursor-pointer transition-colors"
-            >
-              <MessageSquare className="w-4 h-4" />
-              Написать сообщение
-            </button>
-          )}
+          ) : (() => {
+            const rel = relationships[user.id]?.status;
+            return (
+              <>
+                {rel === 'friend' ? (
+                  <button
+                    type="button"
+                    onClick={() => api.removeRelationship(user.id).then(() => setRelationship(user.id, null)).catch(() => {})}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#2b2d31] hover:bg-red-500/20 text-gray-200 hover:text-red-300 text-sm font-medium cursor-pointer transition-colors"
+                    title="Удалить из друзей"
+                  >
+                    <UserMinus className="w-4 h-4" />
+                    Удалить из друзей
+                  </button>
+                ) : rel === 'pending_in' ? (
+                  <button
+                    type="button"
+                    onClick={() => api.acceptFriendRequest(user.id).then((r) => r.relationship && setRelationship(user.id, r.relationship)).catch(() => {})}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium cursor-pointer transition-colors"
+                  >
+                    <Check className="w-4 h-4" />
+                    Принять заявку
+                  </button>
+                ) : rel === 'pending_out' ? (
+                  <button
+                    type="button"
+                    onClick={() => api.removeRelationship(user.id).then(() => setRelationship(user.id, null)).catch(() => {})}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#2b2d31] hover:bg-white/10 text-gray-300 text-sm font-medium cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                    Запрос отправлен
+                  </button>
+                ) : rel !== 'blocked' ? (
+                  <button
+                    type="button"
+                    onClick={() => api.sendFriendRequest({ userId: user.id }).then((r) => r.relationship && setRelationship(user.id, r.relationship)).catch(() => {})}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer transition-colors"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Добавить в друзья
+                  </button>
+                ) : null}
+
+                {rel === 'blocked' ? (
+                  <button
+                    type="button"
+                    onClick={() => api.unblockUser(user.id).then(() => setRelationship(user.id, null)).catch(() => {})}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#2b2d31] hover:bg-emerald-500/20 text-emerald-300 text-sm font-medium cursor-pointer transition-colors"
+                  >
+                    <Check className="w-4 h-4" />
+                    Разблокировать
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => api.blockUser(user.id).then((r) => setRelationship(user.id, r.relationship)).catch(() => {})}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#2b2d31] hover:bg-red-500/20 text-gray-300 hover:text-red-300 text-sm font-medium cursor-pointer transition-colors"
+                    title="Заблокировать пользователя"
+                  >
+                    <Ban className="w-4 h-4" />
+                  </button>
+                )}
+
+                {rel !== 'blocked' && (
+                  <button
+                    type="button"
+                    disabled={openingDm}
+                    onClick={handleOpenDm}
+                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium cursor-pointer transition-colors"
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    Написать сообщение
+                  </button>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* Identity */}

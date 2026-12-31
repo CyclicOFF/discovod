@@ -99,6 +99,7 @@ export function ChannelsSidebar() {
   const [createChannelModal, setCreateChannelModal] = useState<{ categoryId: string | null } | null>(null);
   const [newChannelName, setNewChannelName] = useState('');
   const [newChannelType, setNewChannelType] = useState<'text' | 'voice'>('text');
+  const [newChannelUserLimit, setNewChannelUserLimit] = useState(0);
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -115,6 +116,7 @@ export function ChannelsSidebar() {
   const [editChPrivate, setEditChPrivate] = useState(false);
   const [editChRoleIds, setEditChRoleIds] = useState<string[]>([]);
   const [editChSlowmode, setEditChSlowmode] = useState(0);
+  const [editChUserLimit, setEditChUserLimit] = useState(0);
   const [savingChannel, setSavingChannel] = useState(false);
 
   // Drag & Drop state for channels
@@ -561,12 +563,14 @@ export function ChannelsSidebar() {
       const res = await api.createChannel(server.id, {
         name: newChannelName.trim(),
         type: newChannelType,
-        categoryId: createChannelModal.categoryId
+        categoryId: createChannelModal.categoryId,
+        userLimit: newChannelType === 'voice' ? newChannelUserLimit : 0
       });
       upsertServer(res.server);
       setActiveChannel(res.channelId);
       setNewChannelName('');
       setNewChannelType('text');
+      setNewChannelUserLimit(0);
       setCreateChannelModal(null);
     } catch (err: any) {
       setModalError(err?.message || 'Ошибка создания канала');
@@ -626,6 +630,7 @@ export function ChannelsSidebar() {
     setEditChPrivate(Boolean(ch.isPrivate));
     setEditChRoleIds(ch.allowedRoleIds ? [...ch.allowedRoleIds] : []);
     setEditChSlowmode(ch.slowmodeSeconds || 0);
+    setEditChUserLimit(ch.userLimit || 0);
   };
 
   const handleSaveChannelEdit = async (e: React.FormEvent) => {
@@ -639,7 +644,8 @@ export function ChannelsSidebar() {
         topic: editChTopic.trim(),
         isPrivate: editChPrivate,
         allowedRoleIds: editChRoleIds,
-        slowmodeSeconds: editChSlowmode
+        slowmodeSeconds: editChSlowmode,
+        userLimit: editingChannel.type === 'voice' ? editChUserLimit : 0
       });
       upsertServer(res.server);
       setEditingChannel(null);
@@ -767,6 +773,8 @@ export function ChannelsSidebar() {
           isActive={isCurrent}
           hasUnread={hasUnread && !isMutedCh}
           mentions={mentions}
+          voiceCount={ch.type === 'voice' ? (voiceStates[ch.id] || []).length : 0}
+          userLimit={ch.type === 'voice' ? (ch.userLimit || 0) : 0}
           canManage={canManageChannels}
           onClick={() => {
             setActiveChannel(ch.id);
@@ -1112,6 +1120,21 @@ export function ChannelsSidebar() {
                 className="w-full h-10 px-3 rounded bg-[#1e1f22] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
               />
             </div>
+            {newChannelType === 'voice' && (
+              <div className="mb-5">
+                <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                  Лимит участников (0 = без лимита)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  value={newChannelUserLimit}
+                  onChange={(e) => setNewChannelUserLimit(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+                  className="w-full h-10 px-3 rounded bg-[#1e1f22] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+                />
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1227,23 +1250,39 @@ export function ChannelsSidebar() {
               />
             </div>
 
-            <div className="mb-4">
-              <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
-                Медленный режим (Slowmode)
-              </label>
-              <select
-                value={editChSlowmode}
-                onChange={(e) => setEditChSlowmode(Number(e.target.value))}
-                className="w-full h-10 px-3 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
-              >
-                <option value={0}>Выключен</option>
-                <option value={5}>5 секунд</option>
-                <option value={10}>10 секунд</option>
-                <option value={30}>30 секунд</option>
-                <option value={60}>1 минута</option>
-                <option value={300}>5 минут</option>
-              </select>
-            </div>
+            {editingChannel.type === 'voice' ? (
+              <div className="mb-4">
+                <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                  Лимит участников (0 = без лимита)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  value={editChUserLimit}
+                  onChange={(e) => setEditChUserLimit(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+                  className="w-full h-10 px-3 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+                />
+              </div>
+            ) : (
+              <div className="mb-4">
+                <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                  Медленный режим (Slowmode)
+                </label>
+                <select
+                  value={editChSlowmode}
+                  onChange={(e) => setEditChSlowmode(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
+                >
+                  <option value={0}>Выключен</option>
+                  <option value={5}>5 секунд</option>
+                  <option value={10}>10 секунд</option>
+                  <option value={30}>30 секунд</option>
+                  <option value={60}>1 минута</option>
+                  <option value={300}>5 минут</option>
+                </select>
+              </div>
+            )}
 
             <div className="mb-4 p-3 rounded-lg bg-[#1a1b1f] border border-white/[0.06]">
               <label className="flex items-center justify-between cursor-pointer gap-3">
@@ -1419,6 +1458,8 @@ function ChannelItem({
   isActive,
   hasUnread,
   mentions = 0,
+  voiceCount = 0,
+  userLimit = 0,
   canManage,
   onClick,
   onOpenChat,
@@ -1432,6 +1473,8 @@ function ChannelItem({
   isActive: boolean;
   hasUnread?: boolean;
   mentions?: number;
+  voiceCount?: number;
+  userLimit?: number;
   canManage: boolean;
   onClick: () => void;
   onOpenChat?: (e: React.MouseEvent) => void;
@@ -1463,6 +1506,16 @@ function ChannelItem({
         <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
       )}
       <span className="font-medium truncate flex-1 min-w-0">{name}</span>
+      {type === 'voice' && userLimit > 0 && (
+        <span
+          className={cn(
+            'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/30 tabular-nums flex-shrink-0',
+            voiceCount >= userLimit ? 'text-red-400' : 'text-discord-gray-300'
+          )}
+        >
+          {voiceCount} / {userLimit}
+        </span>
+      )}
       {isMuted && !mentions && (
         <BellOff className="w-3.5 h-3.5 text-discord-gray-400/70 flex-shrink-0 group-hover:hidden" />
       )}

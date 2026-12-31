@@ -125,7 +125,11 @@ export function toPublicUser(row: UserRow): UserPublic {
     profileTagText: row.profile_tag_text || null,
     nameEffect: (row.name_effect as UserPublic['nameEffect']) || null,
     nameColorPrimary: row.name_color_primary || null,
-    nameColorSecondary: row.name_color_secondary || null
+    nameColorSecondary: row.name_color_secondary || null,
+    clientTheme: (row.client_theme as UserPublic['clientTheme']) || null,
+    clientThemeColor1: row.client_theme_color1 || null,
+    clientThemeColor2: row.client_theme_color2 || null,
+    clientThemeAngle: typeof row.client_theme_angle === 'number' ? Number(row.client_theme_angle) : null
   };
 }
 

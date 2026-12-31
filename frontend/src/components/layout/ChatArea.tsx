@@ -260,6 +260,7 @@ export function ChatArea() {
   // Pending file attachments
   const [pendingFiles, setPendingFiles] = useState<Array<{ file: File; previewUrl?: string }>>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -631,10 +632,12 @@ export function ChatArea() {
 
     if (pendingFiles.length > 0) {
       setUploadingFiles(true);
+      setUploadProgress(0);
       try {
         const res = await api.uploadAttachments(
           activeChannelId,
-          pendingFiles.map((p) => p.file)
+          pendingFiles.map((p) => p.file),
+          (pct) => setUploadProgress(pct)
         );
         uploadedAttachments = res.attachments;
         for (const p of pendingFiles) {
@@ -644,9 +647,11 @@ export function ChatArea() {
       } catch (err) {
         console.error('Failed to upload attachments:', err);
         setUploadingFiles(false);
+        setUploadProgress(null);
         return;
       } finally {
         setUploadingFiles(false);
+        setUploadProgress(null);
       }
     }
 
@@ -1784,26 +1789,41 @@ export function ChatArea() {
 
           {/* Pending attachments preview */}
           {pendingFiles.length > 0 && (
-            <div className="mb-2 bg-[var(--bg-secondary)] rounded-[8px] p-3 flex gap-3 overflow-x-auto border border-[var(--border-subtle)]">
-              {pendingFiles.map((item, idx) => (
-                <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[var(--bg-tertiary)] rounded-md p-2 flex flex-col items-center">
-                  <button
-                    type="button"
-                    onClick={() => removePendingFile(idx)}
-                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                  {item.previewUrl ? (
-                    <img src={item.previewUrl} alt={item.file.name} className="w-full h-16 object-cover rounded mb-1" />
-                  ) : (
-                    <div className="w-full h-16 flex items-center justify-center mb-1">
-                      <FileText className="w-8 h-8 text-discord-blue" />
-                    </div>
-                  )}
-                  <div className="text-[11px] text-gray-300 truncate w-full text-center">{item.file.name}</div>
+            <div className="mb-2 bg-[var(--bg-secondary)] rounded-[8px] p-3 flex flex-col gap-2 border border-[var(--border-subtle)]">
+              <div className="flex gap-3 overflow-x-auto">
+                {pendingFiles.map((item, idx) => (
+                  <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[var(--bg-tertiary)] rounded-md p-2 flex flex-col items-center">
+                    <button
+                      type="button"
+                      onClick={() => removePendingFile(idx)}
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                    {item.previewUrl ? (
+                      <img src={item.previewUrl} alt={item.file.name} className="w-full h-16 object-cover rounded mb-1" />
+                    ) : (
+                      <div className="w-full h-16 flex items-center justify-center mb-1">
+                        <FileText className="w-8 h-8 text-discord-blue" />
+                      </div>
+                    )}
+                    <div className="text-[11px] text-gray-300 truncate w-full text-center">{item.file.name}</div>
+                  </div>
+                ))}
+              </div>
+              {uploadProgress !== null && (
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-discord-blue transition-all duration-150"
+                      style={{ width: `${Math.min(100, Math.max(0, uploadProgress))}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] text-discord-gray-300 tabular-nums w-9 text-right">
+                    {Math.round(uploadProgress)}%
+                  </span>
                 </div>
-              ))}
+              )}
             </div>
           )}
 
@@ -2045,10 +2065,10 @@ export function ChatArea() {
             <div className="min-w-0 truncate">
               {typingText && (
                 <span className="flex items-center gap-1.5">
-                  <span className="flex gap-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-pulse" style={{ animationDelay: '0ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-pulse" style={{ animationDelay: '150ms' }} />
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-pulse" style={{ animationDelay: '300ms' }} />
+                  <span className="flex items-end gap-0.5 h-3 pb-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-300 animate-bounce" style={{ animationDelay: '300ms' }} />
                   </span>
                   <span className="font-medium">{typingText}</span>
                 </span>

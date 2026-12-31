@@ -93,7 +93,7 @@ function VoiceParticipantTile({
     speakingUserIds,
     watchedStreamUserId,
     mediaVersion,
-    userVolumes
+    streamVolumes
   } = useAppStore();
 
   const user = users.find((u) => u.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
@@ -192,15 +192,15 @@ function VoiceParticipantTile({
           <div
             onClick={(e) => e.stopPropagation()}
             className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-black/75 text-white text-[11px]"
-            title="Громкость участника / стрима"
+            title="Громкость стрима"
           >
             <Volume2 className="w-3.5 h-3.5 text-discord-gray-300 flex-shrink-0" />
             <input
               type="range"
               min={0}
-              max={200}
-              value={userVolumes[p.userId] ?? 100}
-              onChange={(e) => voiceManager.updatePeerVolume(p.userId, Number(e.target.value))}
+              max={100}
+              value={streamVolumes[p.userId] ?? 100}
+              onChange={(e) => voiceManager.updateStreamVolume(p.userId, Number(e.target.value))}
               className="w-16 accent-discord-blue cursor-pointer"
             />
           </div>

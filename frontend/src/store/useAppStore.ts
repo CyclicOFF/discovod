@@ -10,10 +10,12 @@ import type {
   MessagePoll,
   MessageSystemInfo,
   Permission,
+  RelationshipRecord,
   ServerFull,
   UserPublic,
   UserStatus
 } from '../lib/api';
+import { applyClientTheme } from '../lib/themes';
 import { playDeafenSound, playMuteSound } from '../lib/sound';
 
 const APPEARANCE_KEY = 'discovod_appearance';
@@ -140,6 +142,7 @@ export interface AudioSettings {
   vadThreshold: number;
   pttKey: string;
   soundboardVolume: number;
+  noiseSuppression: boolean;
 }
 
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -150,7 +153,8 @@ const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   inputMode: 'vad',
   vadThreshold: 20,
   pttKey: 'Space',
-  soundboardVolume: 70
+  soundboardVolume: 70,
+  noiseSuppression: true
 };
 
 function loadAudioSettings(): AudioSettings {
@@ -449,8 +453,13 @@ interface AppState {
   setUserSpeaking: (userId: string, speaking: boolean) => void;
   userVolumes: Record<string, number>;
   setUserVolume: (userId: string, volume: number) => void;
+  streamVolumes: Record<string, number>;
+  setStreamVolume: (userId: string, volume: number) => void;
   audioSettings: AudioSettings;
   setAudioSettings: (partial: Partial<AudioSettings>) => void;
+  relationships: Record<string, RelationshipRecord>;
+  setRelationships: (list: RelationshipRecord[]) => void;
+  setRelationship: (userId: string, rel: RelationshipRecord | null) => void;
 
   isCameraOn: boolean;
   isScreenSharing: boolean;
@@ -478,7 +487,18 @@ export const useAppStore = create<AppState>((set) => ({
 
     try {
       const { user } = await api.getMe();
+      if (user.clientTheme) {
+        applyClientTheme(user.clientTheme, user.clientThemeColor1, user.clientThemeColor2, user.clientThemeAngle);
+      }
       set({ token, currentUser: user, authLoading: false });
+      api
+        .getRelationships()
+        .then((res) => {
+          const map: Record<string, RelationshipRecord> = {};
+          for (const r of res.relationships || []) map[r.userId] = r;
+          set({ relationships: map });
+        })
+        .catch(() => {});
     } catch {
       clearStoredToken();
       set({ token: null, currentUser: null, authLoading: false });
@@ -487,7 +507,18 @@ export const useAppStore = create<AppState>((set) => ({
 
   setAuth: (token, user) => {
     setStoredToken(token);
+    if (user.clientTheme) {
+      applyClientTheme(user.clientTheme, user.clientThemeColor1, user.clientThemeColor2, user.clientThemeAngle);
+    }
     set({ token, currentUser: user, authLoading: false });
+    api
+      .getRelationships()
+      .then((res) => {
+        const map: Record<string, RelationshipRecord> = {};
+        for (const r of res.relationships || []) map[r.userId] = r;
+        set({ relationships: map });
+      })
+      .catch(() => {});
   },
 
   setCurrentUser: (user) =>
@@ -507,6 +538,14 @@ export const useAppStore = create<AppState>((set) => ({
         totpEnabled: user.totpEnabled ?? state.currentUser?.totpEnabled,
         backupCodesRemaining: user.backupCodesRemaining ?? state.currentUser?.backupCodesRemaining
       };
+      if (mergedUser.clientTheme) {
+        applyClientTheme(
+          mergedUser.clientTheme,
+          mergedUser.clientThemeColor1,
+          mergedUser.clientThemeColor2,
+          mergedUser.clientThemeAngle
+        );
+      }
       return {
         currentUser: mergedUser,
         users: nextUsers,
@@ -1232,6 +1271,24 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({
       userVolumes: { ...state.userVolumes, [userId]: Math.max(0, Math.min(200, volume)) }
     })),
+  streamVolumes: {},
+  setStreamVolume: (userId, volume) =>
+    set((state) => ({
+      streamVolumes: { ...state.streamVolumes, [userId]: Math.max(0, Math.min(200, volume)) }
+    })),
+  relationships: {},
+  setRelationships: (list) => {
+    const map: Record<string, RelationshipRecord> = {};
+    for (const r of list) map[r.userId] = r;
+    set({ relationships: map });
+  },
+  setRelationship: (userId, rel) =>
+    set((state) => {
+      const next = { ...state.relationships };
+      if (rel) next[userId] = rel;
+      else delete next[userId];
+      return { relationships: next };
+    }),
   audioSettings: initialAudio,
   setAudioSettings: (partial) =>
     set((state) => {

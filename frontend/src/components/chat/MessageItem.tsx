@@ -77,7 +77,8 @@ export function MessageItem({
   onContextMenu,
   onLongPress
 }: MessageProps) {
-  const { setUserPopout, users, servers, activeServerId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif } = useAppStore();
+  const { setUserPopout, users, servers, activeServerId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif, relationships } = useAppStore();
+  const [showBlocked, setShowBlocked] = useState(false);
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -319,6 +320,28 @@ export function MessageItem({
             {formatMessageTimestamp(message.createdAt, message.timestamp)}
           </span>
         </div>
+      </div>
+    );
+  }
+
+  const isBlockedAuthor = Boolean(!isOwn && authorId && relationships[authorId]?.status === 'blocked');
+
+  if (isBlockedAuthor && !showBlocked) {
+    return (
+      <div
+        data-message-id={message.id}
+        className="flex items-center gap-2 px-4 py-1.5 my-0.5 bg-white/[0.02] hover:bg-white/[0.04] rounded text-xs text-discord-gray-400"
+      >
+        <div className="w-[44px] flex-shrink-0 text-right pr-1 opacity-50">—</div>
+        <span>1 заблокированное сообщение</span>
+        <span className="text-discord-gray-500">—</span>
+        <button
+          type="button"
+          onClick={() => setShowBlocked(true)}
+          className="text-discord-blue hover:underline font-medium cursor-pointer"
+        >
+          Показать
+        </button>
       </div>
     );
   }
@@ -686,73 +709,96 @@ export function MessageItem({
       </div>
 
       {/* Attachments */}
-      {message.attachments && message.attachments.length > 0 && (
-        <div className={cn('flex flex-col gap-2 mt-1.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
-          {message.attachments.map((att) => {
-            const url = resolveAssetUrl(att.url) || att.url;
-            if (att.mimeType?.startsWith('image/')) {
-              const isGif = att.mimeType === 'image/gif' || url.toLowerCase().includes('.gif');
-              const isFavGif = isGif && favoriteGifs.some((f) => f.url === att.url || f.url === url);
-              return (
-                <div key={att.id} className="relative inline-block max-w-[420px] group/gif self-start">
-                  <img
-                    src={url}
-                    alt={att.name}
-                    onClick={() => setLightboxUrl({ url, name: att.name })}
-                    className="max-w-full max-h-[320px] rounded-md object-contain cursor-zoom-in border border-[#1e1f22] bg-[#1e1f22]"
-                  />
-                  {isGif && (
-                    <button
-                      type="button"
-                      title={isFavGif ? 'Убрать GIF из избранного' : 'Сохранить GIF в избранное'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleFavoriteGif({ url: att.url, previewUrl: att.url, title: att.name || 'GIF' });
-                      }}
-                      className={cn(
-                        'absolute top-2 right-2 p-1.5 rounded-md bg-black/70 hover:bg-black/90 transition-opacity cursor-pointer',
-                        isFavGif ? 'text-amber-400 opacity-100' : 'text-gray-200 opacity-0 group-hover/gif:opacity-100'
-                      )}
-                    >
-                      <Star className={cn('w-4 h-4', isFavGif && 'fill-amber-400')} />
-                    </button>
+      {message.attachments && message.attachments.length > 0 && (() => {
+        const imageAtts = message.attachments.filter((a) => a.mimeType?.startsWith('image/'));
+        const otherAtts = message.attachments.filter((a) => !a.mimeType?.startsWith('image/'));
+        const renderImageAtt = (att: (typeof imageAtts)[number], isGrid: boolean) => {
+          const url = resolveAssetUrl(att.url) || att.url;
+          const isGif = att.mimeType === 'image/gif' || url.toLowerCase().includes('.gif');
+          const isFavGif = isGif && favoriteGifs.some((f) => f.url === att.url || f.url === url);
+          return (
+            <div
+              key={att.id}
+              className={cn(
+                'relative group/gif overflow-hidden',
+                isGrid ? 'w-full h-[180px] bg-[#1e1f22]' : 'inline-block max-w-[420px] self-start'
+              )}
+            >
+              <img
+                src={url}
+                alt={att.name}
+                onClick={() => setLightboxUrl({ url, name: att.name })}
+                className={cn(
+                  'cursor-zoom-in bg-[#1e1f22]',
+                  isGrid
+                    ? 'w-full h-full object-cover hover:opacity-95 transition-opacity'
+                    : 'max-w-full max-h-[320px] rounded-md object-contain border border-[#1e1f22]'
+                )}
+              />
+              {isGif && (
+                <button
+                  type="button"
+                  title={isFavGif ? 'Убрать GIF из избранного' : 'Сохранить GIF в избранное'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleFavoriteGif({ url: att.url, previewUrl: att.url, title: att.name || 'GIF' });
+                  }}
+                  className={cn(
+                    'absolute top-2 right-2 p-1.5 rounded-md bg-black/70 hover:bg-black/90 transition-opacity cursor-pointer',
+                    isFavGif ? 'text-amber-400 opacity-100' : 'text-gray-200 opacity-0 group-hover/gif:opacity-100'
                   )}
-                </div>
-              );
-            }
-            if (att.mimeType?.startsWith('video/')) {
+                >
+                  <Star className={cn('w-4 h-4', isFavGif && 'fill-amber-400')} />
+                </button>
+              )}
+            </div>
+          );
+        };
+        return (
+          <div className={cn('flex flex-col gap-2 mt-1.5', compactMode ? 'pl-14' : 'pl-[52px]')}>
+            {imageAtts.length >= 2 ? (
+              <div className="grid grid-cols-2 max-w-[460px] gap-1 rounded-xl overflow-hidden border border-[#1e1f22]">
+                {imageAtts.map((att) => renderImageAtt(att, true))}
+              </div>
+            ) : (
+              imageAtts.map((att) => renderImageAtt(att, false))
+            )}
+            {otherAtts.map((att) => {
+              const url = resolveAssetUrl(att.url) || att.url;
+              if (att.mimeType?.startsWith('video/')) {
+                return (
+                  <video
+                    key={att.id}
+                    src={url}
+                    controls
+                    className="max-w-[480px] max-h-[320px] rounded-md bg-black border border-[#1e1f22]"
+                  />
+                );
+              }
+              if (att.mimeType?.startsWith('audio/')) {
+                return <VoiceMessagePlayer key={att.id} url={url} name={att.name} />;
+              }
               return (
-                <video
+                <a
                   key={att.id}
-                  src={url}
-                  controls
-                  className="max-w-[480px] max-h-[320px] rounded-md bg-black border border-[#1e1f22]"
-                />
+                  href={url}
+                  download={att.name}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-3 max-w-[380px] bg-[#2b2d31] hover:bg-[#313338] border border-[#1e1f22] rounded-md p-3 transition-colors"
+                >
+                  <FileText className="w-7 h-7 text-discord-blue flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-[#00a8fc] truncate">{att.name}</div>
+                    <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
+                  </div>
+                  <Download className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                </a>
               );
-            }
-            if (att.mimeType?.startsWith('audio/')) {
-              return <VoiceMessagePlayer key={att.id} url={url} name={att.name} />;
-            }
-            return (
-              <a
-                key={att.id}
-                href={url}
-                download={att.name}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-3 max-w-[380px] bg-[#2b2d31] hover:bg-[#313338] border border-[#1e1f22] rounded-md p-3 transition-colors"
-              >
-                <FileText className="w-7 h-7 text-discord-blue flex-shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-[#00a8fc] truncate">{att.name}</div>
-                  <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
-                </div>
-                <Download className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
-              </a>
-            );
-          })}
-        </div>
-      )}
+            })}
+          </div>
+        );
+      })()}
 
       {/* YouTube Embeds */}
       {(() => {

@@ -40,6 +40,18 @@ export interface UserPublic {
   nameColorPrimary?: string | null;
   nameColorSecondary?: string | null;
   customStatusExpiresAt?: number | null;
+  clientTheme?: string | null;
+  clientThemeColor1?: string | null;
+  clientThemeColor2?: string | null;
+  clientThemeAngle?: number | null;
+}
+
+export type RelationshipStatus = 'friend' | 'pending_in' | 'pending_out' | 'blocked';
+
+export interface RelationshipRecord {
+  userId: string;
+  status: RelationshipStatus;
+  createdAt: number;
 }
 
 export interface UserSession {
@@ -104,6 +116,7 @@ export interface ServerChannel {
   isPrivate?: boolean;
   allowedRoleIds?: string[];
   slowmodeSeconds?: number;
+  userLimit?: number;
   createdAt: number;
 }
 
@@ -498,6 +511,10 @@ export const api = {
       nameEffect: NameEffect | null;
       nameColorPrimary: string | null;
       nameColorSecondary: string | null;
+      clientTheme: string | null;
+      clientThemeColor1: string | null;
+      clientThemeColor2: string | null;
+      clientThemeAngle: number | null;
     }>
   ) {
     return request<{ user: UserPublic }>('/users/me', {
@@ -620,7 +637,7 @@ export const api = {
   },
 
   // Channels
-  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice'; categoryId?: string | null }) {
+  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice'; categoryId?: string | null; userLimit?: number }) {
     return request<{ server: ServerFull; channelId: string }>(`/servers/${encodeURIComponent(serverId)}/channels`, {
       method: 'POST',
       body: JSON.stringify(payload)
@@ -637,6 +654,7 @@ export const api = {
       isPrivate?: boolean;
       allowedRoleIds?: string[];
       slowmodeSeconds?: number;
+      userLimit?: number;
     }
   ) {
     return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}`, {
@@ -804,15 +822,46 @@ export const api = {
     );
   },
 
-  uploadAttachments(channelId: string, files: File[]) {
+  uploadAttachments(channelId: string, files: File[], onProgress?: (pct: number) => void) {
     const formData = new FormData();
     for (const f of files) {
       formData.append('files', f);
     }
-    return request<{ attachments: MessageAttachment[] }>(
-      `/channels/${encodeURIComponent(channelId)}/attachments`,
-      { method: 'POST', body: formData }
-    );
+    if (!onProgress) {
+      return request<{ attachments: MessageAttachment[] }>(
+        `/channels/${encodeURIComponent(channelId)}/attachments`,
+        { method: 'POST', body: formData }
+      );
+    }
+    const token = getStoredToken();
+    const url = `${API_BASE}/channels/${encodeURIComponent(channelId)}/attachments`;
+    return new Promise<{ attachments: MessageAttachment[] }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress(100);
+            resolve(data);
+          } else {
+            reject(new Error(data.error || `Ошибка загрузки (${xhr.status})`));
+          }
+        } catch {
+          reject(new Error('Не удалось обработать ответ сервера'));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Ошибка сети при загрузке файлов'));
+      xhr.send(formData);
+    });
   },
 
   uploadServerEmoji(serverId: string, name: string, file: File) {
@@ -999,6 +1048,43 @@ export const api = {
   sendTestPush() {
     return request<{ ok: boolean; sent: number }>('/push/test', {
       method: 'POST'
+    });
+  },
+
+  getRelationships() {
+    return request<{ relationships: RelationshipRecord[] }>('/users/me/relationships');
+  },
+
+  sendFriendRequest(payload: { userId?: string; username?: string }) {
+    return request<{ ok: boolean; autoAccepted: boolean; relationship: RelationshipRecord | null }>(
+      '/users/me/friends/request',
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  acceptFriendRequest(userId: string) {
+    return request<{ ok: boolean; relationship: RelationshipRecord | null }>(
+      `/users/me/friends/${encodeURIComponent(userId)}/accept`,
+      { method: 'POST' }
+    );
+  },
+
+  removeRelationship(userId: string) {
+    return request<{ ok: boolean }>(`/users/me/friends/${encodeURIComponent(userId)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  blockUser(userId: string) {
+    return request<{ ok: boolean; relationship: RelationshipRecord | null }>(
+      `/users/me/blocks/${encodeURIComponent(userId)}`,
+      { method: 'POST' }
+    );
+  },
+
+  unblockUser(userId: string) {
+    return request<{ ok: boolean }>(`/users/me/blocks/${encodeURIComponent(userId)}`, {
+      method: 'DELETE'
     });
   }
 };

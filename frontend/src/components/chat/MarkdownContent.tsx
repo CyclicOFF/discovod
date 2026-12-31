@@ -221,13 +221,44 @@ function TextLines({
     <>
       {lines.map((line, i) => {
         const isLast = i === lines.length - 1;
-        if (line.startsWith('> ')) {
+        if (line.startsWith('> ') || line === '>') {
           return (
             <div
               key={`${prefix}-l-${i}`}
               className="border-l-4 border-discord-gray-400 pl-3 my-0.5 text-discord-gray-200"
             >
-              {renderInline(line.slice(2), `${prefix}-q-${i}`, currentUsername, emojiMap)}
+              {renderInline(line.slice(line.startsWith('> ') ? 2 : 1), `${prefix}-q-${i}`, currentUsername, emojiMap)}
+            </div>
+          );
+        }
+        if (line.startsWith('### ')) {
+          return (
+            <h3 key={`${prefix}-l-${i}`} className="text-[15px] font-bold text-white mt-1.5 mb-0.5 leading-snug">
+              {renderInline(line.slice(4), `${prefix}-h3-${i}`, currentUsername, emojiMap)}
+            </h3>
+          );
+        }
+        if (line.startsWith('## ')) {
+          return (
+            <h2 key={`${prefix}-l-${i}`} className="text-[18px] font-bold text-white mt-2 mb-0.5 leading-snug">
+              {renderInline(line.slice(3), `${prefix}-h2-${i}`, currentUsername, emojiMap)}
+            </h2>
+          );
+        }
+        if (line.startsWith('# ')) {
+          return (
+            <h1 key={`${prefix}-l-${i}`} className="text-[22px] font-extrabold text-white mt-2 mb-1 leading-tight">
+              {renderInline(line.slice(2), `${prefix}-h1-${i}`, currentUsername, emojiMap)}
+            </h1>
+          );
+        }
+        if (/^[-*]\s+/.test(line)) {
+          return (
+            <div key={`${prefix}-l-${i}`} className="flex items-start gap-2 pl-2 my-0.5">
+              <span className="text-discord-gray-300 select-none leading-[1.375rem]">•</span>
+              <span className="flex-1 min-w-0">
+                {renderInline(line.replace(/^[-*]\s+/, ''), `${prefix}-li-${i}`, currentUsername, emojiMap)}
+              </span>
             </div>
           );
         }

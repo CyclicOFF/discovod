@@ -39,6 +39,13 @@ interface PeerEntry {
 
 class VoiceManager {
   private localStream: MediaStream | null = null;
+  private processedStream: MediaStream | null = null;
+  private micFilterNodes: {
+    source: MediaStreamAudioSourceNode;
+    hp: BiquadFilterNode;
+    comp: DynamicsCompressorNode;
+    dest: MediaStreamAudioDestinationNode;
+  } | null = null;
   private localCameraStream: MediaStream | null = null;
   private localScreenStream: MediaStream | null = null;
   private remoteCameraStreams = new Map<string, MediaStream>();
@@ -209,14 +216,37 @@ class VoiceManager {
       const ctx = this.ensureAudioContext();
       if (ctx) {
         const src = ctx.createMediaStreamSource(stream);
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 85;
+        hp.Q.value = 0.7;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -24;
+        comp.knee.value = 24;
+        comp.ratio.value = 6;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.2;
+
+        const dest = ctx.createMediaStreamDestination();
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
-        src.connect(analyser);
+
+        src.connect(hp);
+        hp.connect(comp);
+        comp.connect(dest);
+        comp.connect(analyser);
+
+        this.micFilterNodes = { source: src, hp, comp, dest };
+        this.processedStream = dest.stream;
         this.localAnalyser = analyser;
+      } else {
+        this.processedStream = null;
       }
     } else {
       console.warn('[Voice] Microphone unavailable, joining in listen-only mode');
       this.localStream = null;
+      this.processedStream = null;
       this.localAnalyser = null;
     }
 
@@ -234,6 +264,17 @@ class VoiceManager {
 
     this.stopMeters();
     this.cleanupMediaAndPeers();
+    if (this.micFilterNodes) {
+      try {
+        this.micFilterNodes.source.disconnect();
+        this.micFilterNodes.hp.disconnect();
+        this.micFilterNodes.comp.disconnect();
+      } catch {
+        // ignore
+      }
+      this.micFilterNodes = null;
+    }
+    this.processedStream = null;
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => t.stop());
       this.localStream = null;
@@ -473,12 +514,40 @@ class VoiceManager {
     }
   }
 
+  private getOutgoingAudioStream(): MediaStream | null {
+    const useNs = useAppStore.getState().audioSettings.noiseSuppression !== false;
+    if (useNs && this.processedStream && this.processedStream.getAudioTracks().length > 0) {
+      return this.processedStream;
+    }
+    return this.localStream;
+  }
+
+  async updateNoiseSuppression() {
+    const track = this.getOutgoingAudioStream()?.getAudioTracks()[0] || null;
+    if (!track) return;
+    this.applyLocalTrackEnabled();
+    for (const entry of this.peers.values()) {
+      const sender = entry.pc
+        .getSenders()
+        .find((s) => s.track?.kind === 'audio' && !entry.screenSenders.includes(s));
+      if (sender) {
+        try {
+          await sender.replaceTrack(track);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
   private applyLocalTrackEnabled() {
-    if (!this.localStream) return;
     const { isMuted, isDeafened, audioSettings } = useAppStore.getState();
     const allowedByMode = audioSettings.inputMode === 'vad' || this.pttActive;
     const enabled = !isMuted && !isDeafened && allowedByMode;
-    this.localStream.getAudioTracks().forEach((t) => {
+    this.localStream?.getAudioTracks().forEach((t) => {
+      t.enabled = enabled;
+    });
+    this.processedStream?.getAudioTracks().forEach((t) => {
       t.enabled = enabled;
     });
   }
@@ -504,6 +573,11 @@ class VoiceManager {
     this.applyPeerGain(userId);
   }
 
+  updateStreamVolume(userId: string, volume: number) {
+    useAppStore.getState().setStreamVolume(userId, volume);
+    this.applyPeerGain(userId);
+  }
+
   applyAllOutputSettings() {
     const { audioSettings } = useAppStore.getState();
     for (const [peerId, entry] of this.peers.entries()) {
@@ -518,10 +592,12 @@ class VoiceManager {
   private applyPeerGain(userId: string) {
     const entry = this.peers.get(userId);
     if (!entry) return;
-    const { isDeafened, userVolumes, audioSettings } = useAppStore.getState();
+    const { isDeafened, userVolumes, streamVolumes, audioSettings } = useAppStore.getState();
     const userVol = (userVolumes[userId] ?? 100) / 100;
+    const streamVol = (streamVolumes[userId] ?? 100) / 100;
     const masterVol = (audioSettings.outputVolume ?? 100) / 100;
     const finalGain = isDeafened ? 0 : userVol * masterVol;
+    const finalStreamGain = isDeafened ? 0 : streamVol * masterVol;
 
     if (entry.gainNode) {
       entry.gainNode.gain.value = finalGain;
@@ -530,7 +606,7 @@ class VoiceManager {
     }
     if (entry.screenAudioEl) {
       entry.screenAudioEl.muted = isDeafened;
-      entry.screenAudioEl.volume = Math.min(1, finalGain);
+      entry.screenAudioEl.volume = Math.min(1, finalStreamGain);
     }
   }
 
@@ -581,9 +657,10 @@ class VoiceManager {
     };
     this.peers.set(peerUserId, entry);
 
-    if (this.localStream) {
-      this.localStream.getTracks().forEach((track) => {
-        pc.addTrack(track, this.localStream!);
+    const outgoingAudio = this.getOutgoingAudioStream();
+    if (outgoingAudio) {
+      outgoingAudio.getTracks().forEach((track) => {
+        pc.addTrack(track, outgoingAudio);
       });
     } else {
       pc.addTransceiver('audio', { direction: 'recvonly' });
