@@ -74,7 +74,11 @@ function App() {
         setViewportHeight(null);
         return;
       }
-      setViewportHeight(vv.height);
+      if (window.innerHeight - vv.height > 150) {
+        setViewportHeight(vv.height);
+      } else {
+        setViewportHeight(null);
+      }
     };
     update();
     vv.addEventListener('resize', update);
@@ -294,7 +298,7 @@ function App() {
       style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className={`flex flex-col h-[100dvh] w-full overflow-hidden bg-[var(--bg-tertiary)] text-gray-100 font-sans relative ${
+      className={`fixed inset-0 flex flex-col w-full overflow-hidden bg-[var(--bg-tertiary)] text-gray-100 font-sans ${
         !isTauri() ? 'pt-safe' : ''
       }`}
     >

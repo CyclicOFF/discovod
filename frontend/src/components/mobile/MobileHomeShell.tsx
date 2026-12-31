@@ -238,9 +238,9 @@ export function MobileHomeShell() {
   return (
     <div className="flex h-full w-full bg-[var(--bg-tertiary)] relative overflow-hidden">
       {/* Left Server Rail (Discord iOS style) */}
-      <div className="w-[68px] flex-shrink-0 flex flex-col items-center pt-3 pb-28 overflow-y-auto scrollbar-none gap-2">
+      <div className="w-[68px] flex-shrink-0 flex flex-col items-center pt-1 pb-28 overflow-y-auto scrollbar-none gap-2">
         {/* Home / Messages Button */}
-        <div className="relative flex items-center justify-center w-full">
+        <div className="relative flex items-center justify-center w-full flex-shrink-0">
           <div
             className={cn(
               'absolute left-0 w-1 rounded-r-full bg-white transition-all',
@@ -252,9 +252,9 @@ export function MobileHomeShell() {
             aria-label="Сообщения"
             onClick={() => setActiveServer('home')}
             className={cn(
-              'w-12 h-12 rounded-[16px] flex items-center justify-center transition-colors cursor-pointer relative',
+              'w-12 h-12 rounded-[16px] flex items-center justify-center transition-colors cursor-pointer relative flex-shrink-0',
               activeServerId === 'home'
-                ? 'bg-discord-blue text-white shadow-[0_4px_16px_rgba(88,101,242,0.4)]'
+                ? 'bg-discord-blue text-white'
                 : 'bg-[var(--bg-primary)] text-gray-200'
             )}
           >
@@ -666,7 +666,7 @@ export function MobileHomeShell() {
 
       {/* Floating Bottom User Dock (Discord iOS screenshots 2 & 3) */}
       {currentUser && (
-        <div className="absolute left-2.5 right-2.5 bottom-[max(10px,env(safe-area-inset-bottom))] z-30">
+        <div className="absolute left-2.5 right-2.5 bottom-[max(10px,calc(env(safe-area-inset-bottom)-10px))] z-30">
           <div className="rounded-2xl bg-[#18191e]/95 backdrop-blur-xl border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.7)] px-3.5 py-2.5 flex flex-col gap-2">
             {activeVoiceChannelId && (
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
