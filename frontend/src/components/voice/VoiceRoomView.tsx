@@ -22,7 +22,7 @@ import {
 import { api, resolveAssetUrl } from '../../lib/api';
 import { useAvatarTileColor } from '../../lib/avatarColor';
 import { socketClient } from '../../lib/socket';
-import { cn } from '../../lib/utils';
+import { cn, shouldStartMessageGroup } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { MessageItem } from '../chat/MessageItem';
@@ -620,12 +620,13 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
                 Чат голосового канала пока пуст. Напишите первое сообщение!
               </div>
             ) : (
-              messages.map((msg) => (
+              messages.map((msg, idx) => (
                 <MessageItem
                   key={msg.id}
                   message={msg}
                   repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
                   isEditing={editingMessageId === msg.id}
+                  isGroupStart={shouldStartMessageGroup(msg, idx > 0 ? messages[idx - 1] : undefined)}
                   canModerate={canModerate}
                   onStartEdit={(id) => setEditingMessageId(id)}
                   onCancelEdit={() => setEditingMessageId(null)}

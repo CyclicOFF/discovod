@@ -36,3 +36,47 @@ export function formatMessageTimeOnly(createdAt?: number, fallback?: string): st
   }
   return (fallback || "").split(" ").pop() || "";
 }
+
+interface GroupableMessage {
+  type?: string;
+  authorId?: string;
+  author?: { name?: string };
+  createdAt?: number;
+  replyToId?: string | null;
+  systemType?: string | null;
+  callInfo?: unknown;
+}
+
+export function shouldStartMessageGroup(
+  msg: GroupableMessage,
+  prevMsg: GroupableMessage | undefined,
+  hasDividerBefore = false
+): boolean {
+  if (!prevMsg || hasDividerBefore) return true;
+  if (prevMsg.type === "divider" || prevMsg.systemType || prevMsg.callInfo) return true;
+  if (msg.replyToId) return true;
+
+  const prevAuthor = prevMsg.authorId || prevMsg.author?.name || "";
+  const curAuthor = msg.authorId || msg.author?.name || "";
+  if (!prevAuthor || !curAuthor || prevAuthor !== curAuthor) return true;
+
+  if (
+    typeof msg.createdAt === "number" &&
+    typeof prevMsg.createdAt === "number" &&
+    msg.createdAt > 0 &&
+    prevMsg.createdAt > 0
+  ) {
+    if (Math.abs(msg.createdAt - prevMsg.createdAt) > 7 * 60_000) return true;
+    const prevDate = new Date(prevMsg.createdAt);
+    const curDate = new Date(msg.createdAt);
+    if (
+      prevDate.getFullYear() !== curDate.getFullYear() ||
+      prevDate.getMonth() !== curDate.getMonth() ||
+      prevDate.getDate() !== curDate.getDate()
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}

@@ -48,7 +48,7 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import { useAvatarTileColor } from '../../lib/avatarColor';
 import type { BookmarkedMessage, ServerSticker } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
-import { cn, formatMessageTimestamp } from '../../lib/utils';
+import { cn, formatMessageTimestamp, shouldStartMessageGroup } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
@@ -1680,14 +1680,17 @@ export function ChatArea() {
               : undefined;
             const firstUnreadId = firstUnread?.id;
 
-            return messages.map((msg) => {
+            return messages.map((msg, idx) => {
               if (msg.type === 'divider') {
                 return <DateDivider key={msg.id} date={msg.date!} />;
               }
+              const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
+              const showUnreadHere = msg.id === firstUnreadId;
+              const computedGroupStart = shouldStartMessageGroup(msg, prevMsg, showUnreadHere);
               const threadMsgs = messagesByChannel[`thread:${msg.id}`] || [];
               return (
                 <React.Fragment key={msg.id}>
-                  {msg.id === firstUnreadId && (
+                  {showUnreadHere && (
                     <div className="flex items-center gap-2 px-4 my-2 select-none">
                       <div className="flex-1 h-[1px] bg-[#f23f43]" />
                       <span className="px-1.5 py-0.5 rounded bg-[#f23f43] text-[10px] font-bold uppercase text-white leading-none tracking-wider">
@@ -1700,6 +1703,7 @@ export function ChatArea() {
                     repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
                     isHighlighted={highlightedId === msg.id}
                     isEditing={editingMessageId === msg.id}
+                    isGroupStart={computedGroupStart}
                     canModerate={canModerate}
                     onStartEdit={(id) => setEditingMessageId(id)}
                     onCancelEdit={() => setEditingMessageId(null)}

@@ -35,6 +35,7 @@ export interface MessageProps {
   repliedMessage?: Message;
   isHighlighted?: boolean;
   isEditing?: boolean;
+  isGroupStart?: boolean;
   canModerate?: boolean;
   onStartEdit: (id: string) => void;
   onCancelEdit: () => void;
@@ -59,6 +60,7 @@ export function MessageItem({
   repliedMessage,
   isHighlighted,
   isEditing,
+  isGroupStart,
   canModerate,
   onStartEdit,
   onCancelEdit,
@@ -200,7 +202,7 @@ export function MessageItem({
       'Пользователь'
     : '';
 
-  const showHeader = Boolean(message.isGroupStart || message.replyToId);
+  const showHeader = Boolean((isGroupStart ?? message.isGroupStart) || message.replyToId);
   const reactions = message.reactions || [];
 
   // Compact Discord-style system messages (join, pin)
