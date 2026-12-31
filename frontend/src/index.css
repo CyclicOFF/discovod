@@ -69,9 +69,10 @@
   body,
   #root {
     height: 100%;
-    min-height: 100%;
-    min-height: 100dvh;
-    min-height: -webkit-fill-available;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
     background-color: var(--bg-tertiary);
@@ -80,9 +81,6 @@
   body {
     color: var(--text-normal);
     font-family: var(--font-sans);
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -224,23 +222,7 @@
 }
 @media (max-width: 767px) {
   .pt-safe-shell {
-    padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
-  }
-}
-.app-root-shell {
-  height: 100dvh;
-}
-@media (display-mode: standalone) {
-  html,
-  body,
-  #root {
-    min-height: 100lvh;
-    min-height: calc(100% + env(safe-area-inset-bottom, 0px));
-  }
-  .app-root-shell {
-    height: 100vh;
-    height: 100lvh;
-    min-height: calc(100% + env(safe-area-inset-bottom, 0px));
+    padding-top: calc(env(safe-area-inset-top, 0px) + 22px);
   }
 }
 .pb-safe {
