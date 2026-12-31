@@ -360,6 +360,8 @@ interface AppState {
   setMobileNavOpen: (open: boolean) => void;
   mobileMembersOpen: boolean;
   setMobileMembersOpen: (open: boolean) => void;
+  mobileTab: 'home' | 'notifications' | 'you';
+  setMobileTab: (tab: 'home' | 'notifications' | 'you') => void;
 
   mutedChannels: Record<string, boolean>;
   mutedServers: Record<string, boolean>;
@@ -730,6 +732,8 @@ export const useAppStore = create<AppState>((set) => ({
   setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
   mobileMembersOpen: false,
   setMobileMembersOpen: (open) => set({ mobileMembersOpen: open }),
+  mobileTab: 'home',
+  setMobileTab: (tab) => set({ mobileTab: tab, mobileNavOpen: false, mobileMembersOpen: false }),
 
   mutedChannels: initialUx.mutedChannels,
   mutedServers: initialUx.mutedServers,

@@ -19,6 +19,13 @@ import {
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../lib/api';
 import {
+  disableWebPush,
+  enableWebPush,
+  getCurrentPushSubscription,
+  isIosDevice,
+  isStandalonePwa
+} from '../../lib/push';
+import {
   checkForDesktopUpdateManual,
   DESKTOP_RELEASES_URL,
   getAutostartEnabled,
@@ -66,6 +73,16 @@ export function UserSettingsModal() {
     setDesktopPrefs
   } = useAppStore();
   const [activeTab, setActiveTab] = useState('account');
+
+  // Web Push notifications state
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    getCurrentPushSubscription().then((sub) => setPushSubscribed(Boolean(sub)));
+  }, [isSettingsOpen]);
 
   // Change password state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -564,15 +581,50 @@ export function UserSettingsModal() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-[3px] p-3 md:p-6 animate-backdrop-in"
+      className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-[3px] p-0 md:p-6 animate-backdrop-in"
       onClick={() => setSettingsOpen(false)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[1040px] h-[min(88vh,760px)] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-white/[0.08] flex bg-[#2b2d31] animate-modal-in relative"
+        className="w-full h-full md:max-w-[1040px] md:h-[min(88vh,760px)] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border border-white/[0.08] flex flex-col md:flex-row bg-[#2b2d31] animate-modal-in relative pt-safe md:pt-0"
       >
-        {/* Sidebar */}
-        <div className="w-[210px] md:w-[236px] flex-shrink-0 bg-[#1e1f22] border-r border-white/[0.06] p-4 py-6 overflow-y-auto scrollbar-thin">
+        {/* Mobile Top Tabs */}
+        <div className="md:hidden bg-[#1e1f22] border-b border-white/[0.06] flex-shrink-0">
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="font-bold text-white text-base">Настройки</span>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto scrollbar-none">
+            {tabs
+              .filter((t) => !t.divider && !t.header)
+              .map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => (tab.id === 'logout' ? handleLogoutClick() : setActiveTab(tab.id))}
+                    className={cn(
+                      'px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex-shrink-0 cursor-pointer',
+                      isActive ? 'bg-discord-blue text-white' : 'bg-[#2b2d31] text-discord-gray-400',
+                      tab.color ? tab.color : ''
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        {/* Desktop Sidebar */}
+        <div className="hidden md:block w-[210px] md:w-[236px] flex-shrink-0 bg-[#1e1f22] border-r border-white/[0.06] p-4 py-6 overflow-y-auto scrollbar-thin">
           <div className="flex flex-col gap-0.5">
             <div className="px-2 pb-1 text-xs font-bold text-discord-gray-400 uppercase">Настройки пользователя</div>
 
@@ -599,8 +651,8 @@ export function UserSettingsModal() {
         </div>
 
         {/* Main Content */}
-        <div className="flex-1 bg-discord-gray-600 p-6 md:p-8 relative overflow-y-auto pb-24 scrollbar-thin">
-          <div className="w-full max-w-[740px] pr-10">
+        <div className="flex-1 bg-discord-gray-600 p-4 md:p-8 relative overflow-y-auto pb-24 pb-safe scrollbar-thin">
+          <div className="w-full max-w-[740px] md:pr-10">
 
           {activeTab === 'account' && (
             <div className="animate-in fade-in slide-in-from-right-4 duration-300">
@@ -663,6 +715,84 @@ export function UserSettingsModal() {
                       </div>
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Web Push Notifications section */}
+              <div className="border-t border-discord-gray-700/50 pt-8 mb-8">
+                <h2 className="text-xl font-bold text-white mb-2">Push-уведомления (iPhone / Android / ПК)</h2>
+                <p className="text-sm text-discord-gray-400 mb-4">
+                  Присылать системные уведомления о новых ЛС, @упоминаниях, ответах и входящих звонках, даже когда Дисковод закрыт.
+                </p>
+                {isIosDevice() && !isStandalonePwa() && (
+                  <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-xs text-amber-200">
+                    На iPhone Push-уведомления работают только после добавления сайта на экран «Домой»: нажмите <b>Поделиться → На экран «Домой»</b> и откройте Дисковод с иконки.
+                  </div>
+                )}
+                {pushMessage && (
+                  <div
+                    className={cn(
+                      'mb-4 px-3 py-2 rounded text-sm border',
+                      pushMessage.type === 'ok'
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-red-500/15 border-red-500/40 text-red-300'
+                    )}
+                  >
+                    {pushMessage.text}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={async () => {
+                      setPushBusy(true);
+                      setPushMessage(null);
+                      if (pushSubscribed) {
+                        await disableWebPush();
+                        setPushSubscribed(false);
+                        setPushMessage({ type: 'ok', text: 'Push-уведомления выключены для этого устройства.' });
+                      } else {
+                        const res = await enableWebPush();
+                        if (res.ok) {
+                          setPushSubscribed(true);
+                          setPushMessage({ type: 'ok', text: 'Push-уведомления успешно включены!' });
+                        } else {
+                          setPushMessage({ type: 'err', text: res.error || 'Не удалось включить Push.' });
+                        }
+                      }
+                      setPushBusy(false);
+                    }}
+                    className={cn(
+                      'px-4 py-2 rounded text-sm font-medium text-white cursor-pointer disabled:opacity-60 transition-colors',
+                      pushSubscribed ? 'bg-red-600/80 hover:bg-red-600' : 'bg-emerald-600 hover:bg-emerald-700'
+                    )}
+                  >
+                    {pushBusy ? 'Подождите...' : pushSubscribed ? 'Отключить Push' : 'Включить Push-уведомления'}
+                  </button>
+                  {pushSubscribed && (
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={async () => {
+                        setPushBusy(true);
+                        setPushMessage(null);
+                        try {
+                          await api.sendTestPush();
+                          setPushMessage({ type: 'ok', text: 'Тестовое уведомление отправлено!' });
+                        } catch (err) {
+                          setPushMessage({
+                            type: 'err',
+                            text: err instanceof Error ? err.message : 'Не удалось отправить тестовый пуш.'
+                          });
+                        }
+                        setPushBusy(false);
+                      }}
+                      className="px-4 py-2 rounded bg-[#1e1f22] hover:bg-[#35373c] border border-white/[0.08] text-sm font-medium text-gray-200 cursor-pointer disabled:opacity-60"
+                    >
+                      Отправить тестовый пуш
+                    </button>
+                  )}
                 </div>
               </div>
 

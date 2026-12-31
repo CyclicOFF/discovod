@@ -39,6 +39,7 @@ import type {
 } from '../types.js';
 import { extractClientIp, parseDeviceLabel, toPublicUser, verifyToken } from '../utils/auth.js';
 import { fetchEmbedsForText } from '../utils/embeds.js';
+import { sendPushToUsers } from '../utils/push.js';
 import { hasPermission } from '../utils/permissions.js';
 
 interface ClientMetadata {
@@ -550,6 +551,71 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           }
         });
 
+        // Dispatch Web Push notifications for DMs, replies, and mentions
+        try {
+          const previewBody = cleanContent || (cleanAttachments.length > 0 ? 'Отправлено вложение' : 'Новое сообщение');
+          const dmChannel = getDmChannel(channelId);
+          if (dmChannel) {
+            const targetIds = dmChannel.memberIds.filter((id) => id !== client.userId);
+            if (targetIds.length > 0) {
+              void sendPushToUsers(targetIds, {
+                title: authorName,
+                body: previewBody,
+                dmId: channelId,
+                tag: `dm-${channelId}`
+              }).catch(() => {});
+            }
+          } else {
+            const chMeta = db
+              .prepare('SELECT name, server_id FROM channels WHERE id = ?')
+              .get(channelId) as { name: string; server_id: string } | undefined;
+            if (chMeta) {
+              const targetSet = new Set<string>();
+              if (replyToId) {
+                const replied = getMessageById(replyToId);
+                if (replied?.author_id && replied.author_id !== client.userId) {
+                  targetSet.add(replied.author_id);
+                }
+              }
+              const mentionAll = /(?:^|\s)@(everyone|here)(?![a-zA-Z0-9_.-])/i.test(cleanContent);
+              if (mentionAll) {
+                const members = db
+                  .prepare('SELECT user_id FROM server_members WHERE server_id = ?')
+                  .all(chMeta.server_id) as Array<{ user_id: string }>;
+                for (const m of members) {
+                  if (m.user_id !== client.userId) targetSet.add(m.user_id);
+                }
+              } else if (cleanContent.includes('@')) {
+                const memberUsers = db
+                  .prepare(
+                    `SELECT u.id, u.username
+                     FROM server_members sm
+                     JOIN users u ON u.id = sm.user_id
+                     WHERE sm.server_id = ?`
+                  )
+                  .all(chMeta.server_id) as Array<{ id: string; username: string }>;
+                const lower = cleanContent.toLowerCase();
+                for (const mu of memberUsers) {
+                  if (mu.id === client.userId) continue;
+                  if (lower.includes(`@${mu.username.toLowerCase()}`)) {
+                    targetSet.add(mu.id);
+                  }
+                }
+              }
+              if (targetSet.size > 0) {
+                void sendPushToUsers(Array.from(targetSet), {
+                  title: `${authorName} в #${chMeta.name}`,
+                  body: previewBody,
+                  channelId,
+                  tag: `ch-${channelId}`
+                }).catch(() => {});
+              }
+            }
+          }
+        } catch {
+          // ignore push errors
+        }
+
         // Asynchronously fetch OpenGraph embeds if message has links
         if (cleanContent && /https?:\/\//i.test(cleanContent)) {
           const msgId = newMsg.id;
@@ -896,6 +962,13 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           },
           targets
         );
+
+        void sendPushToUsers(Array.from(targets), {
+          title: 'Входящий звонок',
+          body: `${client.displayName} ${withVideo ? 'приглашает в видеозвонок' : 'звонит вам'}`,
+          dmId,
+          tag: `call-${dmId}`
+        }).catch(() => {});
         break;
       }
 

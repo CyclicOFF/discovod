@@ -972,5 +972,33 @@ export const api = {
     return request<{ ok: boolean }>(`/dms/${encodeURIComponent(dmId)}/members/${encodeURIComponent(userId)}`, {
       method: 'DELETE'
     });
+  },
+
+  getVapidPublicKey() {
+    return request<{ publicKey: string }>('/push/vapid-public-key');
+  },
+
+  getPushStatus() {
+    return request<{ subscribedCount: number }>('/push/status');
+  },
+
+  subscribePush(sub: { endpoint: string; keys: { p256dh: string; auth: string } }) {
+    return request<{ ok: boolean; id: string }>('/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(sub)
+    });
+  },
+
+  unsubscribePush(endpoint: string) {
+    return request<{ ok: boolean; removed: boolean }>('/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint })
+    });
+  },
+
+  sendTestPush() {
+    return request<{ ok: boolean; sent: number }>('/push/test', {
+      method: 'POST'
+    });
   }
 };

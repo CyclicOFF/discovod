@@ -204,6 +204,22 @@ db.exec(`
     FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS app_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
 // Migrate existing channels table for Stage 10 (topic, privacy, allowed roles)
@@ -1426,4 +1442,100 @@ export function getWebhookByIdAndToken(id: string, token: string): ChannelWebhoo
     createdBy: r.created_by,
     createdAt: Number(r.created_at)
   };
+}
+
+// App config & Web Push subscriptions
+export function getConfigValue(key: string): string | null {
+  const row = db.prepare('SELECT value FROM app_config WHERE key = ?').get(key) as { value: string } | undefined;
+  return row ? row.value : null;
+}
+
+export function setConfigValue(key: string, value: string): void {
+  db.prepare('INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+    key,
+    value
+  );
+}
+
+export interface StoredPushSubscription {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string | null;
+  createdAt: number;
+}
+
+export function upsertPushSubscription(
+  userId: string,
+  endpoint: string,
+  p256dh: string,
+  auth: string,
+  userAgent?: string | null
+): StoredPushSubscription {
+  const createdAt = Date.now();
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(endpoint) DO UPDATE SET
+       user_id = excluded.user_id,
+       p256dh = excluded.p256dh,
+       auth = excluded.auth,
+       user_agent = excluded.user_agent,
+       created_at = excluded.created_at`
+  ).run(id, userId, endpoint, p256dh, auth, userAgent || null, createdAt);
+  const row = db.prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?').get(endpoint) as {
+    id: string;
+    user_id: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    user_agent: string | null;
+    created_at: number;
+  };
+  return {
+    id: row.id,
+    userId: row.user_id,
+    endpoint: row.endpoint,
+    p256dh: row.p256dh,
+    auth: row.auth,
+    userAgent: row.user_agent,
+    createdAt: Number(row.created_at)
+  };
+}
+
+export function deletePushSubscription(userId: string, endpoint: string): boolean {
+  const info = db.prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?').run(userId, endpoint);
+  return info.changes > 0;
+}
+
+export function deletePushSubscriptionByEndpoint(endpoint: string): void {
+  db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+}
+
+export function getPushSubscriptionsForUsers(userIds: string[]): StoredPushSubscription[] {
+  if (userIds.length === 0) return [];
+  const placeholders = userIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(`SELECT * FROM push_subscriptions WHERE user_id IN (${placeholders})`)
+    .all(...userIds) as Array<{
+    id: string;
+    user_id: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    user_agent: string | null;
+    created_at: number;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    endpoint: r.endpoint,
+    p256dh: r.p256dh,
+    auth: r.auth,
+    userAgent: r.user_agent,
+    createdAt: Number(r.created_at)
+  }));
 }

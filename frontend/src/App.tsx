@@ -13,6 +13,10 @@ import { QuickSwitcherModal } from './components/modals/QuickSwitcherModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { IncomingCallOverlay } from './components/voice/IncomingCallOverlay';
 import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
+import { IosInstallBanner } from './components/mobile/IosInstallBanner';
+import { MobileBottomNav } from './components/mobile/MobileBottomNav';
+import { MobileNotificationsView } from './components/mobile/MobileNotificationsView';
+import { MobileProfileView } from './components/mobile/MobileProfileView';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { socketClient } from './lib/socket';
 import { voiceManager } from './lib/webrtc';
@@ -24,6 +28,7 @@ import {
   type StartupUpdateProgress
 } from './lib/desktop';
 import { useAppStore } from './store/useAppStore';
+import { useRef } from 'react';
 
 function App() {
   const {
@@ -37,8 +42,96 @@ function App() {
     setQuickSwitcherOpen,
     mobileNavOpen,
     setMobileNavOpen,
+    mobileMembersOpen,
+    setMobileMembersOpen,
+    mobileTab,
+    setMobileTab,
+    setActiveDm,
+    setActiveChannel,
+    setActiveServer,
+    servers,
+    activeVoiceChannelId,
+    activeChannelId,
     soundboardToast
   } = useAppStore();
+
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const update = () => {
+      const mobile = window.innerWidth < 768;
+      if (!mobile) {
+        setIsKeyboardOpen(false);
+        setViewportHeight(null);
+        return;
+      }
+      setViewportHeight(vv.height);
+      setIsKeyboardOpen(window.innerHeight - vv.height > 150);
+    };
+    update();
+    vv.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handler = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || data.type !== 'OPEN_PUSH_TARGET') return;
+      if (data.dmId) {
+        setActiveDm(data.dmId);
+        setMobileTab('home');
+      } else if (data.channelId) {
+        const ownerServer = servers.find((s) => s.channels.some((c) => c.id === data.channelId));
+        if (ownerServer) {
+          setActiveServer(ownerServer.id);
+        }
+        setActiveChannel(data.channelId);
+        setMobileTab('home');
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handler);
+    return () => navigator.serviceWorker.removeEventListener('message', handler);
+  }, [servers, setActiveChannel, setActiveDm, setActiveServer, setMobileTab]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (window.innerWidth >= 768 || mobileTab !== 'home') return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('input, textarea, select, [data-no-swipe]')) return;
+    const touch = e.touches[0];
+    if (touch) {
+      touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || window.innerWidth >= 768 || mobileTab !== 'home') return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+    if (dx > 0) {
+      if (mobileMembersOpen) setMobileMembersOpen(false);
+      else if (!mobileNavOpen) setMobileNavOpen(true);
+    } else {
+      if (mobileNavOpen) setMobileNavOpen(false);
+      else if (!mobileMembersOpen && useAppStore.getState().activeServerId !== 'home') {
+        setMobileMembersOpen(true);
+      }
+    }
+  };
 
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
@@ -192,9 +285,19 @@ function App() {
     );
   }
 
+  const inFullscreenVoice = Boolean(activeVoiceChannelId && activeChannelId === activeVoiceChannelId);
+
   return (
-    <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans relative">
+    <div
+      style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className={`flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans relative ${
+        !isTauri() ? 'pt-safe' : ''
+      }`}
+    >
       <DesktopTitlebar />
+      <IosInstallBanner />
       {desktopUpdate && (
         <div className="bg-emerald-600/95 text-white px-4 py-1.5 text-xs font-medium flex items-center justify-center gap-3 flex-shrink-0 border-b border-white/10">
           <span>Доступно обновление Дисковод Desktop v{desktopUpdate.version}</span>
@@ -241,8 +344,21 @@ function App() {
         <ChannelsSidebar />
       </div>
 
-      <ChatArea />
-      <MembersSidebar />
+      {/* Mobile tab overrides (< md) */}
+      {mobileTab === 'notifications' ? (
+        <div className="flex-1 min-w-0 flex md:hidden">
+          <MobileNotificationsView />
+        </div>
+      ) : mobileTab === 'you' ? (
+        <div className="flex-1 min-w-0 flex md:hidden">
+          <MobileProfileView />
+        </div>
+      ) : null}
+
+      <div className={mobileTab === 'home' ? 'contents' : 'hidden md:contents'}>
+        <ChatArea />
+        <MembersSidebar />
+      </div>
 
       {/* Modals and Overlays */}
       <UserSettingsModal />
@@ -255,7 +371,7 @@ function App() {
       <IncomingCallOverlay />
       <VoicePipOverlay />
       {soundboardToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[295] px-4 py-2 rounded-full bg-[#15161a]/95 border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.65)] flex items-center gap-2 text-sm text-gray-100 pointer-events-none animate-popout-in">
+        <div className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-[295] px-4 py-2 rounded-full bg-[#15161a]/95 border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.65)] flex items-center gap-2 text-sm text-gray-100 pointer-events-none animate-popout-in">
           <span className="text-base leading-none">{soundboardToast.emoji}</span>
           <span className="font-semibold text-white">{soundboardToast.playedByName}</span>
           <span className="text-discord-gray-400">проиграл</span>
@@ -263,6 +379,7 @@ function App() {
         </div>
       )}
       </div>
+      {!isKeyboardOpen && !inFullscreenVoice && <MobileBottomNav />}
     </div>
   );
 }

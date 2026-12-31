@@ -1309,4 +1309,46 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     });
     assert.equal(validDowngrade.status, 200);
   });
+
+  test('Web Push VAPID key, subscribe, status and unsubscribe work', async () => {
+    const keyRes = await fetch(`${baseUrl}/api/push/vapid-public-key`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(keyRes.status, 200);
+    const { publicKey } = await keyRes.json();
+    assert.ok(typeof publicKey === 'string' && publicKey.length > 20);
+
+    const endpoint = 'https://push.example.com/sub/test-123';
+    const subRes = await fetch(`${baseUrl}/api/push/subscribe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        endpoint,
+        keys: { p256dh: 'test-p256dh-key', auth: 'test-auth-key' }
+      })
+    });
+    assert.equal(subRes.status, 201);
+
+    const statusRes = await fetch(`${baseUrl}/api/push/status`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.subscribedCount, 1);
+
+    const unsubRes = await fetch(`${baseUrl}/api/push/unsubscribe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ endpoint })
+    });
+    assert.equal(unsubRes.status, 200);
+    const unsubBody = await unsubRes.json();
+    assert.equal(unsubBody.removed, true);
+  });
 });

@@ -49,6 +49,7 @@ export interface MessageProps {
   onDelete: (messageId: string) => void;
   onJumpToMessage: (messageId: string) => void;
   onContextMenu?: (e: React.MouseEvent, id: string) => void;
+  onLongPress?: (message: Message) => void;
 }
 
 const QUICK_EMOJIS = ['👍', '😂', '❤️'];
@@ -71,7 +72,8 @@ export function MessageItem({
   onForward,
   onDelete,
   onJumpToMessage,
-  onContextMenu
+  onContextMenu,
+  onLongPress
 }: MessageProps) {
   const { setUserPopout, users, servers, activeServerId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif } = useAppStore();
   const [editValue, setEditValue] = useState(message.content || '');
@@ -82,6 +84,16 @@ export function MessageItem({
   const [playingYoutubeId, setPlayingYoutubeId] = useState<string | null>(null);
   const [msgCtx, setMsgCtx] = useState<{ x: number; y: number } | null>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
 
   useEffect(() => {
     if (!lightboxUrl) {
@@ -308,6 +320,29 @@ export function MessageItem({
   return (
     <div
       data-message-id={message.id}
+      onTouchStart={(e) => {
+        if (!onLongPress || isEditing) return;
+        const target = e.target as HTMLElement | null;
+        if (target && target.closest('button, a, input, video, audio')) return;
+        const t = e.touches[0];
+        if (!t) return;
+        longPressStartRef.current = { x: t.clientX, y: t.clientY };
+        longPressTimerRef.current = setTimeout(() => {
+          onLongPress(message);
+          longPressTimerRef.current = null;
+          longPressStartRef.current = null;
+        }, 450);
+      }}
+      onTouchMove={(e) => {
+        const start = longPressStartRef.current;
+        const t = e.touches[0];
+        if (!start || !t) return;
+        if (Math.abs(t.clientX - start.x) > 10 || Math.abs(t.clientY - start.y) > 10) {
+          clearLongPress();
+        }
+      }}
+      onTouchEnd={clearLongPress}
+      onTouchCancel={clearLongPress}
       onContextMenu={(e) => {
         if (onContextMenu) {
           onContextMenu(e, message.id);

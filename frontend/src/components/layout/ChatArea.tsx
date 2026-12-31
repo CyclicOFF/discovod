@@ -56,6 +56,7 @@ import { EmojiPicker } from '../chat/EmojiPicker';
 import { GifPicker } from '../chat/GifPicker';
 import { MessageItem } from '../chat/MessageItem';
 import { HomeUsersView } from '../home/HomeUsersView';
+import { MobileMessageSheet } from '../mobile/MobileMessageSheet';
 import { ScreenShareModal } from '../modals/ScreenShareModal';
 import { StreamVideo, VoiceRoomView } from '../voice/VoiceRoomView';
 
@@ -317,6 +318,7 @@ export function ChatArea() {
   const [focusedCallUserId, setFocusedCallUserId] = useState<string | null>(null);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [dmShareModalOpen, setDmShareModalOpen] = useState(false);
+  const [mobileSheetMessageId, setMobileSheetMessageId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1674,6 +1676,7 @@ export function ChatArea() {
                     threadCount={threadMsgs.length}
                     onDelete={handleDeleteMessage}
                     onJumpToMessage={(id) => jumpToMessage(id)}
+                    onLongPress={(m) => setMobileSheetMessageId(m.id)}
                   />
                 </React.Fragment>
               );
@@ -1684,7 +1687,7 @@ export function ChatArea() {
         </div>
 
         {/* Input area */}
-        <div className="px-4 pb-6 pt-1 flex-shrink-0 relative">
+        <div className="px-3 md:px-4 pb-3 md:pb-6 pt-1 flex-shrink-0 relative">
           {/* Emoji autocomplete */}
           {emojiQuery !== null && emojiCandidates.length > 0 && (
             <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md animate-popout-in">
@@ -1837,7 +1840,7 @@ export function ChatArea() {
                           ? `Медленный режим: подождите ${slowmodeRemainingSec} с...`
                           : `Написать в #${channelName}`
                   }
-                  className="bg-transparent border-none outline-none text-gray-200 w-full placeholder-discord-gray-400 disabled:opacity-60"
+                  className="bg-transparent border-none outline-none text-[16px] md:text-sm text-gray-200 w-full placeholder-discord-gray-400 disabled:opacity-60"
                 />
                 <button
                   type="button"
@@ -2542,6 +2545,46 @@ export function ChatArea() {
           </div>
         </div>
       )}
+
+      {/* Mobile Long-Press Action Sheet */}
+      {(() => {
+        const sheetMsg = mobileSheetMessageId ? messagesById.get(mobileSheetMessageId) || null : null;
+        const sheetIsOwn = Boolean(sheetMsg?.authorId && sheetMsg.authorId === currentUser?.id);
+        const sheetCanDelete = sheetIsOwn || canModerate || !sheetMsg?.authorId;
+        const sheetCanPin = sheetIsOwn || canModerate;
+        return (
+          <MobileMessageSheet
+            message={sheetMsg}
+            isOwn={sheetIsOwn}
+            canDelete={sheetCanDelete}
+            canPin={sheetCanPin}
+            isBookmarked={Boolean(sheetMsg && bookmarkedIds[sheetMsg.id])}
+            onClose={() => setMobileSheetMessageId(null)}
+            onReact={(emoji) => sheetMsg && handleToggleReaction(sheetMsg.id, emoji)}
+            onReply={() => {
+              if (!sheetMsg) return;
+              setReplyTo(sheetMsg);
+              inputRef.current?.focus();
+            }}
+            onCopy={() => {
+              if (sheetMsg?.content) {
+                navigator.clipboard.writeText(sheetMsg.content).catch(() => {});
+              }
+            }}
+            onToggleBookmark={() => sheetMsg && toggleBookmark(sheetMsg.id)}
+            onForward={() => {
+              if (!sheetMsg) return;
+              setForwardingMessage(sheetMsg);
+              setForwardSearch('');
+              setForwardComment('');
+              setForwardedTargets({});
+            }}
+            onEdit={() => sheetMsg && setEditingMessageId(sheetMsg.id)}
+            onTogglePin={() => sheetMsg && handleTogglePin(sheetMsg)}
+            onDelete={() => sheetMsg && handleDeleteMessage(sheetMsg.id)}
+          />
+        );
+      })()}
     </div>
   );
 }

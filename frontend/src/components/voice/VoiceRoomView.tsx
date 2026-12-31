@@ -505,7 +505,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               )}
             </div>
           ) : (
-            <div className="w-full max-w-5xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="w-full max-w-5xl grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
               {participants.map((p) => renderTile(p, false))}
             </div>
           )}
@@ -513,7 +513,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
 
         {/* Bottom Controls */}
         {isConnectedHere && (
-          <div className="h-20 flex items-center justify-center gap-3 border-t border-[#1e1f22] bg-[#18191c] flex-shrink-0 relative">
+          <div className="min-h-20 py-2 pb-safe flex items-center justify-center gap-2.5 sm:gap-3 border-t border-[#1e1f22] bg-[#18191c] flex-shrink-0 relative">
             <button
               type="button"
               onClick={() => voiceManager.toggleCamera()}
@@ -596,7 +596,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
 
       {/* Side Text Chat Panel */}
       {isChatOpen && (
-        <div className="w-[340px] max-w-[92vw] border-l border-white/[0.06] bg-discord-gray-600 flex flex-col flex-shrink-0 md:static absolute inset-y-0 right-0 z-40 shadow-2xl md:shadow-none">
+        <div className="w-full md:w-[340px] border-l border-white/[0.06] bg-discord-gray-600 flex flex-col flex-shrink-0 md:static absolute inset-0 md:inset-y-0 md:left-auto md:right-0 z-40 shadow-2xl md:shadow-none pb-safe">
           <div className="h-12 border-b border-white/[0.06] px-4 flex items-center justify-between flex-shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <MessageSquare className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />

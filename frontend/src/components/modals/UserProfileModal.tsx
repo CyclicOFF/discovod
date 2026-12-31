@@ -118,14 +118,14 @@ export function UserProfileModal() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[275] flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4 animate-backdrop-in"
+      className="fixed inset-0 z-[275] flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-0 md:p-4 animate-backdrop-in"
       onClick={() => setProfileModalUserId(null)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={theme.hasTheme ? theme.cardStyle : undefined}
         className={cn(
-          'w-full max-w-[600px] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-2 flex flex-col max-h-[88vh] animate-modal-in',
+          'w-full h-full max-h-full md:h-auto md:max-w-[600px] md:max-h-[88vh] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border-2 flex flex-col animate-modal-in pt-safe md:pt-0',
           !theme.hasTheme && 'bg-[var(--bg-floating)] border-[var(--border-subtle)]'
         )}
       >

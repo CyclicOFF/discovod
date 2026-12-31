@@ -10,6 +10,7 @@ import { channelsRouter } from './routes/channels.js';
 import { createDmsRouter } from './routes/dms.js';
 import { gifsRouter } from './routes/gifs.js';
 import { invitesRouter } from './routes/invites.js';
+import { pushRouter } from './routes/push.js';
 import { createServersRouter } from './routes/servers.js';
 import { createUsersRouter } from './routes/users.js';
 import { voiceRouter } from './routes/voice.js';
@@ -59,6 +60,7 @@ app.use('/api/dms', createDmsRouter(gateway));
 app.use('/api/gifs', gifsRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/voice', voiceRouter);
+app.use('/api/push', pushRouter);
 app.use('/api/webhooks', createWebhooksRouter(gateway));
 
 app.get('/api/messages', requireAuth, (_req, res) => {
