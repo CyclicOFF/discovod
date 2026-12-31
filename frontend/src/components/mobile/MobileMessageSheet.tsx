@@ -40,6 +40,7 @@ export function MobileMessageSheet({
 }: MobileMessageSheetProps) {
   useEffect(() => {
     if (!message) return;
+    window.getSelection()?.removeAllRanges();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -56,7 +57,7 @@ export function MobileMessageSheet({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#1f2025] rounded-t-2xl border-t border-white/[0.1] pb-safe shadow-2xl animate-sheet-up"
+        className="bg-[#1f2025] rounded-t-2xl border-t border-white/[0.1] pb-safe shadow-2xl animate-sheet-up select-none"
       >
         <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mt-2.5 mb-2" />
 

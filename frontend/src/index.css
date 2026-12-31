@@ -89,6 +89,24 @@
     background-color: rgba(88, 101, 242, 0.45);
     color: #ffffff;
   }
+
+  @media (max-width: 767px) {
+    html,
+    body,
+    * {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    input,
+    textarea,
+    [contenteditable="true"] {
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+  }
 }
 
 /* Custom thin scrollbars (Discord style) */
