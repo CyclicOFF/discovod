@@ -561,12 +561,12 @@ export function ServerSettingsModal() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-[3px] p-3 md:p-6 animate-backdrop-in"
+      className="fixed inset-0 z-[260] flex items-center justify-center bg-black/70 backdrop-blur-[3px] p-0 md:p-6 animate-backdrop-in"
       onClick={() => setServerSettings(null)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[1040px] h-[min(88vh,760px)] rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border border-white/[0.08] flex bg-[#2b2d31] animate-modal-in relative"
+        className="w-full h-full md:max-w-[1040px] md:h-[min(88vh,760px)] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border border-white/[0.08] flex bg-[#2b2d31] animate-modal-in relative pt-safe md:pt-0 pb-safe md:pb-0"
       >
         {/* Sidebar */}
         <div className="w-[210px] md:w-[236px] flex-shrink-0 bg-[#1e1f22] border-r border-white/[0.06] p-4 py-6 overflow-y-auto scrollbar-thin">

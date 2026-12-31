@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
   Copy,
   Gamepad2,
-  Menu,
   MessageCircle,
   MoreVertical,
   PhoneCall,
@@ -167,27 +167,28 @@ export function HomeUsersView() {
   return (
     <div className="flex-1 flex flex-col bg-discord-gray-600 min-w-0">
       {/* Header */}
-      <div className="h-12 border-b border-white/[0.06] flex items-center px-3 md:px-4 gap-3 flex-shrink-0">
+      <div className="pt-safe md:pt-0 bg-[var(--bg-primary)] border-b border-white/[0.06] flex-shrink-0">
+      <div className="h-12 flex items-center px-3 md:px-4 gap-2 md:gap-3">
         <button
           type="button"
           onClick={() => setMobileNavOpen(true)}
-          aria-label="Открыть меню"
-          className="md:hidden text-discord-gray-300 hover:text-white cursor-pointer flex-shrink-0 p-1"
+          aria-label="Назад к списку чатов"
+          className="md:hidden text-gray-200 hover:text-white active:bg-white/10 rounded-full cursor-pointer flex-shrink-0 p-1.5"
         >
-          <Menu className="w-5 h-5" />
+          <ArrowLeft className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2 font-bold text-white pr-3 border-r border-white/[0.08] flex-shrink-0">
+        <div className="hidden sm:flex items-center gap-2 font-bold text-white pr-3 border-r border-white/[0.08] flex-shrink-0">
           <Users className="w-5 h-5 text-discord-gray-400" />
-          <span className="hidden sm:inline">Пользователи</span>
+          <span>Пользователи</span>
         </div>
 
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1 overflow-x-auto scrollbar-none">
           <button
             type="button"
             onClick={() => setFilter('online')}
             className={cn(
-              'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors',
+              'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0',
               filter === 'online'
                 ? 'bg-[var(--bg-modifier-selected)] text-white'
                 : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
@@ -199,7 +200,7 @@ export function HomeUsersView() {
             type="button"
             onClick={() => setFilter('all')}
             className={cn(
-              'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors',
+              'px-2.5 py-1 rounded text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0',
               filter === 'all'
                 ? 'bg-[var(--bg-modifier-selected)] text-white'
                 : 'text-discord-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
@@ -210,17 +211,18 @@ export function HomeUsersView() {
           <button
             type="button"
             onClick={() => setQuickSwitcherOpen(true)}
-            className="ml-1 px-3 py-1 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer transition-colors whitespace-nowrap"
+            className="ml-auto md:ml-1 px-3 py-1 rounded bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-medium cursor-pointer transition-colors whitespace-nowrap flex-shrink-0"
           >
             Начать беседу
           </button>
         </div>
       </div>
+      </div>
 
       {/* 2-Column Body */}
       <div className="flex-1 flex min-h-0">
         {/* Left: Users list */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto px-6 py-4 scrollbar-thin">
+        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto px-4 md:px-6 py-4 pb-safe scrollbar-thin">
           {/* Search bar */}
           <div className="relative mb-5">
             <Search className="w-4 h-4 text-discord-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -229,7 +231,7 @@ export function HomeUsersView() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Поиск"
-              className="w-full h-9 pl-9 pr-9 rounded-[6px] bg-[#1e1f22] text-sm text-gray-200 placeholder-discord-gray-400 outline-none border border-white/[0.04] focus:border-discord-blue/70 transition-colors"
+              className="w-full h-9 pl-9 pr-9 rounded-[6px] bg-[#1e1f22] text-[16px] md:text-sm text-gray-200 placeholder-discord-gray-400 outline-none border border-white/[0.04] focus:border-discord-blue/70 transition-colors"
             />
             {search && (
               <button
