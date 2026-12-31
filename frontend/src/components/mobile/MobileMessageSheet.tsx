@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bookmark, Copy, Forward, MessageSquareReply, Pencil, Pin, Trash2 } from 'lucide-react';
 import type { Message } from '../../store/useAppStore';
@@ -38,8 +38,15 @@ export function MobileMessageSheet({
   onTogglePin,
   onDelete
 }: MobileMessageSheetProps) {
+  const [dragY, setDragY] = useState(0);
+  const [closing, setClosing] = useState(false);
+  const touchStartYRef = useRef<number | null>(null);
+  const touchStartTimeRef = useRef(0);
+
   useEffect(() => {
     if (!message) return;
+    setDragY(0);
+    setClosing(false);
     window.getSelection()?.removeAllRanges();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -50,14 +57,71 @@ export function MobileMessageSheet({
 
   if (!message) return null;
 
+  const dismissAnimated = () => {
+    setClosing(true);
+    setTimeout(() => {
+      setClosing(false);
+      setDragY(0);
+      onClose();
+    }, 180);
+  };
+
+  const backdropAlpha = closing
+    ? 0
+    : Math.max(0.1, 0.65 * (1 - dragY / 360));
+
   return createPortal(
     <div
-      onClick={onClose}
-      className="fixed inset-0 z-[320] bg-black/65 flex flex-col justify-end animate-backdrop-in md:hidden"
+      onClick={dismissAnimated}
+      style={{
+        backgroundColor: `rgba(0, 0, 0, ${backdropAlpha})`,
+        transition: dragY > 0 ? 'none' : 'background-color 180ms ease-out'
+      }}
+      className="fixed inset-0 z-[320] flex flex-col justify-end animate-backdrop-in md:hidden"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-[#1f2025] rounded-t-2xl border-t border-white/[0.1] pb-safe shadow-2xl animate-sheet-up select-none"
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (!t) return;
+          touchStartYRef.current = t.clientY;
+          touchStartTimeRef.current = Date.now();
+        }}
+        onTouchMove={(e) => {
+          const startY = touchStartYRef.current;
+          const t = e.touches[0];
+          if (startY === null || !t) return;
+          const dy = t.clientY - startY;
+          if (dy > 0) setDragY(dy);
+        }}
+        onTouchEnd={() => {
+          const startY = touchStartYRef.current;
+          touchStartYRef.current = null;
+          if (startY === null) return;
+          const dt = Math.max(1, Date.now() - touchStartTimeRef.current);
+          const velocity = dragY / dt;
+          if (dragY > 90 || velocity > 0.45) {
+            dismissAnimated();
+          } else {
+            setDragY(0);
+          }
+        }}
+        onTouchCancel={() => {
+          touchStartYRef.current = null;
+          setDragY(0);
+        }}
+        style={{
+          transform: closing ? 'translate3d(0, 100%, 0)' : `translate3d(0, ${dragY}px, 0)`,
+          transition:
+            dragY > 0 && !closing
+              ? 'none'
+              : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+        }}
+        className={
+          dragY === 0 && !closing
+            ? 'bg-[#1f2025] rounded-t-2xl border-t border-white/[0.1] pb-safe shadow-2xl animate-sheet-up select-none'
+            : 'bg-[#1f2025] rounded-t-2xl border-t border-white/[0.1] pb-safe shadow-2xl select-none'
+        }
       >
         <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mt-2.5 mb-2" />
 

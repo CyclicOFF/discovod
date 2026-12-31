@@ -54,7 +54,16 @@ function App() {
   } = useAppStore();
 
   const [viewportBox, setViewportBox] = useState<{ height: number; offsetTop: number } | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [navDragX, setNavDragX] = useState<number | null>(null);
+  const dragStateRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    locked: 'h' | 'v' | null;
+    initialOpen: boolean;
+    onMessageRow: boolean;
+    allowNav: boolean;
+  } | null>(null);
   const mobileInitDoneRef = useRef(false);
 
   useEffect(() => {
@@ -124,30 +133,94 @@ function App() {
     const target = e.target as HTMLElement | null;
     if (target && target.closest('input, textarea, select, [data-no-swipe]')) return;
     const touch = e.touches[0];
-    if (touch) {
-      touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    if (!touch) return;
+    dragStateRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: Date.now(),
+      locked: null,
+      initialOpen: mobileNavOpen,
+      onMessageRow: Boolean(target?.closest('[data-message-id]')),
+      allowNav: !mobileMembersOpen
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const d = dragStateRef.current;
+    if (!d || window.innerWidth >= 768 || mobileTab !== 'home') return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - d.startX;
+    const dy = touch.clientY - d.startY;
+
+    if (!d.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      d.locked = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'h' : 'v';
+    }
+    if (d.locked === 'v') return;
+
+    // Don't hijack message swipe-to-reply
+    if (!d.initialOpen && d.onMessageRow && dx < 0) return;
+    if (!d.allowNav) return;
+
+    const w = window.innerWidth;
+    if (d.initialOpen && dx < 0) {
+      setNavDragX(Math.max(-w, Math.min(0, dx)));
+    } else if (!d.initialOpen && dx > 0) {
+      setNavDragX(Math.max(-w, Math.min(0, -w + dx)));
     }
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start || window.innerWidth >= 768 || mobileTab !== 'home') return;
+    const d = dragStateRef.current;
+    dragStateRef.current = null;
+    if (!d || window.innerWidth >= 768 || mobileTab !== 'home') {
+      setNavDragX(null);
+      return;
+    }
     const touch = e.changedTouches[0];
-    if (!touch) return;
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
+    if (!touch) {
+      setNavDragX(null);
+      return;
+    }
+    const dx = touch.clientX - d.startX;
+    const dt = Math.max(1, Date.now() - d.startTime);
+    const velocity = dx / dt;
+    const w = window.innerWidth;
+
+    if (d.locked === 'h' && d.allowNav) {
+      if (d.initialOpen && dx < 0) {
+        const curX = Math.max(-w, Math.min(0, dx));
+        if (curX < -w * 0.25 || velocity < -0.35) {
+          setMobileNavOpen(false);
+        }
+        setNavDragX(null);
+        return;
+      }
+      if (!d.initialOpen && dx > 0) {
+        const curX = Math.max(-w, Math.min(0, -w + dx));
+        if (curX > -w * 0.72 || velocity > 0.35) {
+          setMobileNavOpen(true);
+        }
+        setNavDragX(null);
+        return;
+      }
+    }
+
+    setNavDragX(null);
+    const dy = touch.clientY - d.startY;
     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
 
     if (dx > 0) {
       if (mobileMembersOpen) setMobileMembersOpen(false);
-      else if (!mobileNavOpen) setMobileNavOpen(true);
-    } else {
-      if (mobileNavOpen) setMobileNavOpen(false);
-      else if (!mobileMembersOpen && useAppStore.getState().activeServerId !== 'home') {
-        setMobileMembersOpen(true);
-      }
+    } else if (!mobileNavOpen && !mobileMembersOpen && useAppStore.getState().activeServerId !== 'home') {
+      setMobileMembersOpen(true);
     }
+  };
+
+  const handleTouchCancel = () => {
+    dragStateRef.current = null;
+    setNavDragX(null);
   };
 
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
@@ -316,7 +389,9 @@ function App() {
           : undefined
       }
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
       className="relative app-root-shell flex flex-col w-full overflow-hidden text-gray-100 font-sans"
     >
       <DesktopTitlebar />
@@ -355,10 +430,29 @@ function App() {
         <ChannelsSidebar />
       </div>
 
+      {/* Mobile drag scrim behind MobileHomeShell while dragging */}
+      {navDragX !== null && mobileTab === 'home' && (
+        <div
+          className="fixed inset-0 z-[135] md:hidden bg-black pointer-events-none"
+          style={{
+            opacity: Math.max(0, Math.min(0.55, 0.55 * (1 + navDragX / (window.innerWidth || 390))))
+          }}
+        />
+      )}
+
       {/* Mobile Fullscreen Navigation Shell (< md, strictly below pt-safe!) */}
       <div
-        className={`absolute inset-0 z-[140] md:hidden transition-transform duration-200 ease-out ${
-          mobileNavOpen && mobileTab === 'home' ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+        style={
+          navDragX !== null
+            ? { transform: `translate3d(${navDragX}px, 0, 0)`, transition: 'none' }
+            : undefined
+        }
+        className={`absolute inset-0 z-[140] md:hidden transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          navDragX !== null
+            ? ''
+            : mobileNavOpen && mobileTab === 'home'
+              ? 'translate-x-0'
+              : '-translate-x-full pointer-events-none'
         }`}
       >
         <MobileHomeShell />
@@ -366,16 +460,16 @@ function App() {
 
       {/* Mobile tab overrides (< md) */}
       {mobileTab === 'notifications' ? (
-        <div className="flex-1 min-w-0 flex md:hidden">
+        <div className="flex-1 min-w-0 flex md:hidden animate-tab-in">
           <MobileNotificationsView />
         </div>
       ) : mobileTab === 'you' ? (
-        <div className="flex-1 min-w-0 flex md:hidden">
+        <div className="flex-1 min-w-0 flex md:hidden animate-tab-in">
           <MobileProfileView />
         </div>
       ) : null}
 
-      <div className={mobileTab === 'home' && !mobileNavOpen ? 'contents' : 'hidden md:contents'}>
+      <div className={mobileTab === 'home' && (!mobileNavOpen || navDragX !== null) ? 'contents' : 'hidden md:contents'}>
         <ChatArea />
         <MembersSidebar />
       </div>

@@ -91,6 +91,7 @@ export function MessageItem({
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeVibratedRef = useRef(false);
 
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
@@ -380,8 +381,21 @@ export function MessageItem({
           const dy = t.clientY - sStart.y;
           if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
             clearLongPress();
-            setSwipeX(Math.max(-64, dx));
+            const damped = dx < -52 ? -52 + (dx + 52) * 0.25 : dx;
+            const clamped = Math.max(-76, damped);
+            if (clamped <= -52 && !swipeVibratedRef.current) {
+              swipeVibratedRef.current = true;
+              try {
+                navigator.vibrate?.(10);
+              } catch {
+                // ignore
+              }
+            } else if (clamped > -52) {
+              swipeVibratedRef.current = false;
+            }
+            setSwipeX(clamped);
           } else if (swipeX !== 0 && dx > -8) {
+            swipeVibratedRef.current = false;
             setSwipeX(0);
           }
         }
@@ -392,14 +406,20 @@ export function MessageItem({
           onReply(message);
         }
         swipeStartRef.current = null;
+        swipeVibratedRef.current = false;
         setSwipeX(0);
       }}
       onTouchCancel={() => {
         clearLongPress();
         swipeStartRef.current = null;
+        swipeVibratedRef.current = false;
         setSwipeX(0);
       }}
-      style={swipeX !== 0 ? { transform: `translateX(${swipeX}px)`, transition: 'none' } : undefined}
+      style={
+        swipeX !== 0
+          ? { transform: `translate3d(${swipeX}px, 0, 0)`, transition: 'none' }
+          : { transition: 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)' }
+      }
       onContextMenu={(e) => {
         if (onContextMenu) {
           onContextMenu(e, message.id);
@@ -421,12 +441,21 @@ export function MessageItem({
         isHighlighted && 'bg-discord-blue/20!'
       )}
     >
-      {swipeX < -16 && (
+      {swipeX < -12 && (
         <div
-          className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-full pl-3 flex items-center text-discord-blue pointer-events-none"
-          style={{ opacity: Math.min(1, Math.abs(swipeX) / 52) }}
+          className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-full pl-2.5 flex items-center pointer-events-none"
+          style={{ opacity: Math.min(1, Math.abs(swipeX) / 48) }}
         >
-          <CornerUpLeft className="w-5 h-5" />
+          <div
+            className={cn(
+              'w-8 h-8 rounded-full flex items-center justify-center transition-all duration-150',
+              swipeX <= -52
+                ? 'bg-discord-blue text-white scale-110 shadow-lg'
+                : 'bg-white/10 text-discord-gray-200 scale-90'
+            )}
+          >
+            <CornerUpLeft className="w-4 h-4" />
+          </div>
         </div>
       )}
       {/* Hover Quick Actions */}
@@ -1017,7 +1046,7 @@ export function MessageItem({
                 type="button"
                 onClick={() => onToggleReaction(message.id, r.emoji)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-medium cursor-pointer transition-colors',
+                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-medium cursor-pointer transition-all duration-150 active:scale-90 animate-reaction-pop',
                   reactedByMe
                     ? 'bg-discord-blue/20 border-discord-blue text-[#c9cdfb]'
                     : 'bg-[#2b2d31] border-transparent text-gray-300 hover:border-discord-gray-500'

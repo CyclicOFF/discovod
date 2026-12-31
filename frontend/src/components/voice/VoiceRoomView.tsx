@@ -194,7 +194,7 @@ function VoiceParticipantTile({
       {activeReaction && (
         <div
           key={activeReaction.ts}
-          className="absolute top-2 left-2 z-30 w-10 h-10 rounded-full bg-black/75 border border-white/20 flex items-center justify-center text-2xl shadow-xl animate-bounce pointer-events-none"
+          className="absolute top-2 left-2 z-30 w-11 h-11 rounded-full bg-black/75 border border-white/20 flex items-center justify-center text-2xl shadow-xl animate-reaction-float pointer-events-none"
         >
           {activeReaction.emoji}
         </div>
@@ -552,7 +552,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               onClick={() => voiceManager.toggleCamera()}
               title={isCameraOn ? 'Выключить камеру' : 'Включить камеру'}
               className={cn(
-                'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
                 isCameraOn ? 'bg-white text-black' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
               )}
             >
@@ -570,7 +570,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               }}
               title={isScreenSharing ? 'Остановить трансляцию' : 'Демонстрация экрана'}
               className={cn(
-                'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
                 isScreenSharing ? 'bg-green-600 hover:bg-green-700 text-white' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
               )}
             >
@@ -624,7 +624,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               }}
               title={isMuted ? 'Включить микрофон' : 'Выключить микрофон'}
               className={cn(
-                'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
                 isMuted ? 'bg-white text-black' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
               )}
             >
@@ -639,7 +639,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               }}
               title={isDeafened ? 'Включить звук' : 'Выключить звук'}
               className={cn(
-                'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
                 isDeafened ? 'bg-white text-black' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
               )}
             >
@@ -650,7 +650,7 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               type="button"
               onClick={() => voiceManager.leaveChannel()}
               title="Отключиться"
-              className="w-12 h-12 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="w-12 h-12 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer"
             >
               <PhoneOff className="w-5 h-5" />
             </button>

@@ -268,7 +268,7 @@ export function MembersSidebar() {
         className={cn(
           'w-[260px] lg:w-[240px] bg-[var(--bg-secondary)] flex-shrink-0 flex flex-col',
           mobileMembersOpen
-            ? 'absolute inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none pb-safe'
+            ? 'absolute inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none pb-safe animate-drawer-right lg:animate-none'
             : 'hidden lg:flex relative'
         )}
       >
