@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AtSign, Bell, Bookmark, CheckCheck, Hash, MessageSquare } from 'lucide-react';
+import { ArrowLeft, AtSign, Bell, Bookmark, CheckCheck, Hash, MessageSquare } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { BookmarkedMessage } from '../../lib/api';
 import { cn } from '../../lib/utils';
@@ -18,6 +18,7 @@ export function MobileNotificationsView() {
     setActiveChannel,
     setActiveDm,
     setMobileTab,
+    setMobileNavOpen,
     markChannelAsRead
   } = useAppStore();
 
@@ -117,6 +118,17 @@ export function MobileNotificationsView() {
     <div className="flex-1 flex flex-col min-w-0 bg-[var(--bg-primary)] overflow-hidden">
       <div className="h-12 px-4 flex items-center justify-between border-b border-white/[0.06] bg-[var(--bg-secondary)] flex-shrink-0">
         <div className="flex items-center gap-2 font-bold text-white">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('home');
+              setMobileNavOpen(true);
+            }}
+            aria-label="Назад"
+            className="p-1.5 -ml-1.5 rounded-full text-gray-200 active:bg-white/10 cursor-pointer"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
           <Bell className="w-5 h-5 text-discord-blue" />
           <span>Уведомления</span>
         </div>

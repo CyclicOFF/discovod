@@ -48,7 +48,7 @@ function SidebarTooltip({ tooltip }: { tooltip: TooltipState | null }) {
 
   return createPortal(
     <div
-      className="fixed z-[300] pointer-events-none px-3 py-1.5 rounded-md bg-[var(--bg-floating)] text-[var(--text-header)] text-sm font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.55)] border border-[var(--border-subtle)] whitespace-nowrap animate-tooltip-in"
+      className="hidden md:block fixed z-[300] pointer-events-none px-3 py-1.5 rounded-md bg-[var(--bg-floating)] text-[var(--text-header)] text-sm font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.55)] border border-[var(--border-subtle)] whitespace-nowrap animate-tooltip-in"
       style={{ top, left }}
     >
       <span

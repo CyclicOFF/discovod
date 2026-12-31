@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ban, Check, Clock, Gamepad2, User as UserIcon, UserMinus } from 'lucide-react';
+import { ArrowLeft, Ban, Check, Clock, Gamepad2, User as UserIcon, UserMinus } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerRole, UserPublic } from '../../lib/api';
@@ -266,12 +266,23 @@ export function MembersSidebar() {
       )}
       <div
         className={cn(
-          'w-[240px] bg-[var(--bg-secondary)] flex-shrink-0 flex flex-col',
+          'w-[260px] lg:w-[240px] bg-[var(--bg-secondary)] flex-shrink-0 flex flex-col',
           mobileMembersOpen
-            ? 'fixed inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none'
+            ? 'absolute inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none pb-safe'
             : 'hidden lg:flex relative'
         )}
       >
+      <div className="lg:hidden h-12 px-3 flex items-center gap-2 border-b border-white/[0.06] flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobileMembersOpen(false)}
+          aria-label="Закрыть участников"
+          className="p-1.5 rounded-full text-discord-gray-300 hover:text-white cursor-pointer"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <span className="font-bold text-white text-sm">Участники</span>
+      </div>
       <div className="px-2 py-4 flex-1 overflow-y-auto scrollbar-thin">
         {groups.map((group) => (
           <div key={group.category} className="mb-5">

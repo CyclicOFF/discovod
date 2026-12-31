@@ -14,7 +14,7 @@ import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { IncomingCallOverlay } from './components/voice/IncomingCallOverlay';
 import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
 import { IosInstallBanner } from './components/mobile/IosInstallBanner';
-import { MobileBottomNav } from './components/mobile/MobileBottomNav';
+import { MobileHomeShell } from './components/mobile/MobileHomeShell';
 import { MobileNotificationsView } from './components/mobile/MobileNotificationsView';
 import { MobileProfileView } from './components/mobile/MobileProfileView';
 import { AuthScreen } from './components/auth/AuthScreen';
@@ -50,14 +50,20 @@ function App() {
     setActiveChannel,
     setActiveServer,
     servers,
-    activeVoiceChannelId,
-    activeChannelId,
     soundboardToast
   } = useAppStore();
 
-  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const mobileInitDoneRef = useRef(false);
+
+  useEffect(() => {
+    if (!currentUser || mobileInitDoneRef.current) return;
+    mobileInitDoneRef.current = true;
+    if (window.innerWidth < 768) {
+      setMobileNavOpen(true);
+    }
+  }, [currentUser, setMobileNavOpen]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.visualViewport) return;
@@ -65,12 +71,10 @@ function App() {
     const update = () => {
       const mobile = window.innerWidth < 768;
       if (!mobile) {
-        setIsKeyboardOpen(false);
         setViewportHeight(null);
         return;
       }
       setViewportHeight(vv.height);
-      setIsKeyboardOpen(window.innerHeight - vv.height > 150);
     };
     update();
     vv.addEventListener('resize', update);
@@ -285,14 +289,12 @@ function App() {
     );
   }
 
-  const inFullscreenVoice = Boolean(activeVoiceChannelId && activeChannelId === activeVoiceChannelId);
-
   return (
     <div
       style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className={`flex flex-col h-[100dvh] w-full overflow-hidden bg-discord-gray-600 text-gray-100 font-sans relative ${
+      className={`flex flex-col h-[100dvh] w-full overflow-hidden bg-[var(--bg-tertiary)] text-gray-100 font-sans relative ${
         !isTauri() ? 'pt-safe' : ''
       }`}
     >
@@ -325,23 +327,20 @@ function App() {
           </button>
         </div>
       )}
-      <div className="flex flex-1 min-h-0 w-full overflow-hidden relative">
-      {/* Mobile Left Drawer Backdrop */}
-      {mobileNavOpen && (
-        <div
-          onClick={() => setMobileNavOpen(false)}
-          className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-[1px] md:hidden animate-backdrop-in"
-        />
-      )}
-
-      {/* Left Navigation (static on md+, slide-out drawer on mobile) */}
-      <div
-        className={`fixed inset-y-0 left-0 z-[140] flex transition-transform duration-200 ease-out md:static md:translate-x-0 md:z-auto flex-shrink-0 ${
-          mobileNavOpen ? 'translate-x-0 shadow-[0_0_40px_rgba(0,0,0,0.75)]' : '-translate-x-full'
-        }`}
-      >
+      <div className="flex flex-1 min-h-0 w-full overflow-hidden relative bg-discord-gray-600">
+      {/* Desktop Left Navigation (md+) */}
+      <div className="hidden md:flex flex-shrink-0">
         <ServersSidebar />
         <ChannelsSidebar />
+      </div>
+
+      {/* Mobile Fullscreen Navigation Shell (< md, strictly below pt-safe!) */}
+      <div
+        className={`absolute inset-0 z-[140] md:hidden transition-transform duration-200 ease-out ${
+          mobileNavOpen && mobileTab === 'home' ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+        }`}
+      >
+        <MobileHomeShell />
       </div>
 
       {/* Mobile tab overrides (< md) */}
@@ -379,7 +378,6 @@ function App() {
         </div>
       )}
       </div>
-      {!isKeyboardOpen && !inFullscreenVoice && <MobileBottomNav />}
     </div>
   );
 }

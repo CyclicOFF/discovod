@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellOff, LogOut, Pencil, Settings } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, LogOut, Pencil, Settings } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { UserStatus } from '../../lib/api';
 import { disableWebPush, enableWebPush, getCurrentPushSubscription } from '../../lib/push';
@@ -12,7 +12,7 @@ import { StyledDisplayName } from '../common/StyledDisplayName';
 const STATUS_OPTIONS: Array<Exclude<UserStatus, 'offline'>> = ['online', 'idle', 'dnd', 'invisible'];
 
 export function MobileProfileView() {
-  const { currentUser, setCurrentUser, openSettingsTab, logout } = useAppStore();
+  const { currentUser, setCurrentUser, openSettingsTab, logout, setMobileTab, setMobileNavOpen } = useAppStore();
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMsg, setPushMsg] = useState<string | null>(null);
@@ -61,6 +61,17 @@ export function MobileProfileView() {
       {/* Banner */}
       <div className="h-32 relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
         {bannerSrc && <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileTab('home');
+            setMobileNavOpen(true);
+          }}
+          aria-label="Назад"
+          className="absolute top-3 left-3 w-9 h-9 rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
         <button
           type="button"
           onClick={() => openSettingsTab('account')}

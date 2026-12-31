@@ -1,0 +1,782 @@
+import { useMemo, useState } from 'react';
+import {
+  Bell,
+  BellOff,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Gamepad2,
+  Hash,
+  Headphones,
+  Lock,
+  MessageCircle,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Plus,
+  Search,
+  UserPlus,
+  Users,
+  Volume2
+} from 'lucide-react';
+import { api, resolveAssetUrl } from '../../lib/api';
+import type { DmChannel } from '../../lib/api';
+import { cn } from '../../lib/utils';
+import { voiceManager } from '../../lib/webrtc';
+import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import type { Message } from '../../store/useAppStore';
+import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
+import { StyledDisplayName } from '../common/StyledDisplayName';
+
+function formatRelativeShort(ts?: number): string {
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'сейчас';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} м.`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} ч.`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays} д.`;
+  const diffMonths = Math.floor(diffDays / 30);
+  return `${diffMonths} мес.`;
+}
+
+function getLastMessagePreview(msgs: Message[], currentUserId?: string): { text: string; ts?: number } {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.type === 'divider') continue;
+    if (m.callInfo) {
+      const label =
+        m.callInfo.status === 'active'
+          ? 'Идёт звонок'
+          : m.callInfo.status === 'missed'
+            ? 'Пропущенный звонок'
+            : 'Звонок завершён';
+      return { text: label, ts: m.createdAt };
+    }
+    const prefix = m.authorId && currentUserId && m.authorId === currentUserId ? 'Вы: ' : m.author?.name ? `${m.author.name}: ` : '';
+    const body = m.content?.trim() || (m.attachments?.length ? 'Вложение' : m.poll ? 'Опрос' : 'Сообщение');
+    return { text: `${prefix}${body}`, ts: m.createdAt };
+  }
+  return { text: 'Нет сообщений', ts: undefined };
+}
+
+export function MobileHomeShell() {
+  const {
+    servers,
+    dms,
+    users,
+    currentUser,
+    activeServerId,
+    activeChannelId,
+    activeDmId,
+    setActiveServer,
+    setActiveChannel,
+    setActiveDm,
+    setMobileNavOpen,
+    setMobileTab,
+    setQuickSwitcherOpen,
+    setCreateServerOpen,
+    setServerSettings,
+    messagesByChannel,
+    readStates,
+    mutedChannels,
+    voiceStates,
+    userActivities,
+    activeVoiceChannelId,
+    isMuted,
+    isDeafened,
+    toggleMute,
+    toggleDeafen
+  } = useAppStore();
+
+  const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
+  const [inviteCopied, setInviteCopied] = useState(false);
+
+  const usersById = useMemo(() => {
+    const map = new Map(users.map((u) => [u.id, u]));
+    if (currentUser) map.set(currentUser.id, currentUser);
+    return map;
+  }, [users, currentUser]);
+
+  const activeVoiceUserIds = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [chId, list] of Object.entries(voiceStates)) {
+      for (const p of list) {
+        map.set(p.userId, chId);
+      }
+    }
+    return map;
+  }, [voiceStates]);
+
+  const unreadTotal = useMemo(() => {
+    let total = 0;
+    const myId = currentUser?.id;
+    for (const s of servers) {
+      for (const ch of s.channels) {
+        if (ch.type !== 'text' || mutedChannels[ch.id]) continue;
+        const lastRead = readStates[ch.id] || 0;
+        for (const m of messagesByChannel[ch.id] || []) {
+          if (m.type !== 'divider' && m.authorId !== myId && (m.createdAt || 0) > lastRead) total++;
+        }
+      }
+    }
+    for (const d of dms) {
+      if (mutedChannels[d.id]) continue;
+      const lastRead = readStates[d.id] || 0;
+      for (const m of messagesByChannel[d.id] || []) {
+        if (m.type !== 'divider' && m.authorId !== myId && (m.createdAt || 0) > lastRead) total++;
+      }
+    }
+    return total;
+  }, [servers, dms, messagesByChannel, readStates, mutedChannels, currentUser?.id]);
+
+  const dmUnreadCount = useMemo(() => {
+    let total = 0;
+    const myId = currentUser?.id;
+    for (const d of dms) {
+      if (mutedChannels[d.id]) continue;
+      const lastRead = readStates[d.id] || 0;
+      for (const m of messagesByChannel[d.id] || []) {
+        if (m.type !== 'divider' && m.authorId !== myId && (m.createdAt || 0) > lastRead) total++;
+      }
+    }
+    return total;
+  }, [dms, messagesByChannel, readStates, mutedChannels, currentUser?.id]);
+
+  const activeServer = activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
+  const canManageServer = Boolean(
+    activeServer &&
+      (hasServerPermission(activeServer, currentUser?.id, 'MANAGE_SERVER') ||
+        hasServerPermission(activeServer, currentUser?.id, 'MANAGE_ROLES') ||
+        hasServerPermission(activeServer, currentUser?.id, 'MANAGE_CHANNELS'))
+  );
+
+  const getDmOtherMember = (dm: DmChannel) => {
+    const otherId = dm.memberIds.find((id) => id !== currentUser?.id);
+    if (!otherId) return undefined;
+    const fromUsers = usersById.get(otherId);
+    if (fromUsers) return fromUsers;
+    const fromMembers = dm.members?.find((m) => m.id === otherId);
+    if (!fromMembers) return undefined;
+    return {
+      ...fromMembers,
+      status: 'offline' as const,
+      nameEffect: null,
+      nameColorPrimary: null,
+      nameColorSecondary: null
+    };
+  };
+
+  const getDmTitle = (dm: DmChannel) => {
+    if (dm.type === 'group') {
+      if (dm.name) return dm.name;
+      const names = dm.memberIds
+        .filter((id) => id !== currentUser?.id)
+        .map((id) => usersById.get(id)?.displayName || dm.members?.find((m) => m.id === id)?.displayName)
+        .filter(Boolean);
+      return names.length > 0 ? names.join(', ') : 'Групповой чат';
+    }
+    return getDmOtherMember(dm)?.displayName || 'Личный чат';
+  };
+
+  const sortedDms = useMemo(() => {
+    return [...dms].sort((a, b) => {
+      const msgsA = messagesByChannel[a.id] || [];
+      const msgsB = messagesByChannel[b.id] || [];
+      const lastA = msgsA.length > 0 ? msgsA[msgsA.length - 1]?.createdAt || 0 : 0;
+      const lastB = msgsB.length > 0 ? msgsB[msgsB.length - 1]?.createdAt || 0 : 0;
+      return lastB - lastA;
+    });
+  }, [dms, messagesByChannel]);
+
+  const activeContacts = useMemo(() => {
+    return users.filter(
+      (u) =>
+        u.id !== currentUser?.id &&
+        u.status !== 'offline' &&
+        u.status !== 'invisible' &&
+        (activeVoiceUserIds.has(u.id) || Boolean(userActivities[u.id]))
+    );
+  }, [users, currentUser?.id, activeVoiceUserIds, userActivities]);
+
+  const handleCopyInvite = async () => {
+    if (!activeServer) return;
+    try {
+      const res = await api.createServerInvite(activeServer.id, {});
+      const url = `${window.location.origin}/?invite=${res.invite.code}`;
+      await navigator.clipboard.writeText(url);
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const activeVoiceChannelName = useMemo(() => {
+    if (!activeVoiceChannelId) return '';
+    for (const s of servers) {
+      const ch = s.channels.find((c) => c.id === activeVoiceChannelId);
+      if (ch) return ch.name;
+    }
+    const dm = dms.find((d) => d.id === activeVoiceChannelId);
+    if (dm) return getDmTitle(dm);
+    return 'Голосовой канал';
+  }, [activeVoiceChannelId, servers, dms]);
+
+  const serverOnlineCount = useMemo(() => {
+    if (!activeServer) return 0;
+    return activeServer.members.filter((m) => {
+      const u = usersById.get(m.userId);
+      return u && u.status !== 'offline' && u.status !== 'invisible';
+    }).length;
+  }, [activeServer, usersById]);
+
+  const selfAvatar = resolveAssetUrl(currentUser?.avatarUrl);
+
+  return (
+    <div className="flex h-full w-full bg-[var(--bg-tertiary)] relative overflow-hidden">
+      {/* Left Server Rail (Discord iOS style) */}
+      <div className="w-[68px] flex-shrink-0 flex flex-col items-center pt-3 pb-28 overflow-y-auto scrollbar-none gap-2">
+        {/* Home / Messages Button */}
+        <div className="relative flex items-center justify-center w-full">
+          <div
+            className={cn(
+              'absolute left-0 w-1 rounded-r-full bg-white transition-all',
+              activeServerId === 'home' ? 'h-9 opacity-100' : dmUnreadCount > 0 ? 'h-2 opacity-100' : 'h-0 opacity-0'
+            )}
+          />
+          <button
+            type="button"
+            aria-label="Сообщения"
+            onClick={() => setActiveServer('home')}
+            className={cn(
+              'w-12 h-12 rounded-[16px] flex items-center justify-center transition-colors cursor-pointer relative',
+              activeServerId === 'home'
+                ? 'bg-discord-blue text-white shadow-[0_4px_16px_rgba(88,101,242,0.4)]'
+                : 'bg-[var(--bg-primary)] text-gray-200'
+            )}
+          >
+            <MessageCircle className="w-6 h-6" />
+            {dmUnreadCount > 0 && activeServerId !== 'home' && (
+              <span className="absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] border-2 border-[var(--bg-tertiary)] text-[10px] font-bold text-white flex items-center justify-center">
+                {dmUnreadCount > 99 ? '99+' : dmUnreadCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="w-8 h-[2px] rounded-full bg-white/10 my-0.5 flex-shrink-0" />
+
+        {/* Server Icons */}
+        {servers.map((srv) => {
+          const isSelected = activeServerId === srv.id;
+          const iconSrc = resolveAssetUrl(srv.iconUrl);
+          let srvMentions = 0;
+          let srvUnread = false;
+          const uname = currentUser?.username?.toLowerCase();
+          const mentionRe = uname
+            ? new RegExp(`@${uname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zA-Z0-9_.-])`, 'i')
+            : null;
+          for (const ch of srv.channels) {
+            if (ch.type !== 'text' || mutedChannels[ch.id]) continue;
+            const lastRead = readStates[ch.id] || 0;
+            for (const m of messagesByChannel[ch.id] || []) {
+              if (m.type === 'divider' || m.authorId === currentUser?.id) continue;
+              if ((m.createdAt || 0) > lastRead) {
+                srvUnread = true;
+                if (m.content && (/@(everyone|here)\b/i.test(m.content) || mentionRe?.test(m.content))) {
+                  srvMentions++;
+                }
+              }
+            }
+          }
+
+          return (
+            <div key={srv.id} className="relative flex items-center justify-center w-full flex-shrink-0">
+              <div
+                className={cn(
+                  'absolute left-0 w-1 rounded-r-full bg-white transition-all',
+                  isSelected ? 'h-9 opacity-100' : srvUnread ? 'h-2 opacity-100' : 'h-0 opacity-0'
+                )}
+              />
+              <button
+                type="button"
+                aria-label={srv.name}
+                onClick={() => setActiveServer(srv.id)}
+                className={cn(
+                  'w-12 h-12 rounded-[16px] flex items-center justify-center overflow-hidden text-lg font-semibold cursor-pointer relative',
+                  isSelected ? 'bg-discord-blue text-white' : 'bg-[var(--bg-primary)] text-gray-100'
+                )}
+              >
+                {iconSrc ? (
+                  <img src={iconSrc} alt={srv.name} className="w-full h-full object-cover" />
+                ) : (
+                  srv.name.charAt(0).toUpperCase()
+                )}
+              </button>
+              {srvMentions > 0 && (
+                <span className="absolute -bottom-0.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] border-2 border-[var(--bg-tertiary)] text-[10px] font-bold text-white flex items-center justify-center pointer-events-none">
+                  {srvMentions > 99 ? '99+' : srvMentions}
+                </span>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Add Server */}
+        <button
+          type="button"
+          aria-label="Добавить сервер"
+          onClick={() => setCreateServerOpen(true)}
+          className="w-12 h-12 rounded-[16px] bg-[var(--bg-primary)] text-emerald-400 flex items-center justify-center cursor-pointer flex-shrink-0 mt-0.5"
+        >
+          <Plus className="w-6 h-6" />
+        </button>
+      </div>
+
+      {/* Main Rounded Card (Messages or Server Channels) */}
+      <div className="flex-1 min-w-0 bg-[var(--bg-secondary)] rounded-tl-[22px] border-t border-l border-white/[0.06] flex flex-col overflow-hidden">
+        {activeServerId === 'home' ? (
+          <>
+            {/* Messages Header (Discord iOS screenshot 2) */}
+            <div className="px-4 pt-4 pb-2.5 flex-shrink-0">
+              <h1 className="text-[22px] font-extrabold text-white tracking-tight">Сообщения</h1>
+            </div>
+
+            {/* Search + Add Friends + New DM */}
+            <div className="px-3.5 pb-3 flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                aria-label="Поиск"
+                onClick={() => setQuickSwitcherOpen(true)}
+                className="w-9 h-9 rounded-full bg-white/[0.08] text-gray-200 flex items-center justify-center cursor-pointer flex-shrink-0 active:bg-white/[0.15]"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDm(null);
+                  setMobileNavOpen(false);
+                }}
+                className="flex-1 h-9 rounded-full bg-white/[0.08] text-gray-100 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer active:bg-white/[0.15] min-w-0"
+              >
+                <UserPlus className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">Пользователи</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Новый чат"
+                onClick={() => setQuickSwitcherOpen(true)}
+                className="w-9 h-9 rounded-full bg-discord-blue text-white flex items-center justify-center cursor-pointer flex-shrink-0 active:opacity-90"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Active Contacts Horizontal Strip */}
+            {activeContacts.length > 0 && (
+              <div className="px-3.5 pb-3 flex items-stretch gap-2.5 overflow-x-auto scrollbar-none flex-shrink-0">
+                {activeContacts.slice(0, 10).map((u) => {
+                  const uAvatar = resolveAssetUrl(u.avatarUrl);
+                  const act = userActivities[u.id];
+                  const inVoice = activeVoiceUserIds.has(u.id);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await api.openDirectDm(u.id);
+                          useAppStore.getState().upsertDm(res.dm);
+                          setActiveDm(res.dm.id);
+                          setMobileNavOpen(false);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="min-w-[168px] max-w-[190px] p-2.5 rounded-2xl bg-white/[0.06] border border-white/[0.06] flex items-center gap-2.5 text-left cursor-pointer active:bg-white/[0.1] flex-shrink-0"
+                    >
+                      <div className="w-10 h-10 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white font-bold overflow-visible">
+                        {uAvatar ? (
+                          <img src={uAvatar} alt={u.displayName} className="w-full h-full object-cover rounded-full" />
+                        ) : (
+                          u.displayName.charAt(0).toUpperCase()
+                        )}
+                        <StatusBadge
+                          status={u.status}
+                          size={14}
+                          cutoutColor="#2e3038"
+                          className="absolute -bottom-0.5 -right-0.5"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-bold text-white truncate">{u.displayName}</div>
+                        <div className="text-[11px] text-emerald-400 flex items-center gap-1 truncate">
+                          {inVoice ? (
+                            <>
+                              <Volume2 className="w-3 h-3 flex-shrink-0" />
+                              <span className="truncate">В голосовом</span>
+                            </>
+                          ) : act ? (
+                            <>
+                              <Gamepad2 className="w-3 h-3 text-indigo-300 flex-shrink-0" />
+                              <span className="truncate text-indigo-300">{act.name}</span>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* DM List */}
+            <div className="flex-1 overflow-y-auto px-2.5 pb-28 scrollbar-thin">
+              {sortedDms.length === 0 ? (
+                <div className="px-4 py-10 text-center text-sm text-discord-gray-400">
+                  Пока нет диалогов. Нажмите «Пользователи», чтобы начать переписку.
+                </div>
+              ) : (
+                sortedDms.map((dm) => {
+                  const other = getDmOtherMember(dm);
+                  const avatarSrc = other ? resolveAssetUrl(other.avatarUrl) : undefined;
+                  const title = getDmTitle(dm);
+                  const isCurrent = activeDmId === dm.id;
+                  const msgs = messagesByChannel[dm.id] || [];
+                  const preview = getLastMessagePreview(msgs, currentUser?.id);
+                  const lastRead = readStates[dm.id] || 0;
+                  const isMutedCh = Boolean(mutedChannels[dm.id]);
+                  const hasUnread =
+                    !isMutedCh &&
+                    msgs.some((m) => m.type !== 'divider' && (m.createdAt || 0) > lastRead && m.authorId !== currentUser?.id);
+
+                  return (
+                    <button
+                      key={dm.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveDm(dm.id);
+                        setMobileNavOpen(false);
+                      }}
+                      className={cn(
+                        'w-full flex items-center gap-3 px-2.5 py-2.5 rounded-2xl text-left cursor-pointer transition-colors mb-0.5',
+                        isCurrent ? 'bg-white/[0.09]' : 'active:bg-white/[0.06]'
+                      )}
+                    >
+                      <div className="w-11 h-11 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-sm font-bold">
+                        {dm.type === 'group' ? (
+                          <Users className="w-5 h-5" />
+                        ) : avatarSrc ? (
+                          <img src={avatarSrc} alt={title} className="w-full h-full object-cover rounded-full" />
+                        ) : (
+                          title.charAt(0).toUpperCase()
+                        )}
+                        {dm.type === 'direct' && other && (
+                          <StatusBadge
+                            status={other.status}
+                            size={15}
+                            cutoutColor="var(--bg-secondary)"
+                            className="absolute -bottom-0.5 -right-0.5"
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className={cn('text-[15px] truncate', hasUnread ? 'font-bold text-white' : 'font-semibold text-gray-100')}>
+                            {dm.type === 'direct' && other && other.status !== 'offline' && other.status !== 'invisible' ? (
+                              <StyledDisplayName
+                                name={title}
+                                effect={other.nameEffect}
+                                primaryColor={other.nameColorPrimary}
+                                secondaryColor={other.nameColorSecondary}
+                              />
+                            ) : (
+                              title
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 flex-shrink-0 text-[11px] text-discord-gray-400">
+                            {isMutedCh && <BellOff className="w-3 h-3" />}
+                            <span>{formatRelativeShort(preview.ts)}</span>
+                          </div>
+                        </div>
+                        <div
+                          className={cn(
+                            'text-[13px] truncate mt-0.5',
+                            hasUnread ? 'text-gray-200 font-medium' : 'text-discord-gray-400'
+                          )}
+                        >
+                          {preview.text}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </>
+        ) : activeServer ? (
+          <>
+            {/* Server Header (Discord iOS screenshot 3) */}
+            <div className="px-4 pt-4 pb-2 flex items-start justify-between gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (canManageServer) {
+                    setServerSettings({ serverId: activeServer.id, tab: 'overview' });
+                  }
+                }}
+                className="text-left min-w-0 cursor-pointer"
+              >
+                <div className="flex items-center gap-1 text-[20px] font-extrabold text-white tracking-tight">
+                  <span className="truncate">{activeServer.name}</span>
+                  {canManageServer && <ChevronRight className="w-4 h-4 text-discord-gray-400 flex-shrink-0 mt-0.5" />}
+                </div>
+                <div className="text-[12px] text-discord-gray-400 mt-0.5">
+                  {activeServer.members.length} участн. • В сети: {serverOnlineCount}
+                </div>
+              </button>
+            </div>
+
+            {/* Search + Invite */}
+            <div className="px-3.5 pb-3 flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setQuickSwitcherOpen(true)}
+                className="flex-1 h-9 rounded-full bg-white/[0.08] text-discord-gray-300 text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer active:bg-white/[0.15]"
+              >
+                <Search className="w-4 h-4" />
+                <span>Поиск</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Пригласить на сервер"
+                onClick={handleCopyInvite}
+                className="w-9 h-9 rounded-full bg-white/[0.08] text-gray-100 flex items-center justify-center cursor-pointer active:bg-white/[0.15] flex-shrink-0"
+              >
+                {inviteCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <UserPlus className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {/* Categories & Channels */}
+            <div className="flex-1 overflow-y-auto px-2 pb-28 scrollbar-thin">
+              {(() => {
+                const cats = [...(activeServer.categories || [])].sort((a, b) => a.position - b.position);
+                const uncategorized = activeServer.channels.filter((c) => !c.categoryId);
+
+                const renderChannel = (ch: (typeof activeServer.channels)[number]) => {
+                  const isActive = activeChannelId === ch.id;
+                  const lastRead = readStates[ch.id] || 0;
+                  const isMutedCh = Boolean(mutedChannels[ch.id]);
+                  const msgs = messagesByChannel[ch.id] || [];
+                  const hasUnread =
+                    ch.type === 'text' &&
+                    !isMutedCh &&
+                    !isActive &&
+                    msgs.some((m) => m.type !== 'divider' && (m.createdAt || 0) > lastRead && m.authorId !== currentUser?.id);
+                  const vpList = ch.type === 'voice' ? voiceStates[ch.id] || [] : [];
+
+                  return (
+                    <div key={ch.id} className="mb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveChannel(ch.id);
+                          setMobileNavOpen(false);
+                        }}
+                        className={cn(
+                          'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-[15px] cursor-pointer transition-colors',
+                          isActive
+                            ? 'bg-white/[0.11] text-white font-semibold'
+                            : hasUnread
+                              ? 'text-white font-semibold active:bg-white/[0.06]'
+                              : isMutedCh
+                                ? 'text-discord-gray-400/60 active:bg-white/[0.06]'
+                                : 'text-discord-gray-300 active:bg-white/[0.06]'
+                        )}
+                      >
+                        {ch.type === 'voice' ? (
+                          <Volume2 className={cn('w-5 h-5 flex-shrink-0', vpList.length > 0 ? 'text-emerald-400' : 'text-discord-gray-400')} />
+                        ) : ch.isPrivate ? (
+                          <Lock className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+                        ) : (
+                          <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+                        )}
+                        <span className="truncate flex-1">{ch.name}</span>
+                        {hasUnread && <span className="w-2 h-2 rounded-full bg-white flex-shrink-0" />}
+                      </button>
+
+                      {ch.type === 'voice' && vpList.length > 0 && (
+                        <div className="pl-10 pr-2 py-1 flex flex-col gap-1.5">
+                          {vpList.map((vp) => {
+                            const u = usersById.get(vp.userId);
+                            const uAvatar = resolveAssetUrl(u?.avatarUrl);
+                            return (
+                              <div key={vp.userId} className="flex items-center gap-2 text-[13px] text-gray-200">
+                                <div className="w-6 h-6 rounded-full bg-discord-blue flex items-center justify-center text-[10px] font-bold text-white overflow-hidden flex-shrink-0">
+                                  {uAvatar ? (
+                                    <img src={uAvatar} alt={u?.displayName || ''} className="w-full h-full object-cover" />
+                                  ) : (
+                                    (u?.displayName || 'У').charAt(0).toUpperCase()
+                                  )}
+                                </div>
+                                <span className="truncate flex-1">{u?.displayName || 'Участник'}</span>
+                                {vp.muted && <MicOff className="w-3.5 h-3.5 text-red-400 flex-shrink-0" />}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+
+                return (
+                  <>
+                    {uncategorized.map(renderChannel)}
+                    {cats.map((cat) => {
+                      const catChannels = activeServer.channels.filter((c) => c.categoryId === cat.id);
+                      if (catChannels.length === 0) return null;
+                      const isCollapsed = Boolean(collapsedCats[cat.id]);
+                      return (
+                        <div key={cat.id} className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => setCollapsedCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))}
+                            className="w-full flex items-center gap-1 px-2 py-1 text-[12px] font-bold text-discord-gray-400 uppercase tracking-wide cursor-pointer"
+                          >
+                            {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span className="truncate">{cat.name}</span>
+                          </button>
+                          {!isCollapsed && catChannels.map(renderChannel)}
+                        </div>
+                      );
+                    })}
+                  </>
+                );
+              })()}
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {/* Floating Bottom User Dock (Discord iOS screenshots 2 & 3) */}
+      {currentUser && (
+        <div className="absolute left-2.5 right-2.5 bottom-[max(10px,env(safe-area-inset-bottom))] z-30">
+          <div className="rounded-2xl bg-[#18191e]/95 backdrop-blur-xl border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.7)] px-3.5 py-2.5 flex flex-col gap-2">
+            {activeVoiceChannelId && (
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ownerSrv = servers.find((s) => s.channels.some((c) => c.id === activeVoiceChannelId));
+                    if (ownerSrv) {
+                      setActiveServer(ownerSrv.id);
+                      setActiveChannel(activeVoiceChannelId);
+                    } else {
+                      setActiveDm(activeVoiceChannelId);
+                    }
+                    setMobileNavOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400 truncate cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4 flex-shrink-0" />
+                  <span className="truncate">{activeVoiceChannelName}</span>
+                </button>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleMute();
+                      setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+                    }}
+                    className={cn(
+                      'w-8 h-8 rounded-full flex items-center justify-center cursor-pointer',
+                      isMuted ? 'bg-white text-black' : 'bg-white/10 text-white'
+                    )}
+                  >
+                    {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleDeafen();
+                      setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+                    }}
+                    className={cn(
+                      'w-8 h-8 rounded-full flex items-center justify-center cursor-pointer',
+                      isDeafened ? 'bg-white text-black' : 'bg-white/10 text-white'
+                    )}
+                  >
+                    <Headphones className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => voiceManager.leaveChannel()}
+                    className="w-8 h-8 rounded-full bg-red-500 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <PhoneOff className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileTab('you')}
+                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-full bg-discord-blue relative flex-shrink-0 flex items-center justify-center text-white text-sm font-bold">
+                  {selfAvatar ? (
+                    <img src={selfAvatar} alt={currentUser.displayName} className="w-full h-full object-cover rounded-full" />
+                  ) : (
+                    currentUser.displayName.charAt(0).toUpperCase()
+                  )}
+                  <StatusBadge
+                    status={currentUser.status}
+                    size={13}
+                    cutoutColor="#18191e"
+                    className="absolute -bottom-0.5 -right-0.5"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[14px] font-bold text-white truncate flex items-center gap-1">
+                    <StyledDisplayName
+                      name={currentUser.displayName}
+                      effect={currentUser.nameEffect}
+                      primaryColor={currentUser.nameColorPrimary}
+                      secondaryColor={currentUser.nameColorSecondary}
+                    />
+                    <ChevronDown className="w-3.5 h-3.5 text-discord-gray-400 flex-shrink-0" />
+                  </div>
+                  <div className="text-[11px] text-discord-gray-400 truncate">
+                    {currentUser.customStatus || STATUS_LABELS[currentUser.status]}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Уведомления"
+                onClick={() => setMobileTab('notifications')}
+                className="w-10 h-10 rounded-xl bg-white/[0.08] text-gray-100 flex items-center justify-center relative cursor-pointer active:bg-white/[0.15] flex-shrink-0"
+              >
+                <Bell className="w-5 h-5" />
+                {unreadTotal > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f23f43] text-[10px] font-bold text-white flex items-center justify-center">
+                    {unreadTotal > 99 ? '99+' : unreadTotal}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

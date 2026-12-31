@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart2,
   Bell,
   BellOff,
   Bookmark,
+  ChevronRight,
   Clock,
   Copy,
   Eye,
@@ -18,7 +20,6 @@ import {
   Loader2,
   Lock,
   Maximize2,
-  Menu,
   MessageSquare,
   MessageSquareReply,
   Mic,
@@ -942,15 +943,15 @@ export function ChatArea() {
       )}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Header */}
-        <div className="h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-3 md:px-4 flex-shrink-0 z-10 bg-[var(--bg-primary)] relative gap-2 md:gap-3 min-w-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="h-[52px] md:h-12 shadow-[var(--header-shadow)] flex items-center justify-between px-2.5 md:px-4 flex-shrink-0 z-10 bg-[var(--bg-primary)] relative gap-2 md:gap-3 min-w-0">
+          <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              aria-label="Открыть меню серверов и каналов"
-              className="md:hidden text-discord-gray-300 hover:text-white cursor-pointer flex-shrink-0 p-1"
+              aria-label="Назад к списку каналов"
+              className="md:hidden text-gray-200 hover:text-white active:bg-white/10 rounded-full cursor-pointer flex-shrink-0 p-1.5"
             >
-              <Menu className="w-5 h-5" />
+              <ArrowLeft className="w-5 h-5" />
             </button>
             {isDm && otherDmUser ? (
               <button
@@ -964,26 +965,55 @@ export function ChatArea() {
                   });
                 }}
                 title="Открыть профиль"
-                className="flex items-center gap-2 min-w-0 hover:bg-[var(--bg-modifier-hover)] px-1.5 py-1 rounded cursor-pointer transition-colors"
+                className="flex items-center gap-2 min-w-0 hover:bg-[var(--bg-modifier-hover)] px-1 py-1 rounded cursor-pointer transition-colors"
               >
-                <div className="w-6 h-6 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+                <div className="w-7 h-7 md:w-6 md:h-6 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
                   {otherDmUser.avatarUrl ? (
                     <img src={resolveAssetUrl(otherDmUser.avatarUrl)} alt={channelName} className="w-full h-full object-cover" />
                   ) : (
                     channelName.charAt(0).toUpperCase()
                   )}
                 </div>
-                <span className="font-bold text-gray-100 truncate max-w-[240px]">{channelName}</span>
+                <div className="min-w-0 text-left">
+                  <div className="font-bold text-gray-100 truncate max-w-[200px] md:max-w-[240px] leading-tight">{channelName}</div>
+                </div>
               </button>
             ) : (
-              <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.innerWidth < 1024) {
+                    setMobileMembersOpen(!mobileMembersOpen);
+                  }
+                }}
+                className="flex items-center gap-1.5 min-w-0 text-left lg:cursor-default cursor-pointer"
+              >
                 {currentChannel?.isPrivate ? (
                   <Lock className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
                 ) : (
                   <Hash className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
                 )}
-                <span className="font-bold text-gray-100 truncate flex-shrink-0 max-w-[260px]">{channelName}</span>
-              </>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-0.5">
+                    <span className="font-bold text-gray-100 truncate max-w-[180px] md:max-w-[260px] leading-tight">{channelName}</span>
+                    <ChevronRight className="w-3.5 h-3.5 text-discord-gray-400 md:hidden flex-shrink-0" />
+                  </div>
+                  {activeServer && (
+                    <div className="md:hidden text-[11px] text-discord-gray-400 flex items-center gap-1 leading-tight">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block flex-shrink-0" />
+                      <span>
+                        {
+                          activeServer.members.filter((m) => {
+                            const u = users.find((x) => x.id === m.userId) || (currentUser?.id === m.userId ? currentUser : undefined);
+                            return u && u.status !== 'offline' && u.status !== 'invisible';
+                          }).length
+                        }{' '}
+                        в сети
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </button>
             )}
             {!isDm && currentChannel?.topic && (
               <>
@@ -1037,14 +1067,14 @@ export function ChatArea() {
                     type="button"
                     onClick={() => setProfileModalUserId(otherDmUser.id, 'about')}
                     title="Полный профиль пользователя"
-                    className="flex items-center hover:text-white cursor-pointer transition-colors active:scale-95"
+                    className="hidden md:flex items-center hover:text-white cursor-pointer transition-colors active:scale-95"
                   >
                     <UserIcon className="w-5 h-5" />
                   </button>
                 )}
               </>
             )}
-            <div className="relative">
+            <div className="relative hidden md:block">
               <button
                 type="button"
                 onClick={openPins}
@@ -1098,7 +1128,7 @@ export function ChatArea() {
               )}
             </div>
             {!isDm && (
-              <div className="relative">
+              <div className="relative hidden md:block">
                 <button
                   type="button"
                   onClick={openBookmarks}
@@ -1282,11 +1312,21 @@ export function ChatArea() {
                 }}
                 title={showMembersSidebar ? 'Скрыть список участников' : 'Показать список участников'}
                 className={cn(
-                  'flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
+                  'hidden md:flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95',
                   (showMembersSidebar || mobileMembersOpen) && 'text-white'
                 )}
               >
                 <Users className="w-5 h-5" />
+              </button>
+            )}
+            {!isDm && (
+              <button
+                type="button"
+                onClick={() => setSearchOpen((v) => !v)}
+                aria-label="Поиск"
+                className="md:hidden flex items-center hover:text-white cursor-pointer p-1"
+              >
+                <Search className="w-5 h-5" />
               </button>
             )}
 
@@ -1687,7 +1727,7 @@ export function ChatArea() {
         </div>
 
         {/* Input area */}
-        <div className="px-3 md:px-4 pb-3 md:pb-6 pt-1 flex-shrink-0 relative">
+        <div className="px-2.5 md:px-4 pb-[max(12px,env(safe-area-inset-bottom))] md:pb-6 pt-1.5 flex-shrink-0 relative">
           {/* Emoji autocomplete */}
           {emojiQuery !== null && emojiCandidates.length > 0 && (
             <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md animate-popout-in">
@@ -1773,7 +1813,7 @@ export function ChatArea() {
             </div>
           )}
 
-          <div className={cn('bg-[var(--bg-input)] min-h-[44px] flex items-center px-4 gap-3 relative', replyTo ? 'rounded-b-[8px]' : 'rounded-[8px]')}>
+          <div className={cn('bg-[#232428] md:bg-[var(--bg-input)] border border-white/[0.06] md:border-0 min-h-[44px] flex items-center px-3 md:px-4 gap-2.5 md:gap-3 relative', replyTo ? 'rounded-b-[20px] md:rounded-b-[8px]' : 'rounded-full md:rounded-[8px]')}>
             <input
               ref={fileInputRef}
               type="file"
@@ -1845,7 +1885,7 @@ export function ChatArea() {
                 <button
                   type="button"
                   onClick={() => setPollOpen(true)}
-                  className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center flex-shrink-0"
+                  className="hidden md:flex text-discord-gray-300 hover:text-white cursor-pointer items-center flex-shrink-0"
                   title="Создать опрос"
                 >
                   <BarChart2 className="w-5 h-5" />
@@ -1853,7 +1893,7 @@ export function ChatArea() {
                 <button
                   type="button"
                   onClick={startVoiceRecording}
-                  className="text-discord-gray-300 hover:text-white cursor-pointer flex items-center flex-shrink-0"
+                  className="hidden md:flex text-discord-gray-300 hover:text-white cursor-pointer items-center flex-shrink-0"
                   title="Записать голосовое сообщение"
                 >
                   <Mic className="w-5 h-5" />
@@ -1862,7 +1902,7 @@ export function ChatArea() {
             )}
             {/* Sticker picker */}
             {activeServer?.stickers && activeServer.stickers.length > 0 && (
-              <div className="relative flex-shrink-0">
+              <div className="relative flex-shrink-0 hidden md:block">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1900,7 +1940,7 @@ export function ChatArea() {
               </div>
             )}
             {/* GIF picker */}
-            <div className="relative flex-shrink-0">
+            <div className="relative flex-shrink-0 hidden md:block">
               <button
                 type="button"
                 onClick={(e) => {
@@ -1965,6 +2005,27 @@ export function ChatArea() {
                 </div>
               )}
             </div>
+            {!isRecording && (
+              inputValue.trim() || pendingFiles.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleSendCurrent}
+                  aria-label="Отправить"
+                  className="md:hidden w-8 h-8 rounded-full bg-discord-blue text-white flex items-center justify-center flex-shrink-0 cursor-pointer active:scale-95"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startVoiceRecording}
+                  aria-label="Записать голосовое"
+                  className="md:hidden text-discord-gray-300 hover:text-white flex items-center justify-center flex-shrink-0 cursor-pointer p-1"
+                >
+                  <Mic className="w-5 h-5" />
+                </button>
+              )
+            )}
           </div>
 
           {/* Typing indicator & Slowmode status */}
