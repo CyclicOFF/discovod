@@ -236,7 +236,7 @@ export function MobileHomeShell() {
   const selfAvatar = resolveAssetUrl(currentUser?.avatarUrl);
 
   return (
-    <div className="flex h-full min-h-full w-full bg-[var(--bg-tertiary)] pt-safe relative overflow-hidden">
+    <div className="flex h-full min-h-full w-full mobile-theme-canvas pt-safe relative overflow-hidden">
       {/* Left Server Rail (Discord iOS style) */}
       <div className="w-[68px] flex-shrink-0 flex flex-col items-center pt-2 pb-28 overflow-y-auto scrollbar-none gap-2">
         {/* Home / Messages Button */}

@@ -23,12 +23,12 @@ export const CLIENT_THEME_PRESETS: ClientThemePreset[] = [
   { id: 'ash', label: 'Стандарт', color1: '#313338', color2: '#2b2d31', angle: 180, isGradient: false },
   { id: 'onyx', label: 'Оникс', color1: '#1a1a1e', color2: '#121214', angle: 180, isGradient: false },
   { id: 'midnight', label: 'Полночь OLED', color1: '#050507', color2: '#000000', angle: 180, isGradient: false },
-  { id: 'twilight', label: 'Сумерки', color1: '#3b1d6e', color2: '#6b1d4f', angle: 145, isGradient: true },
-  { id: 'sunset', label: 'Закат', color1: '#5c1f35', color2: '#7a3418', angle: 135, isGradient: true },
-  { id: 'cyberpunk', label: 'Киберпанк', color1: '#1d2b64', color2: '#5f1d6b', angle: 135, isGradient: true },
-  { id: 'ocean', label: 'Океан', color1: '#0f2d4a', color2: '#144252', angle: 150, isGradient: true },
-  { id: 'emerald', label: 'Изумруд', color1: '#0e332c', color2: '#183f2e', angle: 145, isGradient: true },
-  { id: 'sakura', label: 'Сакура', color1: '#4d1f3c', color2: '#2f1b45', angle: 140, isGradient: true }
+  { id: 'twilight', label: 'Сумерки', color1: '#4c248f', color2: '#8a2565', angle: 145, isGradient: true },
+  { id: 'sunset', label: 'Закат', color1: '#822645', color2: '#b84b1e', angle: 135, isGradient: true },
+  { id: 'cyberpunk', label: 'Киберпанк', color1: '#22388a', color2: '#822296', angle: 135, isGradient: true },
+  { id: 'ocean', label: 'Океан', color1: '#104570', color2: '#186b7a', angle: 150, isGradient: true },
+  { id: 'emerald', label: 'Изумруд', color1: '#105245', color2: '#1f6642', angle: 145, isGradient: true },
+  { id: 'sakura', label: 'Сакура', color1: '#782b5a', color2: '#422569', angle: 140, isGradient: true }
 ];
 
 export function applyClientTheme(
@@ -81,10 +81,10 @@ export function applyClientTheme(
   root.setAttribute('data-theme', 'onyx');
   root.setAttribute('data-gradient-theme', 'true');
   root.style.setProperty('--app-gradient', `linear-gradient(${deg}deg, ${c1} 0%, ${c2} 100%)`);
-  root.style.setProperty('--bg-primary', 'rgba(18, 18, 24, 0.58)');
-  root.style.setProperty('--bg-secondary', 'rgba(12, 12, 18, 0.68)');
-  root.style.setProperty('--bg-secondary-alt', 'rgba(16, 16, 22, 0.72)');
-  root.style.setProperty('--bg-tertiary', 'rgba(8, 8, 14, 0.78)');
-  root.style.setProperty('--bg-floating', 'rgba(14, 14, 20, 0.94)');
-  root.style.setProperty('--bg-input', 'rgba(0, 0, 0, 0.34)');
+  root.style.setProperty('--bg-primary', 'rgba(14, 14, 22, 0.24)');
+  root.style.setProperty('--bg-secondary', 'rgba(10, 10, 18, 0.44)');
+  root.style.setProperty('--bg-secondary-alt', 'rgba(8, 8, 16, 0.56)');
+  root.style.setProperty('--bg-tertiary', 'rgba(6, 6, 14, 0.58)');
+  root.style.setProperty('--bg-floating', 'rgba(16, 16, 24, 0.96)');
+  root.style.setProperty('--bg-input', 'rgba(0, 0, 0, 0.30)');
 }

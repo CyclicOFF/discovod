@@ -298,7 +298,7 @@ function App() {
       style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="relative app-root-shell flex flex-col w-full overflow-hidden bg-[var(--bg-primary)] text-gray-100 font-sans"
+      className="relative app-root-shell flex flex-col w-full overflow-hidden text-gray-100 font-sans"
     >
       <DesktopTitlebar />
       <IosInstallBanner />
@@ -329,7 +329,7 @@ function App() {
           </button>
         </div>
       )}
-      <div className="flex flex-1 min-h-0 w-full overflow-hidden relative bg-discord-gray-600">
+      <div className="flex flex-1 min-h-0 w-full overflow-hidden relative">
       {/* Desktop Left Navigation (md+) */}
       <div className="hidden md:flex flex-shrink-0">
         <ServersSidebar />
@@ -356,7 +356,7 @@ function App() {
         </div>
       ) : null}
 
-      <div className={mobileTab === 'home' ? 'contents' : 'hidden md:contents'}>
+      <div className={mobileTab === 'home' && !mobileNavOpen ? 'contents' : 'hidden md:contents'}>
         <ChatArea />
         <MembersSidebar />
       </div>
