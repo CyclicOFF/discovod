@@ -238,7 +238,7 @@ export function MobileHomeShell() {
   return (
     <div className="flex h-full min-h-full w-full bg-[var(--bg-tertiary)] relative overflow-hidden">
       {/* Left Server Rail (Discord iOS style) */}
-      <div className="w-[68px] flex-shrink-0 flex flex-col items-center pt-2 pb-28 overflow-y-auto scrollbar-none gap-2">
+      <div className="w-[68px] flex-shrink-0 flex flex-col items-center pt-0 pb-28 overflow-y-auto scrollbar-none gap-2">
         {/* Home / Messages Button */}
         <div className="relative flex items-center justify-center w-full flex-shrink-0">
           <div
@@ -666,7 +666,7 @@ export function MobileHomeShell() {
 
       {/* Floating Bottom User Dock (Discord iOS screenshots 2 & 3) */}
       {currentUser && (
-        <div className="absolute left-2.5 right-2.5 bottom-[max(10px,calc(env(safe-area-inset-bottom)-10px))] z-30">
+        <div className="absolute left-2.5 right-2.5 bottom-[max(14px,env(safe-area-inset-bottom))] z-30">
           <div className="rounded-2xl bg-[#18191e]/95 backdrop-blur-xl border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.7)] px-3.5 py-2.5 flex flex-col gap-2">
             {activeVoiceChannelId && (
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">

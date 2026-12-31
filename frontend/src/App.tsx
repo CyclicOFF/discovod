@@ -298,8 +298,8 @@ function App() {
       style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className={`fixed inset-0 flex flex-col w-full overflow-hidden bg-[var(--bg-tertiary)] text-gray-100 font-sans ${
-        !isTauri() ? 'pt-safe' : ''
+      className={`relative app-root-shell flex flex-col w-full overflow-hidden bg-[var(--bg-tertiary)] text-gray-100 font-sans ${
+        !isTauri() ? 'pt-safe-shell' : ''
       }`}
     >
       <DesktopTitlebar />
