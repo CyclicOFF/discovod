@@ -30,17 +30,25 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(payload.title || 'Дисковод', {
-      body: payload.body || '',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: payload.tag || 'discovod-msg',
-      renotify: true,
-      data: {
-        channelId: payload.channelId || null,
-        dmId: payload.dmId || null,
-        url: payload.url || '/'
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+      if (
+        payload.tag !== 'test-push' &&
+        clientsList.some((c) => c.visibilityState === 'visible')
+      ) {
+        return undefined;
       }
+      return self.registration.showNotification(payload.title || 'Дисковод', {
+        body: payload.body || '',
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: payload.tag || 'discovod-msg',
+        renotify: true,
+        data: {
+          channelId: payload.channelId || null,
+          dmId: payload.dmId || null,
+          url: payload.url || '/'
+        }
+      });
     })
   );
 });

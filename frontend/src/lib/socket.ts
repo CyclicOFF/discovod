@@ -98,9 +98,27 @@ class SocketClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private voiceSyncHandler: VoiceSyncHandler | null = null;
   private signalHandler: SignalHandler | null = null;
+  private visibilityListenersAttached = false;
 
   constructor(baseUrl: string) {
     this.baseUrl = baseUrl;
+  }
+
+  private isPageActive(): boolean {
+    if (typeof document === 'undefined') return true;
+    if (document.visibilityState !== 'visible') return false;
+    return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+  }
+
+  private attachVisibilityListeners() {
+    if (this.visibilityListenersAttached || typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    this.visibilityListenersAttached = true;
+    const sync = () => this.sendVisibility(this.isPageActive());
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
   }
 
   setVoiceHandlers(onSync: VoiceSyncHandler, onSignal: SignalHandler) {
@@ -139,6 +157,8 @@ class SocketClient {
     this.ws.onopen = () => {
       console.log('⚡ [WebSocket] Успешно подключено к Discovod Backend!');
       useAppStore.getState().setIsConnected(true);
+      this.attachVisibilityListeners();
+      this.sendVisibility(this.isPageActive());
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
@@ -542,6 +562,15 @@ class SocketClient {
       this.ws.send(JSON.stringify({
         action: 'SET_ACTIVITY',
         payload: { activity }
+      }));
+    }
+  }
+
+  sendVisibility(visible: boolean) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'CLIENT_VISIBILITY',
+        payload: { visible }
       }));
     }
   }

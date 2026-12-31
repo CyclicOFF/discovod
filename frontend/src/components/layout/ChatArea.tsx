@@ -1744,7 +1744,7 @@ export function ChatArea() {
         </div>
 
         {/* Input area */}
-        <div className="px-2.5 md:px-4 pb-[max(12px,env(safe-area-inset-bottom))] md:pb-6 pt-1.5 flex-shrink-0 relative">
+        <div className="px-2.5 md:px-4 pb-[max(12px,env(safe-area-inset-bottom))] md:pb-6 pt-1.5 flex-shrink-0 relative chat-input-bar">
           {/* Emoji autocomplete */}
           {emojiQuery !== null && emojiCandidates.length > 0 && (
             <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md animate-popout-in">
@@ -1902,6 +1902,11 @@ export function ChatArea() {
                   onChange={handleInputChange}
                   onPaste={handlePaste}
                   onKeyDown={handleKeyDown}
+                  onFocus={() => {
+                    if (window.innerWidth < 768) {
+                      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'auto' }), 120);
+                    }
+                  }}
                   disabled={uploadingFiles || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0}
                   placeholder={
                     uploadingFiles

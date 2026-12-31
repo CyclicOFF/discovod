@@ -53,11 +53,13 @@ interface ClientMetadata {
   isAdmin: boolean;
   status: UserStatus;
   isAlive: boolean;
+  isVisible: boolean;
 }
 
 export interface GatewayController {
   wss: WebSocketServer;
   isUserConnected: (userId: string) => boolean;
+  isUserActivelyViewing: (userId: string) => boolean;
   getEffectiveStatus: (user: UserRow) => UserStatus;
   broadcastUserUpdate: (user: UserRow) => void;
   broadcastPresence: (userId: string, status: UserStatus) => void;
@@ -137,6 +139,15 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   function isUserConnected(userId: string): boolean {
     for (const meta of clientMap.values()) {
       if (meta.userId === userId) return true;
+    }
+    return false;
+  }
+
+  function isUserActivelyViewing(userId: string): boolean {
+    for (const [ws, meta] of clientMap.entries()) {
+      if (meta.userId === userId && ws.readyState === WebSocket.OPEN && meta.isVisible) {
+        return true;
+      }
     }
     return false;
   }
@@ -327,7 +338,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       avatarUrl: user.avatar_url,
       isAdmin: Boolean(user.is_admin),
       status: user.status === 'invisible' ? 'offline' : user.status,
-      isAlive: true
+      isAlive: true,
+      isVisible: true
     };
     clientMap.set(ws, metadata);
 
@@ -568,7 +580,9 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           const previewBody = cleanContent || (cleanAttachments.length > 0 ? 'Отправлено вложение' : 'Новое сообщение');
           const dmChannel = getDmChannel(channelId);
           if (dmChannel) {
-            const targetIds = dmChannel.memberIds.filter((id) => id !== client.userId);
+            const targetIds = dmChannel.memberIds.filter(
+              (id) => id !== client.userId && !isUserActivelyViewing(id)
+            );
             if (targetIds.length > 0) {
               void sendPushToUsers(targetIds, {
                 title: authorName,
@@ -614,8 +628,9 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
                   }
                 }
               }
-              if (targetSet.size > 0) {
-                void sendPushToUsers(Array.from(targetSet), {
+              const pushTargets = Array.from(targetSet).filter((id) => !isUserActivelyViewing(id));
+              if (pushTargets.length > 0) {
+                void sendPushToUsers(pushTargets, {
                   title: `${authorName} в #${chMeta.name}`,
                   body: previewBody,
                   channelId,
@@ -999,12 +1014,15 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           targets
         );
 
-        void sendPushToUsers(Array.from(targets), {
-          title: 'Входящий звонок',
-          body: `${client.displayName} ${withVideo ? 'приглашает в видеозвонок' : 'звонит вам'}`,
-          dmId,
-          tag: `call-${dmId}`
-        }).catch(() => {});
+        const callPushTargets = Array.from(targets).filter((id) => !isUserActivelyViewing(id));
+        if (callPushTargets.length > 0) {
+          void sendPushToUsers(callPushTargets, {
+            title: 'Входящий звонок',
+            body: `${client.displayName} ${withVideo ? 'приглашает в видеозвонок' : 'звонит вам'}`,
+            dmId,
+            tag: `call-${dmId}`
+          }).catch(() => {});
+        }
         break;
       }
 
@@ -1112,6 +1130,11 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         break;
       }
 
+      case 'CLIENT_VISIBILITY': {
+        client.isVisible = Boolean(action.payload?.visible);
+        break;
+      }
+
       default:
         console.warn('[WS] Unhandled action:', action);
     }
@@ -1151,6 +1174,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   return {
     wss,
     isUserConnected,
+    isUserActivelyViewing,
     getEffectiveStatus,
     broadcastUserUpdate,
     broadcastPresence,

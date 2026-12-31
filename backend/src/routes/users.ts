@@ -492,11 +492,13 @@ export function createUsersRouter(gateway: GatewayController): Router {
         status: 'pending_in',
         createdAt: result.createdAt
       });
-      void sendPushToUsers([target.id], {
-        title: 'Заявка в друзья',
-        body: `${me.display_name} хочет добавить вас в друзья`,
-        tag: `friend-${me.id}`
-      }).catch(() => {});
+      if (!gateway.isUserActivelyViewing(target.id)) {
+        void sendPushToUsers([target.id], {
+          title: 'Заявка в друзья',
+          body: `${me.display_name} хочет добавить вас в друзья`,
+          tag: `friend-${me.id}`
+        }).catch(() => {});
+      }
     }
 
     res.status(201).json({

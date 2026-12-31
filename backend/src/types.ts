@@ -544,6 +544,12 @@ export type ClientAction =
       payload: {
         activity: UserActivity | null;
       };
+    }
+  | {
+      action: 'CLIENT_VISIBILITY';
+      payload: {
+        visible: boolean;
+      };
     };
 
 export type ServerEvent =

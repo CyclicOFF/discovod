@@ -53,7 +53,7 @@ function App() {
     soundboardToast
   } = useAppStore();
 
-  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  const [viewportBox, setViewportBox] = useState<{ height: number; offsetTop: number } | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const mobileInitDoneRef = useRef(false);
 
@@ -71,21 +71,30 @@ function App() {
     const update = () => {
       const mobile = window.innerWidth < 768;
       if (!mobile) {
-        setViewportHeight(null);
+        setViewportBox(null);
+        document.documentElement.removeAttribute('data-keyboard-open');
         return;
       }
-      if (window.innerHeight - vv.height > 150) {
-        setViewportHeight(vv.height);
+      if (window.innerHeight - vv.height > 120 || vv.offsetTop > 0) {
+        setViewportBox({
+          height: Math.round(vv.height),
+          offsetTop: Math.max(0, Math.round(vv.offsetTop))
+        });
+        document.documentElement.setAttribute('data-keyboard-open', 'true');
       } else {
-        setViewportHeight(null);
+        setViewportBox(null);
+        document.documentElement.removeAttribute('data-keyboard-open');
       }
     };
     update();
     vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
     window.addEventListener('orientationchange', update);
     return () => {
       vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
       window.removeEventListener('orientationchange', update);
+      document.documentElement.removeAttribute('data-keyboard-open');
     };
   }, []);
 
@@ -295,7 +304,17 @@ function App() {
 
   return (
     <div
-      style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
+      style={
+        viewportBox
+          ? {
+              position: 'fixed',
+              top: `${viewportBox.offsetTop}px`,
+              left: 0,
+              right: 0,
+              height: `${viewportBox.height}px`
+            }
+          : undefined
+      }
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       className="relative app-root-shell flex flex-col w-full overflow-hidden text-gray-100 font-sans"
