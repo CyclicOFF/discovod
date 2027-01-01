@@ -323,10 +323,17 @@ export function ChatArea() {
   const [dmShareModalOpen, setDmShareModalOpen] = useState(false);
   const [mobileSheetMessageId, setMobileSheetMessageId] = useState<string | null>(null);
 
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastTypingSentRef = useRef<number>(0);
   const prevChannelRef = useRef<string | null>(null);
+
+  const scrollMessagesToBottom = (smooth = false) => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  };
 
   const messages = activeChannelId && messagesByChannel[activeChannelId] ? messagesByChannel[activeChannelId] : [];
   const activeServer = servers.find((s) => s.id === activeServerId);
@@ -429,7 +436,7 @@ export function ChatArea() {
       setMentionQuery(null);
       setActiveThreadId(null);
       setThreadInput('');
-      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'auto' }), 0);
+      setTimeout(() => scrollMessagesToBottom(false), 0);
     }
   }, [activeChannelId]);
 
@@ -437,7 +444,7 @@ export function ChatArea() {
   const lastMsgId = messages[messages.length - 1]?.id;
   useEffect(() => {
     if (!loadingOlder) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      scrollMessagesToBottom(true);
     }
   }, [lastMsgId, loadingOlder]);
 
@@ -1704,7 +1711,7 @@ export function ChatArea() {
         })()}
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto flex flex-col pt-4 scrollbar-thin">
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto flex flex-col pt-4 scrollbar-thin">
           {hasMore && (
             <div className="flex justify-center mb-3">
               <button
@@ -1961,7 +1968,7 @@ export function ChatArea() {
                   onKeyDown={handleKeyDown}
                   onFocus={() => {
                     if (window.innerWidth < 768) {
-                      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'auto' }), 120);
+                      setTimeout(() => scrollMessagesToBottom(false), 120);
                     }
                   }}
                   disabled={uploadingFiles || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0}
@@ -2157,20 +2164,61 @@ export function ChatArea() {
 
       {/* Search Results Sidebar */}
       {searchOpen && (
-        <div className="w-[320px] bg-[#2b2d31] border-l border-[#1e1f22] flex flex-col flex-shrink-0">
-          <div className="h-12 px-4 border-b border-[#1e1f22] flex items-center justify-between">
-            <span className="text-sm font-bold text-white">
-              Поиск: {searchResults.length}
-            </span>
+        <div className="fixed inset-0 z-[230] bg-[#16171d] pt-safe flex flex-col animate-drawer-right md:static md:z-auto md:w-[320px] md:bg-[#2b2d31] md:border-l md:border-[#1e1f22] md:pt-0 md:flex-shrink-0 md:animate-none">
+          <div className="h-12 px-3 md:px-4 border-b border-white/[0.06] md:border-[#1e1f22] flex items-center justify-between flex-shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(false)}
+                aria-label="Назад"
+                className="md:hidden p-1.5 -ml-1 rounded-full text-gray-200 hover:text-white active:bg-white/10 cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <span className="text-sm font-bold text-white truncate">
+                {searchResults.length > 0 ? `Поиск: ${searchResults.length}` : 'Поиск'}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setSearchOpen(false)}
-              className="text-discord-gray-400 hover:text-white cursor-pointer"
+              className="hidden md:block text-discord-gray-400 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="px-3 py-2 border-b border-[#1e1f22] flex flex-wrap gap-1.5">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="md:hidden px-3 py-2.5 border-b border-white/[0.06] flex items-center gap-2 flex-shrink-0"
+          >
+            <div className="flex-1 flex items-center gap-2 bg-[#101116] border border-white/[0.08] rounded-xl px-3 py-2">
+              <Search className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Поиск по сообщениям..."
+                autoFocus
+                className="flex-1 bg-transparent text-sm text-white placeholder-discord-gray-400 outline-none min-w-0"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-discord-gray-400 hover:text-white cursor-pointer flex-shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="px-3 py-2 rounded-xl bg-discord-blue text-white text-xs font-semibold cursor-pointer active:scale-95 flex-shrink-0"
+            >
+              Найти
+            </button>
+          </form>
+          <div className="px-3 py-2 border-b border-white/[0.06] md:border-[#1e1f22] flex flex-wrap gap-1.5 flex-shrink-0">
             {['от:', 'есть:картинка', 'есть:файл', 'есть:ссылка'].map((chip) => (
               <button
                 key={chip}
@@ -2184,7 +2232,7 @@ export function ChatArea() {
                     runSearch(next);
                   }
                 }}
-                className="px-2 py-0.5 rounded bg-[#1e1f22] hover:bg-discord-blue/30 border border-white/[0.06] text-[11px] text-discord-gray-300 hover:text-white cursor-pointer transition-colors"
+                className="px-2.5 py-1 text-xs md:px-2 md:py-0.5 md:text-[11px] rounded bg-[#1e1f22] hover:bg-discord-blue/30 border border-white/[0.06] text-discord-gray-300 hover:text-white cursor-pointer transition-colors"
               >
                 {chip}
               </button>
@@ -2201,7 +2249,10 @@ export function ChatArea() {
                 return (
                   <div
                     key={res.id}
-                    onClick={() => jumpToMessage(res.id, res.channelId)}
+                    onClick={() => {
+                      jumpToMessage(res.id, res.channelId);
+                      if (window.innerWidth < 768) setSearchOpen(false);
+                    }}
                     className="p-2.5 rounded bg-[#313338] hover:bg-[#383a40] cursor-pointer border border-[#1e1f22]"
                   >
                     <div className="flex items-center justify-between text-[11px] text-discord-gray-400 mb-1">
@@ -2243,7 +2294,7 @@ export function ChatArea() {
         }
 
         return (
-          <div className="w-[330px] max-w-[90vw] bg-[#1a1b1f] border-l border-white/[0.06] flex flex-col flex-shrink-0 animate-backdrop-in">
+          <div className="fixed inset-0 z-[230] bg-[#16171d] pt-safe flex flex-col animate-drawer-right md:static md:z-auto md:w-[330px] md:bg-[#1a1b1f] md:border-l md:border-white/[0.06] md:pt-0 md:flex-shrink-0 md:animate-none">
             <div className="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between flex-shrink-0">
               <span className="text-sm font-bold text-white">Материалы канала</span>
               <button type="button" onClick={() => setMediaOpen(false)} className="text-discord-gray-400 hover:text-white cursor-pointer">
@@ -2281,7 +2332,10 @@ export function ChatArea() {
                       <button
                         key={`${it.msgId}-${i}`}
                         type="button"
-                        onClick={() => jumpToMessage(it.msgId)}
+                        onClick={() => {
+                          jumpToMessage(it.msgId);
+                          if (window.innerWidth < 768) setMediaOpen(false);
+                        }}
                         className="aspect-square rounded-lg overflow-hidden bg-[#111214] border border-white/[0.06] cursor-pointer hover:opacity-90"
                       >
                         {it.mime.startsWith('video/') ? (
@@ -2347,7 +2401,7 @@ export function ChatArea() {
         const rootMsg = messagesById.get(activeThreadId);
         const threadMsgs = messagesByChannel[`thread:${activeThreadId}`] || [];
         return (
-          <div className="w-[340px] max-w-[90vw] bg-[#1a1b1f] border-l border-white/[0.06] flex flex-col flex-shrink-0 animate-backdrop-in">
+          <div className="fixed inset-0 z-[230] bg-[#16171d] pt-safe pb-safe flex flex-col animate-drawer-right md:static md:z-auto md:w-[340px] md:bg-[#1a1b1f] md:border-l md:border-white/[0.06] md:pt-0 md:pb-0 md:flex-shrink-0 md:animate-none">
             <div className="h-12 px-4 border-b border-white/[0.06] flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-2 text-sm font-bold text-white min-w-0">
                 <MessageSquare className="w-4 h-4 text-discord-blue flex-shrink-0" />

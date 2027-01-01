@@ -399,7 +399,7 @@ function App() {
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchCancel}
-      className="relative app-root-shell flex flex-col w-full overflow-hidden text-gray-100 font-sans"
+      className="relative app-root-shell flex flex-col w-full overflow-clip text-gray-100 font-sans"
     >
       <DesktopTitlebar />
       <IosInstallBanner />
@@ -430,7 +430,7 @@ function App() {
           </button>
         </div>
       )}
-      <div className="flex flex-1 min-h-0 w-full overflow-hidden relative">
+      <div className="flex flex-1 min-h-0 w-full overflow-clip relative">
       {/* Desktop Left Navigation (md+) */}
       <div className="hidden md:flex flex-shrink-0">
         <ServersSidebar />
