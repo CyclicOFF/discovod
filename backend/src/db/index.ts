@@ -1006,7 +1006,8 @@ export function searchMessages(opts: {
     params.push(opts.serverId);
   }
 
-  if (q) {
+  const hasNonAsciiQuery = Boolean(q && /[^\x00-\x7F]/.test(q));
+  if (q && !hasNonAsciiQuery) {
     conditions.push('LOWER(m.content) LIKE LOWER(?)');
     params.push(`%${q}%`);
   }
@@ -1017,11 +1018,20 @@ export function searchMessages(opts: {
   }
 
   if (opts.fromUsername && opts.fromUsername.trim()) {
-    const uClean = opts.fromUsername.trim().replace(/^@/, '');
-    conditions.push(
-      'm.author_id IN (SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(display_name) LIKE LOWER(?))'
-    );
-    params.push(uClean, `%${uClean}%`);
+    const uClean = opts.fromUsername.trim().replace(/^@/, '').toLowerCase();
+    const allUsers = db
+      .prepare('SELECT id, username, display_name FROM users')
+      .all() as unknown as Array<{ id: string; username: string; display_name: string }>;
+    const matchedIds = allUsers
+      .filter((u) => {
+        const un = (u.username || '').toLowerCase();
+        const dn = (u.display_name || '').toLowerCase();
+        return un === uClean || un.includes(uClean) || dn.includes(uClean);
+      })
+      .map((u) => u.id);
+    if (matchedIds.length === 0) return [];
+    conditions.push(`m.author_id IN (${matchedIds.map(() => '?').join(', ')})`);
+    params.push(...matchedIds);
   }
 
   if (opts.has === 'file') {
@@ -1044,10 +1054,16 @@ export function searchMessages(opts: {
 
   if (conditions.length === 0) return [];
 
-  params.push(limit);
-  const rows = db
+  const sqlLimit = hasNonAsciiQuery ? 2000 : limit;
+  params.push(sqlLimit);
+  let rows = db
     .prepare(`SELECT m.* FROM messages m WHERE ${conditions.join(' AND ')} ORDER BY m.created_at DESC LIMIT ?`)
     .all(...params) as unknown as MessageRow[];
+
+  if (hasNonAsciiQuery) {
+    const qLower = q.toLowerCase();
+    rows = rows.filter((r) => (r.content || '').toLowerCase().includes(qLower)).slice(0, limit);
+  }
 
   return hydrateRows(rows);
 }

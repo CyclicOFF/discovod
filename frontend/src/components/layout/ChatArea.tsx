@@ -326,6 +326,7 @@ export function ChatArea() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const lastTypingSentRef = useRef<number>(0);
   const prevChannelRef = useRef<string | null>(null);
 
@@ -551,12 +552,26 @@ export function ChatArea() {
       : activeDm
         ? new Set(activeDm.memberIds)
         : new Set<string>();
-    const list: Array<{ key: string; username: string; displayName: string; isSpecial?: boolean }> = [
-      { key: 'everyone', username: 'everyone', displayName: 'everyone — уведомить всех', isSpecial: true }
+    const list: Array<{
+      key: string;
+      username: string;
+      displayName: string;
+      avatarUrl?: string | null;
+      isSpecial?: boolean;
+    }> = [
+      { key: 'everyone', username: 'everyone', displayName: 'Уведомить всех', isSpecial: true }
     ];
-    for (const u of users) {
-      if (!memberIds.has(u.id)) continue;
-      list.push({ key: u.id, username: u.username, displayName: u.displayName });
+    const seen = new Set<string>();
+    const userPool = currentUser ? [...users, currentUser] : users;
+    for (const u of userPool) {
+      if (!memberIds.has(u.id) || seen.has(u.id)) continue;
+      seen.add(u.id);
+      list.push({
+        key: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        avatarUrl: u.avatarUrl
+      });
     }
     return list
       .filter(
@@ -566,6 +581,47 @@ export function ChatArea() {
       )
       .slice(0, 6);
   })();
+
+  const searchFromMatch = searchQuery.match(/(?:^|\s)(?:от|from):\s*@?([^\s]*)$/i);
+  const searchFromCandidates = (() => {
+    if (!searchFromMatch) return [];
+    const q = (searchFromMatch[1] || '').toLowerCase();
+    const memberIds = activeServer
+      ? new Set(activeServer.members.map((m) => m.userId))
+      : activeDm
+        ? new Set(activeDm.memberIds)
+        : null;
+    const seen = new Set<string>();
+    const userPool = currentUser ? [...users, currentUser] : users;
+    const out: Array<{ id: string; username: string; displayName: string; avatarUrl?: string | null }> = [];
+    for (const u of userPool) {
+      if (seen.has(u.id)) continue;
+      if (memberIds && !memberIds.has(u.id)) continue;
+      seen.add(u.id);
+      if (
+        !q ||
+        u.username.toLowerCase().includes(q) ||
+        u.displayName.toLowerCase().includes(q)
+      ) {
+        out.push({
+          id: u.id,
+          username: u.username,
+          displayName: u.displayName,
+          avatarUrl: u.avatarUrl
+        });
+      }
+    }
+    return out.slice(0, 8);
+  })();
+
+  const selectSearchAuthor = (username: string) => {
+    const next = searchQuery.replace(/(?:^|\s)(?:от|from):\s*@?([^\s]*)$/i, (match) => {
+      const lead = match.startsWith(' ') ? ' ' : '';
+      return `${lead}от:${username} `;
+    });
+    setSearchQuery(next);
+    runSearch(next);
+  };
 
   const addPendingFiles = (files: FileList | File[]) => {
     const incoming = Array.from(files).slice(0, 5 - pendingFiles.length);
@@ -903,23 +959,23 @@ export function ChatArea() {
     let before: number | undefined;
     let after: number | undefined;
 
-    text = text.replace(/(?:от|from):@?([^\s]+)/gi, (_, u) => {
+    text = text.replace(/(?:от|from):\s*@?([^\s]+)/gi, (_, u) => {
       from = u;
       return '';
     });
-    text = text.replace(/(?:есть|has):(файл|file|картинка|изображение|image|ссылка|link)/gi, (_, kind) => {
+    text = text.replace(/(?:есть|has):\s*(файл|file|картинка|изображение|image|ссылка|link)/gi, (_, kind) => {
       const k = String(kind).toLowerCase();
       if (k === 'файл' || k === 'file') has = 'file';
       else if (k === 'картинка' || k === 'изображение' || k === 'image') has = 'image';
       else if (k === 'ссылка' || k === 'link') has = 'link';
       return '';
     });
-    text = text.replace(/(?:до|before):(\d{4}-\d{2}-\d{2})/gi, (_, d) => {
+    text = text.replace(/(?:до|before):\s*(\d{4}-\d{2}-\d{2})/gi, (_, d) => {
       const ts = Date.parse(`${d}T23:59:59.999Z`);
       if (Number.isFinite(ts)) before = ts;
       return '';
     });
-    text = text.replace(/(?:после|after):(\d{4}-\d{2}-\d{2})/gi, (_, d) => {
+    text = text.replace(/(?:после|after):\s*(\d{4}-\d{2}-\d{2})/gi, (_, d) => {
       const ts = Date.parse(`${d}T00:00:00.000Z`);
       if (Number.isFinite(ts)) after = ts;
       return '';
@@ -1419,6 +1475,36 @@ export function ChatArea() {
                   <button type="submit" className="absolute right-1.5 top-1 text-discord-gray-400 hover:text-white cursor-pointer">
                     <Search className="w-3.5 h-3.5" />
                   </button>
+                  {!searchOpen && searchFromCandidates.length > 0 && (
+                    <div className="absolute right-0 top-8 w-64 bg-[#1e1f22] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] p-1.5 z-50 flex flex-col gap-0.5">
+                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400">
+                        Пользователи
+                      </div>
+                      {searchFromCandidates.map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onMouseDown={(ev) => {
+                            ev.preventDefault();
+                            selectSearchAuthor(u.username);
+                          }}
+                          className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#35373c] text-left cursor-pointer transition-colors"
+                        >
+                          <div className="w-7 h-7 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+                            {u.avatarUrl ? (
+                              <img src={resolveAssetUrl(u.avatarUrl)} alt={u.displayName} className="w-full h-full object-cover" />
+                            ) : (
+                              (u.displayName || u.username).charAt(0).toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-white truncate">{u.displayName}</div>
+                            <div className="text-[11px] text-discord-gray-400 truncate">@{u.username}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </form>
@@ -1842,10 +1928,27 @@ export function ChatArea() {
                   key={c.key}
                   type="button"
                   onClick={() => insertMention(c.username)}
-                  className="flex items-center justify-between px-2.5 py-1.5 rounded text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer"
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer transition-colors"
                 >
-                  <span className="font-medium">@{c.username}</span>
-                  <span className="text-xs text-discord-gray-400 truncate ml-2">{c.displayName}</span>
+                  {c.isSpecial ? (
+                    <div className="w-7 h-7 rounded-full bg-discord-blue/25 text-discord-blue flex items-center justify-center text-sm font-bold flex-shrink-0">
+                      @
+                    </div>
+                  ) : (
+                    <div className="w-7 h-7 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+                      {c.avatarUrl ? (
+                        <img src={resolveAssetUrl(c.avatarUrl)} alt={c.displayName} className="w-full h-full object-cover" />
+                      ) : (
+                        (c.displayName || c.username).charAt(0).toUpperCase()
+                      )}
+                    </div>
+                  )}
+                  <span className="font-semibold text-white truncate">
+                    {c.isSpecial ? '@everyone' : c.displayName}
+                  </span>
+                  <span className="text-xs text-discord-gray-400 truncate ml-auto pl-2">
+                    {c.isSpecial ? c.displayName : `@${c.username}`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -2194,6 +2297,7 @@ export function ChatArea() {
             <div className="flex-1 flex items-center gap-2 bg-[#101116] border border-white/[0.08] rounded-xl px-3 py-2">
               <Search className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
               <input
+                ref={mobileSearchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -2230,6 +2334,8 @@ export function ChatArea() {
                   setSearchQuery(next);
                   if (!chip.endsWith(':')) {
                     runSearch(next);
+                  } else {
+                    mobileSearchInputRef.current?.focus();
                   }
                 }}
                 className="px-2.5 py-1 text-xs md:px-2 md:py-0.5 md:text-[11px] rounded bg-[#1e1f22] hover:bg-discord-blue/30 border border-white/[0.06] text-discord-gray-300 hover:text-white cursor-pointer transition-colors"
@@ -2238,6 +2344,35 @@ export function ChatArea() {
               </button>
             ))}
           </div>
+          {searchFromCandidates.length > 0 && (
+            <div className="px-2.5 py-2 border-b border-white/[0.06] md:border-[#1e1f22] bg-[#1a1b22] md:bg-[#232428] flex flex-col gap-0.5 flex-shrink-0 max-h-56 overflow-y-auto scrollbar-thin">
+              <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400">
+                Пользователи
+              </div>
+              {searchFromCandidates.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => selectSearchAuthor(u.username)}
+                  className="flex items-center gap-2.5 px-2.5 py-2 md:py-1.5 rounded-lg hover:bg-white/[0.08] active:bg-white/[0.12] text-left cursor-pointer transition-colors"
+                >
+                  <div className="w-7 h-7 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+                    {u.avatarUrl ? (
+                      <img src={resolveAssetUrl(u.avatarUrl)} alt={u.displayName} className="w-full h-full object-cover" />
+                    ) : (
+                      (u.displayName || u.username).charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  <span className="text-sm md:text-xs font-semibold text-white truncate">
+                    {u.displayName}
+                  </span>
+                  <span className="text-xs text-discord-gray-400 truncate ml-auto pl-2">
+                    @{u.username}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2 scrollbar-thin">
             {searchLoading ? (
               <div className="text-sm text-discord-gray-400 text-center py-8">Поиск...</div>
