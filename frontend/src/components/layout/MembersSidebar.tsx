@@ -6,6 +6,7 @@ import type { ServerRole, UserPublic } from '../../lib/api';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
+import { MobileChannelDetailsView } from '../mobile/MobileChannelDetailsView';
 
 interface MemberEntry {
   user: UserPublic;
@@ -259,18 +260,10 @@ export function MembersSidebar() {
   return (
     <>
       {mobileMembersOpen && (
-        <div
-          onClick={() => setMobileMembersOpen(false)}
-          className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-[1px] lg:hidden animate-backdrop-in"
-        />
+        <MobileChannelDetailsView onClose={() => setMobileMembersOpen(false)} />
       )}
       <div
-        className={cn(
-          'w-[260px] lg:w-[240px] mobile-theme-canvas lg:bg-[var(--bg-secondary)] border-l border-white/[0.08] lg:border-l-0 flex-shrink-0 flex flex-col',
-          mobileMembersOpen
-            ? 'absolute inset-y-0 right-0 z-[140] shadow-[0_0_40px_rgba(0,0,0,0.75)] lg:static lg:z-auto lg:shadow-none pb-safe animate-drawer-right lg:animate-none'
-            : 'hidden lg:flex relative'
-        )}
+        className="hidden lg:flex w-[240px] bg-[var(--bg-secondary)] flex-shrink-0 flex-col relative"
       >
       <div className="lg:hidden pt-safe flex-shrink-0 border-b border-white/[0.06]">
       <div className="h-12 px-3 flex items-center gap-2">

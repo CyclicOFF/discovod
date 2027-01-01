@@ -30,6 +30,7 @@ import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 import { StyledDisplayName } from '../common/StyledDisplayName';
+import { MobileServerSheet } from './MobileServerSheet';
 
 function formatRelativeShort(ts?: number): string {
   if (!ts) return '';
@@ -81,7 +82,6 @@ export function MobileHomeShell() {
     setMobileTab,
     setQuickSwitcherOpen,
     setCreateServerOpen,
-    setServerSettings,
     messagesByChannel,
     readStates,
     mutedChannels,
@@ -115,6 +115,11 @@ export function MobileHomeShell() {
   const [editChSlowmode, setEditChSlowmode] = useState(0);
   const [editChLimit, setEditChLimit] = useState(0);
   const [chErr, setChErr] = useState<string | null>(null);
+  const [serverSheetOpen, setServerSheetOpen] = useState(false);
+  const [createCatOpen, setCreateCatOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [nickModalOpen, setNickModalOpen] = useState(false);
+  const [nickInput, setNickInput] = useState('');
 
   const usersById = useMemo(() => {
     const map = new Map(users.map((u) => [u.id, u]));
@@ -170,12 +175,6 @@ export function MobileHomeShell() {
   const activeServer = activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
   const canManageChannels = Boolean(
     activeServer && hasServerPermission(activeServer, currentUser?.id, 'MANAGE_CHANNELS')
-  );
-  const canManageServer = Boolean(
-    activeServer &&
-      (hasServerPermission(activeServer, currentUser?.id, 'MANAGE_SERVER') ||
-        hasServerPermission(activeServer, currentUser?.id, 'MANAGE_ROLES') ||
-        canManageChannels)
   );
 
   const getDmOtherMember = (dm: DmChannel) => {
@@ -613,16 +612,12 @@ export function MobileHomeShell() {
             <div className="px-4 pt-4 pb-2 flex items-start justify-between gap-2 flex-shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  if (canManageServer) {
-                    setServerSettings({ serverId: activeServer.id, tab: 'overview' });
-                  }
-                }}
+                onClick={() => setServerSheetOpen(true)}
                 className="text-left min-w-0 cursor-pointer"
               >
                 <div className="flex items-center gap-1 text-[20px] font-extrabold text-white tracking-tight">
                   <span className="truncate">{activeServer.name}</span>
-                  {canManageServer && <ChevronRight className="w-4 h-4 text-discord-gray-400 flex-shrink-0 mt-0.5" />}
+                  <ChevronRight className="w-4 h-4 text-discord-gray-400 flex-shrink-0 mt-0.5" />
                 </div>
                 <div className="text-[12px] text-discord-gray-400 mt-0.5">
                   {activeServer.members.length} участн. • В сети: {serverOnlineCount}
@@ -648,22 +643,6 @@ export function MobileHomeShell() {
               >
                 {inviteCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <UserPlus className="w-4 h-4" />}
               </button>
-              {canManageChannels && (
-                <button
-                  type="button"
-                  aria-label="Создать канал"
-                  onClick={() => {
-                    setChErr(null);
-                    setNewChName('');
-                    setNewChType('text');
-                    setNewChLimit(0);
-                    setCreateChOpen(true);
-                  }}
-                  className="w-9 h-9 rounded-full bg-discord-blue text-white flex items-center justify-center cursor-pointer active:opacity-90 flex-shrink-0"
-                >
-                  <Plus className="w-5 h-5" />
-                </button>
-              )}
             </div>
 
             {/* Categories & Channels */}
@@ -1131,6 +1110,151 @@ export function MobileHomeShell() {
                   Отмена
                 </button>
                 <button type="submit" disabled={chBusy || !editChName.trim()} className="px-4 py-2 rounded-lg bg-discord-blue text-sm font-semibold text-white disabled:opacity-50 cursor-pointer">
+                  {chBusy ? '...' : 'Сохранить'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Discord iOS Server Action Bottom Sheet */}
+      <MobileServerSheet
+        server={serverSheetOpen && activeServer ? activeServer : null}
+        onClose={() => setServerSheetOpen(false)}
+        onCreateChannel={() => {
+          setChErr(null);
+          setNewChName('');
+          setNewChType('text');
+          setNewChLimit(0);
+          setCreateChOpen(true);
+        }}
+        onCreateCategory={() => {
+          setChErr(null);
+          setNewCatName('');
+          setCreateCatOpen(true);
+        }}
+        onEditNickname={() => {
+          const me = activeServer?.members.find((m) => m.userId === currentUser?.id);
+          setNickInput(me?.nickname || '');
+          setNickModalOpen(true);
+        }}
+      />
+
+      {/* Mobile Create Category Modal */}
+      {createCatOpen && activeServer && (
+        <div
+          onClick={() => setCreateCatOpen(false)}
+          className="fixed inset-0 z-[320] bg-black/75 flex items-center justify-center p-4 animate-backdrop-in"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newCatName.trim() || chBusy) return;
+              setChBusy(true);
+              setChErr(null);
+              try {
+                const res = await api.createCategory(activeServer.id, newCatName.trim());
+                useAppStore.getState().upsertServer(res.server);
+                setCreateCatOpen(false);
+              } catch (err: any) {
+                setChErr(err?.message || 'Ошибка создания категории');
+              } finally {
+                setChBusy(false);
+              }
+            }}
+            className="w-full max-w-[360px] bg-[#1a1a1e] border border-white/[0.08] rounded-2xl p-5 shadow-2xl animate-modal-in flex flex-col gap-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Создать категорию</h3>
+              <button
+                type="button"
+                onClick={() => setCreateCatOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {chErr && <div className="text-xs text-red-300 bg-red-500/15 border border-red-500/35 rounded-lg px-3 py-2">{chErr}</div>}
+            <input
+              type="text"
+              required
+              maxLength={40}
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="Игры"
+              className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCreateCatOpen(false)} className="px-3.5 py-2 rounded-lg text-sm text-gray-300 cursor-pointer">
+                Отмена
+              </button>
+              <button type="submit" disabled={chBusy || !newCatName.trim()} className="px-4 py-2 rounded-lg bg-discord-blue text-sm font-semibold text-white disabled:opacity-50 cursor-pointer">
+                {chBusy ? '...' : 'Создать'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Mobile Server Nickname Modal */}
+      {nickModalOpen && activeServer && (
+        <div
+          onClick={() => setNickModalOpen(false)}
+          className="fixed inset-0 z-[320] bg-black/75 flex items-center justify-center p-4 animate-backdrop-in"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setChBusy(true);
+              try {
+                const res = await api.setMyServerNickname(activeServer.id, nickInput.trim() || null);
+                useAppStore.getState().upsertServer(res.server);
+                setNickModalOpen(false);
+              } catch {
+                // ignore
+              } finally {
+                setChBusy(false);
+              }
+            }}
+            className="w-full max-w-[360px] bg-[#1a1a1e] border border-white/[0.08] rounded-2xl p-5 shadow-2xl animate-modal-in flex flex-col gap-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Личный профиль сервера</h3>
+              <button
+                type="button"
+                onClick={() => setNickModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-discord-gray-400">
+              Ник на сервере «{activeServer.name}». Оставьте пустым, чтобы сбросить.
+            </p>
+            <input
+              type="text"
+              maxLength={32}
+              value={nickInput}
+              onChange={(e) => setNickInput(e.target.value)}
+              placeholder={currentUser?.displayName || 'Ваш ник'}
+              className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+            />
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setNickInput('')}
+                className="text-xs text-discord-gray-400 cursor-pointer"
+              >
+                Сбросить
+              </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setNickModalOpen(false)} className="px-3.5 py-2 rounded-lg text-sm text-gray-300 cursor-pointer">
+                  Отмена
+                </button>
+                <button type="submit" disabled={chBusy} className="px-4 py-2 rounded-lg bg-discord-blue text-sm font-semibold text-white disabled:opacity-50 cursor-pointer">
                   {chBusy ? '...' : 'Сохранить'}
                 </button>
               </div>
