@@ -54,7 +54,7 @@ function App() {
   } = useAppStore();
 
   const [viewportBox, setViewportBox] = useState<{ height: number; offsetTop: number } | null>(null);
-  const [navDragX, setNavDragX] = useState<number | null>(null);
+  const [chatDragX, setChatDragX] = useState<number | null>(null);
   const dragStateRef = useRef<{
     startX: number;
     startY: number;
@@ -165,9 +165,11 @@ function App() {
 
     const w = window.innerWidth;
     if (d.initialOpen && dx < 0) {
-      setNavDragX(Math.max(-w, Math.min(0, dx)));
+      // Channels open -> drag left to pull chat card in from right
+      setChatDragX(Math.max(0, Math.min(w, w + dx)));
     } else if (!d.initialOpen && dx > 0) {
-      setNavDragX(Math.max(-w, Math.min(0, -w + dx)));
+      // Chat open -> drag right to push chat card off to right and reveal channels underneath
+      setChatDragX(Math.max(0, Math.min(w, dx)));
     }
   };
 
@@ -175,12 +177,12 @@ function App() {
     const d = dragStateRef.current;
     dragStateRef.current = null;
     if (!d || window.innerWidth >= 768 || mobileTab !== 'home') {
-      setNavDragX(null);
+      setChatDragX(null);
       return;
     }
     const touch = e.changedTouches[0];
     if (!touch) {
-      setNavDragX(null);
+      setChatDragX(null);
       return;
     }
     const dx = touch.clientX - d.startX;
@@ -190,37 +192,42 @@ function App() {
 
     if (d.locked === 'h' && d.allowNav) {
       if (d.initialOpen && dx < 0) {
-        const curX = Math.max(-w, Math.min(0, dx));
-        if (curX < -w * 0.25 || velocity < -0.35) {
+        const curX = Math.max(0, Math.min(w, w + dx));
+        if (curX < w * 0.72 || velocity < -0.35) {
           setMobileNavOpen(false);
         }
-        setNavDragX(null);
+        setChatDragX(null);
         return;
       }
       if (!d.initialOpen && dx > 0) {
-        const curX = Math.max(-w, Math.min(0, -w + dx));
-        if (curX > -w * 0.72 || velocity > 0.35) {
+        const curX = Math.max(0, Math.min(w, dx));
+        if (curX > w * 0.28 || velocity > 0.35) {
           setMobileNavOpen(true);
         }
-        setNavDragX(null);
+        setChatDragX(null);
         return;
       }
     }
 
-    setNavDragX(null);
+    setChatDragX(null);
     const dy = touch.clientY - d.startY;
     if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
 
     if (dx > 0) {
       if (mobileMembersOpen) setMobileMembersOpen(false);
-    } else if (!mobileNavOpen && !mobileMembersOpen && useAppStore.getState().activeServerId !== 'home') {
+    } else if (
+      !d.onMessageRow &&
+      !mobileNavOpen &&
+      !mobileMembersOpen &&
+      useAppStore.getState().activeServerId !== 'home'
+    ) {
       setMobileMembersOpen(true);
     }
   };
 
   const handleTouchCancel = () => {
     dragStateRef.current = null;
-    setNavDragX(null);
+    setChatDragX(null);
   };
 
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
@@ -430,46 +437,65 @@ function App() {
         <ChannelsSidebar />
       </div>
 
-      {/* Mobile drag scrim behind MobileHomeShell while dragging */}
-      {navDragX !== null && mobileTab === 'home' && (
-        <div
-          className="fixed inset-0 z-[135] md:hidden bg-black pointer-events-none"
-          style={{
-            opacity: Math.max(0, Math.min(0.55, 0.55 * (1 + navDragX / (window.innerWidth || 390))))
-          }}
-        />
-      )}
-
-      {/* Mobile Fullscreen Navigation Shell (< md, strictly below pt-safe!) */}
-      <div
-        style={
-          navDragX !== null
-            ? { transform: `translate3d(${navDragX}px, 0, 0)`, transition: 'none' }
-            : undefined
-        }
-        className={`absolute inset-0 z-[140] md:hidden transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          navDragX !== null
-            ? ''
-            : mobileNavOpen && mobileTab === 'home'
-              ? 'translate-x-0'
-              : '-translate-x-full pointer-events-none'
-        }`}
-      >
-        <MobileHomeShell />
-      </div>
+      {/* Mobile BASE layer: Channels/DMs list underneath with subtle Discord iOS parallax */}
+      {mobileTab === 'home' && (() => {
+        const w = typeof window !== 'undefined' ? window.innerWidth || 390 : 390;
+        const progress = chatDragX !== null ? Math.max(0, Math.min(1, chatDragX / w)) : mobileNavOpen ? 1 : 0;
+        const parallaxX = -10 * (1 - progress);
+        const scale = 0.96 + 0.04 * progress;
+        return (
+          <div
+            style={{
+              transform: `translate3d(${parallaxX}%, 0, 0) scale(${scale})`,
+              transition:
+                chatDragX !== null
+                  ? 'none'
+                  : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)'
+            }}
+            className={`absolute inset-0 z-10 md:hidden ${mobileNavOpen || chatDragX !== null ? '' : 'pointer-events-none'}`}
+          >
+            <MobileHomeShell />
+            <div
+              className="absolute inset-0 bg-black pointer-events-none"
+              style={{
+                opacity: 0.38 * (1 - progress),
+                transition: chatDragX !== null ? 'none' : 'opacity 280ms cubic-bezier(0.22, 1, 0.36, 1)'
+              }}
+            />
+          </div>
+        );
+      })()}
 
       {/* Mobile tab overrides (< md) */}
       {mobileTab === 'notifications' ? (
-        <div className="flex-1 min-w-0 flex md:hidden animate-tab-in">
+        <div className="flex-1 min-w-0 flex md:hidden animate-tab-in z-[150] relative">
           <MobileNotificationsView />
         </div>
       ) : mobileTab === 'you' ? (
-        <div className="flex-1 min-w-0 flex md:hidden animate-tab-in">
+        <div className="flex-1 min-w-0 flex md:hidden animate-tab-in z-[150] relative">
           <MobileProfileView />
         </div>
       ) : null}
 
-      <div className={mobileTab === 'home' && (!mobileNavOpen || navDragX !== null) ? 'contents' : 'hidden md:contents'}>
+      {/* Chat layer: TOP sliding card on mobile (true Discord iOS), normal flex on desktop */}
+      <div
+        style={
+          chatDragX !== null && mobileTab === 'home' && typeof window !== 'undefined' && window.innerWidth < 768
+            ? { transform: `translate3d(${chatDragX}px, 0, 0)`, transition: 'none' }
+            : undefined
+        }
+        className={
+          mobileTab === 'home'
+            ? `absolute inset-0 z-[140] flex min-w-0 mobile-chat-canvas shadow-[-12px_0_32px_rgba(0,0,0,0.55)] transition-transform duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:static md:z-auto md:flex-1 md:shadow-none md:bg-transparent md:transform-none ${
+                chatDragX !== null
+                  ? ''
+                  : mobileNavOpen
+                    ? 'translate-x-full pointer-events-none md:translate-x-0 md:pointer-events-auto'
+                    : 'translate-x-0'
+              }`
+            : 'hidden md:flex md:flex-1 md:min-w-0'
+        }
+      >
         <ChatArea />
         <MembersSidebar />
       </div>

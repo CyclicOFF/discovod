@@ -100,6 +100,17 @@
     background-position: center;
   }
 
+  .mobile-chat-canvas {
+    background-color: var(--bg-primary);
+  }
+
+  html[data-gradient-theme="true"] .mobile-chat-canvas {
+    background-color: #100e17;
+    background-image: linear-gradient(rgba(14, 14, 22, 0.24), rgba(14, 14, 22, 0.24)), var(--app-gradient, none);
+    background-size: cover;
+    background-position: center;
+  }
+
   body {
     color: var(--text-normal);
     font-family: var(--font-sans);

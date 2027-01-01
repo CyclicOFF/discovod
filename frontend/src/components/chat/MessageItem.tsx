@@ -91,6 +91,7 @@ export function MessageItem({
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeXRef = useRef(0);
   const swipeVibratedRef = useRef(false);
 
   const clearLongPress = () => {
@@ -379,40 +380,46 @@ export function MessageItem({
         if (sStart && window.innerWidth < 768) {
           const dx = t.clientX - sStart.x;
           const dy = t.clientY - sStart.y;
-          if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            e.stopPropagation();
             clearLongPress();
-            const damped = dx < -52 ? -52 + (dx + 52) * 0.25 : dx;
-            const clamped = Math.max(-76, damped);
-            if (clamped <= -52 && !swipeVibratedRef.current) {
+            const damped = dx < -48 ? -48 + (dx + 48) * 0.25 : dx;
+            const clamped = Math.max(-72, damped);
+            if (clamped <= -48 && !swipeVibratedRef.current) {
               swipeVibratedRef.current = true;
               try {
                 navigator.vibrate?.(10);
               } catch {
                 // ignore
               }
-            } else if (clamped > -52) {
+            } else if (clamped > -48) {
               swipeVibratedRef.current = false;
             }
+            swipeXRef.current = clamped;
             setSwipeX(clamped);
-          } else if (swipeX !== 0 && dx > -8) {
+          } else if (swipeXRef.current !== 0 && dx > -8) {
             swipeVibratedRef.current = false;
+            swipeXRef.current = 0;
             setSwipeX(0);
           }
         }
       }}
-      onTouchEnd={() => {
+      onTouchEnd={(e) => {
         clearLongPress();
-        if (swipeX <= -52) {
+        if (swipeXRef.current <= -48) {
+          e.stopPropagation();
           onReply(message);
         }
         swipeStartRef.current = null;
         swipeVibratedRef.current = false;
+        swipeXRef.current = 0;
         setSwipeX(0);
       }}
       onTouchCancel={() => {
         clearLongPress();
         swipeStartRef.current = null;
         swipeVibratedRef.current = false;
+        swipeXRef.current = 0;
         setSwipeX(0);
       }}
       style={
@@ -435,21 +442,21 @@ export function MessageItem({
         });
       }}
       className={cn(
-        'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0',
+        'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0 touch-pan-y',
         showHeader && !compactMode ? 'mt-[17px]' : '',
         mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-[var(--bg-message-hover)]',
         isHighlighted && 'bg-discord-blue/20!'
       )}
     >
-      {swipeX < -12 && (
+      {swipeX < -10 && (
         <div
-          className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-full pl-2.5 flex items-center pointer-events-none"
-          style={{ opacity: Math.min(1, Math.abs(swipeX) / 48) }}
+          className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center pointer-events-none"
+          style={{ opacity: Math.min(1, Math.abs(swipeX) / 44) }}
         >
           <div
             className={cn(
               'w-8 h-8 rounded-full flex items-center justify-center transition-all duration-150',
-              swipeX <= -52
+              swipeX <= -48
                 ? 'bg-discord-blue text-white scale-110 shadow-lg'
                 : 'bg-white/10 text-discord-gray-200 scale-90'
             )}

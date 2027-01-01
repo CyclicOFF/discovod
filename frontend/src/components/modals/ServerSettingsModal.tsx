@@ -566,10 +566,51 @@ export function ServerSettingsModal() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-full md:max-w-[1040px] md:h-[min(88vh,760px)] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border border-white/[0.08] flex bg-[#2b2d31] animate-modal-in relative pt-safe md:pt-0 pb-safe md:pb-0"
+        className="w-full h-full md:max-w-[1040px] md:h-[min(88vh,760px)] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border border-white/[0.08] flex flex-col md:flex-row bg-[#1a1a1e] animate-modal-in relative pt-safe md:pt-0 pb-safe md:pb-0"
       >
-        {/* Sidebar */}
-        <div className="w-[210px] md:w-[236px] flex-shrink-0 bg-[#1e1f22] border-r border-white/[0.06] p-4 py-6 overflow-y-auto scrollbar-thin">
+        {/* Mobile Top Tabs */}
+        <div className="md:hidden bg-[#141519] border-b border-white/[0.06] flex-shrink-0">
+          <div className="flex items-center justify-between px-4 py-3 gap-2">
+            <span className="font-bold text-white text-base truncate">{server.name}</span>
+            <button
+              type="button"
+              onClick={() => setServerSettings(null)}
+              className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer flex-shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto scrollbar-none">
+            {tabs.filter((t) => t.visible).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setFeedback(null);
+                }}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex-shrink-0 cursor-pointer',
+                  activeTab === tab.id ? 'bg-discord-blue text-white' : 'bg-[#222328] text-discord-gray-400'
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+            {isOwner && (
+              <button
+                type="button"
+                onClick={handleDeleteServer}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex-shrink-0 cursor-pointer bg-red-500/15 text-red-400"
+              >
+                Удалить сервер
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop Sidebar */}
+        <div className="hidden md:block w-[210px] md:w-[236px] flex-shrink-0 bg-[#141519] border-r border-white/[0.06] p-4 py-6 overflow-y-auto scrollbar-thin">
           <div className="flex flex-col gap-0.5">
             <div className="px-2 pb-1 text-xs font-bold text-discord-gray-400 uppercase truncate">
               {server.name}
@@ -610,8 +651,8 @@ export function ServerSettingsModal() {
         </div>
 
         {/* Content */}
-        <div className="flex-1 bg-discord-gray-600 p-6 md:p-8 relative overflow-y-auto scrollbar-thin">
-          <div className="w-full max-w-[780px] pr-10">
+        <div className="flex-1 bg-[#1a1a1e] p-4 pt-5 md:p-8 relative overflow-y-auto pb-24 pb-safe scrollbar-thin">
+          <div className="w-full max-w-[780px] md:pr-10">
           {feedback && (
             <div className={cn(
               'mb-5 px-3 py-2 rounded text-sm',
@@ -1561,7 +1602,7 @@ export function ServerSettingsModal() {
           type="button"
           onClick={() => setServerSettings(null)}
           title="Закрыть (ESC)"
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 text-gray-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+          className="hidden md:flex absolute top-4 right-4 w-8 h-8 rounded-full bg-black/45 hover:bg-black/75 text-gray-300 hover:text-white items-center justify-center cursor-pointer transition-colors"
         >
           <X className="w-4 h-4" />
         </button>

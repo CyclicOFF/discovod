@@ -15,12 +15,15 @@ import {
   PhoneOff,
   Plus,
   Search,
+  Settings,
+  Trash2,
   UserPlus,
   Users,
-  Volume2
+  Volume2,
+  X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
-import type { DmChannel } from '../../lib/api';
+import type { DmChannel, ServerChannel } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
@@ -101,6 +104,17 @@ export function MobileHomeShell() {
 
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [createChOpen, setCreateChOpen] = useState(false);
+  const [newChName, setNewChName] = useState('');
+  const [newChType, setNewChType] = useState<'text' | 'voice'>('text');
+  const [newChLimit, setNewChLimit] = useState(0);
+  const [chBusy, setChBusy] = useState(false);
+  const [editCh, setEditCh] = useState<ServerChannel | null>(null);
+  const [editChName, setEditChName] = useState('');
+  const [editChTopic, setEditChTopic] = useState('');
+  const [editChSlowmode, setEditChSlowmode] = useState(0);
+  const [editChLimit, setEditChLimit] = useState(0);
+  const [chErr, setChErr] = useState<string | null>(null);
 
   const usersById = useMemo(() => {
     const map = new Map(users.map((u) => [u.id, u]));
@@ -154,11 +168,14 @@ export function MobileHomeShell() {
   }, [dms, messagesByChannel, readStates, mutedChannels, currentUser?.id]);
 
   const activeServer = activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
+  const canManageChannels = Boolean(
+    activeServer && hasServerPermission(activeServer, currentUser?.id, 'MANAGE_CHANNELS')
+  );
   const canManageServer = Boolean(
     activeServer &&
       (hasServerPermission(activeServer, currentUser?.id, 'MANAGE_SERVER') ||
         hasServerPermission(activeServer, currentUser?.id, 'MANAGE_ROLES') ||
-        hasServerPermission(activeServer, currentUser?.id, 'MANAGE_CHANNELS'))
+        canManageChannels)
   );
 
   const getDmOtherMember = (dm: DmChannel) => {
@@ -631,6 +648,22 @@ export function MobileHomeShell() {
               >
                 {inviteCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <UserPlus className="w-4 h-4" />}
               </button>
+              {canManageChannels && (
+                <button
+                  type="button"
+                  aria-label="Создать канал"
+                  onClick={() => {
+                    setChErr(null);
+                    setNewChName('');
+                    setNewChType('text');
+                    setNewChLimit(0);
+                    setCreateChOpen(true);
+                  }}
+                  className="w-9 h-9 rounded-full bg-discord-blue text-white flex items-center justify-center cursor-pointer active:opacity-90 flex-shrink-0"
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+              )}
             </div>
 
             {/* Categories & Channels */}
@@ -653,6 +686,7 @@ export function MobileHomeShell() {
 
                   return (
                     <div key={ch.id} className="mb-0.5">
+                      <div className="flex items-center gap-0.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -660,7 +694,7 @@ export function MobileHomeShell() {
                           setMobileNavOpen(false);
                         }}
                         className={cn(
-                          'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-[15px] cursor-pointer transition-colors',
+                          'flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-[15px] cursor-pointer transition-colors',
                           isActive
                             ? 'bg-white/[0.11] text-white font-semibold'
                             : hasUnread
@@ -690,6 +724,25 @@ export function MobileHomeShell() {
                         )}
                         {hasUnread && <span className="w-2 h-2 rounded-full bg-white flex-shrink-0" />}
                       </button>
+                      {canManageChannels && (
+                        <button
+                          type="button"
+                          aria-label={`Настроить ${ch.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setChErr(null);
+                            setEditCh(ch);
+                            setEditChName(ch.name);
+                            setEditChTopic(ch.topic || '');
+                            setEditChSlowmode(ch.slowmodeSeconds || 0);
+                            setEditChLimit(ch.userLimit || 0);
+                          }}
+                          className="p-2 rounded-lg text-discord-gray-400 active:text-white active:bg-white/[0.08] cursor-pointer flex-shrink-0"
+                        >
+                          <Settings className="w-4 h-4" />
+                        </button>
+                      )}
+                      </div>
 
                       {ch.type === 'voice' && vpList.length > 0 && (
                         <div className="pl-10 pr-2 py-1 flex flex-col gap-1.5">
@@ -856,6 +909,233 @@ export function MobileHomeShell() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Mobile Create Channel Modal */}
+      {createChOpen && activeServer && (
+        <div
+          onClick={() => setCreateChOpen(false)}
+          className="fixed inset-0 z-[320] bg-black/75 flex items-center justify-center p-4 animate-backdrop-in"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newChName.trim() || chBusy) return;
+              setChBusy(true);
+              setChErr(null);
+              try {
+                const res = await api.createChannel(activeServer.id, {
+                  name: newChName.trim(),
+                  type: newChType,
+                  categoryId: null,
+                  userLimit: newChType === 'voice' ? newChLimit : 0
+                });
+                useAppStore.getState().upsertServer(res.server);
+                setActiveChannel(res.channelId);
+                setCreateChOpen(false);
+                setMobileNavOpen(false);
+              } catch (err: any) {
+                setChErr(err?.message || 'Не удалось создать канал');
+              } finally {
+                setChBusy(false);
+              }
+            }}
+            className="w-full max-w-[360px] bg-[#1a1a1e] border border-white/[0.08] rounded-2xl p-5 shadow-2xl animate-modal-in flex flex-col gap-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Создать канал</h3>
+              <button
+                type="button"
+                onClick={() => setCreateChOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {chErr && <div className="text-xs text-red-300 bg-red-500/15 border border-red-500/35 rounded-lg px-3 py-2">{chErr}</div>}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setNewChType('text')}
+                className={cn(
+                  'flex-1 py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 border cursor-pointer',
+                  newChType === 'text' ? 'bg-discord-blue/25 border-discord-blue text-white' : 'bg-[#111216] border-white/[0.06] text-discord-gray-300'
+                )}
+              >
+                <Hash className="w-4 h-4" />
+                Текст
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewChType('voice')}
+                className={cn(
+                  'flex-1 py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 border cursor-pointer',
+                  newChType === 'voice' ? 'bg-discord-blue/25 border-discord-blue text-white' : 'bg-[#111216] border-white/[0.06] text-discord-gray-300'
+                )}
+              >
+                <Volume2 className="w-4 h-4" />
+                Голос
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Название</label>
+              <input
+                type="text"
+                required
+                maxLength={40}
+                value={newChName}
+                onChange={(e) => setNewChName(e.target.value)}
+                placeholder="новый-канал"
+                className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+              />
+            </div>
+            {newChType === 'voice' && (
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Лимит участников (0 = без лимита)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  value={newChLimit}
+                  onChange={(e) => setNewChLimit(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+                  className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setCreateChOpen(false)} className="px-3.5 py-2 rounded-lg text-sm text-gray-300 cursor-pointer">
+                Отмена
+              </button>
+              <button type="submit" disabled={chBusy || !newChName.trim()} className="px-4 py-2 rounded-lg bg-discord-blue text-sm font-semibold text-white disabled:opacity-50 cursor-pointer">
+                {chBusy ? '...' : 'Создать'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Mobile Edit Channel Modal */}
+      {editCh && activeServer && (
+        <div
+          onClick={() => setEditCh(null)}
+          className="fixed inset-0 z-[320] bg-black/75 flex items-center justify-center p-4 animate-backdrop-in"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editChName.trim() || chBusy) return;
+              setChBusy(true);
+              setChErr(null);
+              try {
+                const res = await api.updateChannel(activeServer.id, editCh.id, {
+                  name: editChName.trim(),
+                  topic: editChTopic.trim(),
+                  slowmodeSeconds: editCh.type === 'text' ? editChSlowmode : 0,
+                  userLimit: editCh.type === 'voice' ? editChLimit : 0
+                });
+                useAppStore.getState().upsertServer(res.server);
+                setEditCh(null);
+              } catch (err: any) {
+                setChErr(err?.message || 'Ошибка сохранения');
+              } finally {
+                setChBusy(false);
+              }
+            }}
+            className="w-full max-w-[360px] bg-[#1a1a1e] border border-white/[0.08] rounded-2xl p-5 shadow-2xl animate-modal-in flex flex-col gap-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Настройки канала</h3>
+              <button
+                type="button"
+                onClick={() => setEditCh(null)}
+                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {chErr && <div className="text-xs text-red-300 bg-red-500/15 border border-red-500/35 rounded-lg px-3 py-2">{chErr}</div>}
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Название</label>
+              <input
+                type="text"
+                required
+                maxLength={40}
+                value={editChName}
+                onChange={(e) => setEditChName(e.target.value)}
+                className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Тема</label>
+              <input
+                type="text"
+                maxLength={200}
+                value={editChTopic}
+                onChange={(e) => setEditChTopic(e.target.value)}
+                placeholder="О чём этот канал..."
+                className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+              />
+            </div>
+            {editCh.type === 'voice' ? (
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Лимит участников (0 = без лимита)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={99}
+                  value={editChLimit}
+                  onChange={(e) => setEditChLimit(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+                  className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-discord-gray-400 mb-1">Медленный режим</label>
+                <select
+                  value={editChSlowmode}
+                  onChange={(e) => setEditChSlowmode(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded-lg bg-[#111216] border border-white/[0.06] text-[16px] text-white outline-none focus:border-discord-blue"
+                >
+                  <option value={0}>Выключен</option>
+                  <option value={5}>5 секунд</option>
+                  <option value={10}>10 секунд</option>
+                  <option value={30}>30 секунд</option>
+                  <option value={60}>1 минута</option>
+                  <option value={300}>5 минут</option>
+                </select>
+              </div>
+            )}
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm(`Удалить канал «${editCh.name}»?`)) return;
+                  try {
+                    const res = await api.deleteChannel(activeServer.id, editCh.id);
+                    useAppStore.getState().upsertServer(res.server);
+                    setEditCh(null);
+                  } catch (err: any) {
+                    setChErr(err?.message || 'Ошибка удаления');
+                  }
+                }}
+                className="px-3 py-2 rounded-lg bg-red-500/15 text-red-400 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Удалить
+              </button>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setEditCh(null)} className="px-3 py-2 rounded-lg text-sm text-gray-300 cursor-pointer">
+                  Отмена
+                </button>
+                <button type="submit" disabled={chBusy || !editChName.trim()} className="px-4 py-2 rounded-lg bg-discord-blue text-sm font-semibold text-white disabled:opacity-50 cursor-pointer">
+                  {chBusy ? '...' : 'Сохранить'}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
     </div>
