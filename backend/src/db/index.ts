@@ -15,11 +15,13 @@ import type {
   MessageRow,
   MessageSystemInfo,
   Permission,
+  ForumPost,
   ServerBanPublic,
   ServerAutoModConfig,
   ServerCategory,
   ServerChannel,
   ServerEmoji,
+  ServerScheduledEvent,
   ServerFull,
   ServerMember,
   ServerRole,
@@ -264,6 +266,40 @@ if (!chColSet.has('allowed_role_ids')) {
 if (!chColSet.has('permission_overrides')) {
   db.exec("ALTER TABLE channels ADD COLUMN permission_overrides TEXT NOT NULL DEFAULT '[]';");
 }
+if (!chColSet.has('is_forum')) {
+  db.exec('ALTER TABLE channels ADD COLUMN is_forum INTEGER NOT NULL DEFAULT 0;');
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS server_events (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    creator_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    channel_id TEXT,
+    starts_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    interested_user_ids TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS forum_posts (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    server_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '[]',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_activity_at INTEGER NOT NULL,
+    FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+  );
+`);
 if (!chColSet.has('slowmode_seconds')) {
   db.exec('ALTER TABLE channels ADD COLUMN slowmode_seconds INTEGER NOT NULL DEFAULT 0;');
 }
@@ -549,6 +585,99 @@ export function parseAutoModConfig(raw?: string | null): ServerAutoModConfig {
   }
 }
 
+export function getServerEvents(serverId: string): ServerScheduledEvent[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM server_events WHERE server_id = ? AND status != 'ended' ORDER BY starts_at ASC"
+    )
+    .all(serverId) as Array<{
+      id: string;
+      server_id: string;
+      creator_id: string;
+      title: string;
+      description: string;
+      location: string;
+      channel_id: string | null;
+      starts_at: number;
+      status: 'scheduled' | 'active' | 'ended';
+      interested_user_ids: string;
+      created_at: number;
+    }>;
+  return rows.map((r) => ({
+    id: r.id,
+    serverId: r.server_id,
+    creatorId: r.creator_id,
+    title: r.title,
+    description: r.description || '',
+    location: r.location || '',
+    channelId: r.channel_id || null,
+    startsAt: Number(r.starts_at),
+    status: r.status === 'active' || r.status === 'ended' ? r.status : 'scheduled',
+    interestedUserIds: safeParseJsonArray<string>(r.interested_user_ids),
+    createdAt: Number(r.created_at)
+  }));
+}
+
+export function getForumPosts(serverId: string, channelId: string): ForumPost[] {
+  const rows = db
+    .prepare(
+      `SELECT fp.*, u.display_name, u.avatar_url,
+        (SELECT COUNT(*) FROM messages m WHERE m.channel_id = 'forum:' || fp.id) as reply_count
+       FROM forum_posts fp
+       LEFT JOIN users u ON u.id = fp.author_id
+       WHERE fp.server_id = ? AND fp.channel_id = ?
+       ORDER BY fp.pinned DESC, fp.last_activity_at DESC`
+    )
+    .all(serverId, channelId) as Array<{
+      id: string;
+      channel_id: string;
+      server_id: string;
+      author_id: string;
+      display_name: string | null;
+      avatar_url: string | null;
+      title: string;
+      content: string;
+      tags: string;
+      pinned: number;
+      locked: number;
+      reply_count: number;
+      created_at: number;
+      last_activity_at: number;
+    }>;
+  return rows.map((r) => ({
+    id: r.id,
+    channelId: r.channel_id,
+    serverId: r.server_id,
+    authorId: r.author_id,
+    authorName: r.display_name || 'Пользователь',
+    authorAvatar: r.avatar_url || null,
+    title: r.title,
+    content: r.content,
+    tags: safeParseJsonArray<string>(r.tags),
+    pinned: Boolean(r.pinned),
+    locked: Boolean(r.locked),
+    replyCount: Number(r.reply_count || 0),
+    createdAt: Number(r.created_at),
+    lastActivityAt: Number(r.last_activity_at)
+  }));
+}
+
+export function createForumPost(opts: {
+  serverId: string;
+  channelId: string;
+  authorId: string;
+  title: string;
+  content: string;
+  tags: string[];
+}): ForumPost {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  db.prepare(
+    'INSERT INTO forum_posts (id, channel_id, server_id, author_id, title, content, tags, pinned, locked, created_at, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)'
+  ).run(id, opts.channelId, opts.serverId, opts.authorId, opts.title, opts.content, JSON.stringify(opts.tags), now, now);
+  return getForumPosts(opts.serverId, opts.channelId).find((p) => p.id === id)!;
+}
+
 export function getServerAutoModConfig(serverId: string): ServerAutoModConfig {
   const row = db.prepare('SELECT automod_config FROM servers WHERE id = ?').get(serverId) as
     | { automod_config?: string | null }
@@ -597,6 +726,7 @@ export function getServerFull(serverId: string): ServerFull | null {
       is_private: number | null;
       allowed_role_ids: string | null;
       permission_overrides: string | null;
+      is_forum?: number | null;
       slowmode_seconds: number | null;
       user_limit: number | null;
       created_at: number;
@@ -606,7 +736,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     serverId: ch.server_id,
     categoryId: ch.category_id,
     name: ch.name,
-    type: ch.type,
+    type: ch.is_forum ? 'forum' : ch.type,
     position: Number(ch.position),
     topic: ch.topic || '',
     isPrivate: Boolean(ch.is_private),
@@ -727,6 +857,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     bannerUrl: s.banner_url || null,
     ownerId: s.owner_id,
     autoMod: parseAutoModConfig(s.automod_config),
+    events: getServerEvents(s.id),
     createdAt: Number(s.created_at),
     categories,
     channels,

@@ -171,7 +171,7 @@ export interface ServerChannel {
   serverId: string;
   categoryId: string | null;
   name: string;
-  type: 'text' | 'voice';
+  type: 'text' | 'voice' | 'forum';
   position: number;
   topic?: string;
   isPrivate?: boolean;
@@ -239,6 +239,37 @@ export interface ServerSound {
   createdAt: number;
 }
 
+export interface ServerScheduledEvent {
+  id: string;
+  serverId: string;
+  creatorId: string;
+  title: string;
+  description: string;
+  location: string;
+  channelId: string | null;
+  startsAt: number;
+  status: 'scheduled' | 'active' | 'ended';
+  interestedUserIds: string[];
+  createdAt: number;
+}
+
+export interface ForumPost {
+  id: string;
+  channelId: string;
+  serverId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: string | null;
+  title: string;
+  content: string;
+  tags: string[];
+  pinned: boolean;
+  locked: boolean;
+  replyCount: number;
+  createdAt: number;
+  lastActivityAt: number;
+}
+
 export interface ServerAutoModConfig {
   enabled: boolean;
   bannedWords: string[];
@@ -254,6 +285,7 @@ export interface ServerFull {
   bannerUrl?: string | null;
   ownerId: string;
   autoMod?: ServerAutoModConfig;
+  events?: ServerScheduledEvent[];
   createdAt: number;
   categories: ServerCategory[];
   channels: ServerChannel[];

@@ -1617,4 +1617,67 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     });
     assert.ok(String(wsErr).includes('AutoMod'));
   });
+
+  test('v1.8.6: server scheduled events (RSVP) and forum channels work end-to-end', async () => {
+    // 1. Create event + toggle RSVP interest
+    const evRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        title: 'Игровой вечер',
+        description: 'Собираемся в войсе',
+        location: 'Основной войс',
+        startsAt: Date.now() + 3_600_000
+      })
+    });
+    assert.equal(evRes.status, 201);
+    const evBody = await evRes.json();
+    assert.ok(evBody.eventId);
+    assert.ok(evBody.server.events.some((e) => e.id === evBody.eventId));
+
+    const rsvpRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/events/${evBody.eventId}/interest`,
+      { method: 'POST', headers: { Authorization: `Bearer ${secondToken}` } }
+    );
+    assert.equal(rsvpRes.status, 200);
+    const rsvpBody = await rsvpRes.json();
+    const evAfter = rsvpBody.server.events.find((e) => e.id === evBody.eventId);
+    assert.ok(evAfter.interestedUserIds.includes(secondUser.id));
+
+    // 2. Create forum channel + post + lock
+    const fChRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'идеи', type: 'forum' })
+    });
+    assert.equal(fChRes.status, 201);
+    const fChBody = await fChRes.json();
+    const forumCh = fChBody.server.channels.find((c) => c.name === 'идеи');
+    assert.equal(forumCh.type, 'forum');
+
+    const postRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/channels/${forumCh.id}/forum-posts`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ title: 'Первая тема', content: 'Текст темы', tags: ['идея'] })
+      }
+    );
+    assert.equal(postRes.status, 201);
+    const postBody = await postRes.json();
+    assert.equal(postBody.post.title, 'Первая тема');
+
+    const lockRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/channels/${forumCh.id}/forum-posts/${postBody.post.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ locked: true, pinned: true })
+      }
+    );
+    assert.equal(lockRes.status, 200);
+    const lockBody = await lockRes.json();
+    assert.equal(lockBody.post.locked, true);
+    assert.equal(lockBody.post.pinned, true);
+  });
 });

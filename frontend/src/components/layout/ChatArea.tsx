@@ -62,6 +62,7 @@ import { HomeUsersView } from '../home/HomeUsersView';
 import { MobileMessageSheet } from '../mobile/MobileMessageSheet';
 import { ScreenShareModal } from '../modals/ScreenShareModal';
 import { StreamVideo, VoiceRoomView } from '../voice/VoiceRoomView';
+import { ForumChannelView } from '../chat/ForumChannelView';
 
 interface DmCallTileProps {
   participant: { userId: string; muted: boolean; deafened: boolean; camera?: boolean; screen?: boolean };
@@ -542,6 +543,10 @@ export function ChatArea() {
 
   if (!isDm && currentChannel?.type === 'voice') {
     return <VoiceRoomView channelId={currentChannel.id} channelName={channelName} />;
+  }
+
+  if (!isDm && activeServer && currentChannel?.type === 'forum') {
+    return <ForumChannelView server={activeServer} channel={currentChannel} />;
   }
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {

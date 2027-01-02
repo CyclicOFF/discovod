@@ -7,8 +7,10 @@ import { UPLOADS_DIR } from '../config.js';
 import {
   addAuditLog,
   createChannelWebhook,
+  createForumPost,
   db,
   deleteChannelWebhook,
+  getForumPosts,
   getServerAuditLogs,
   getServerBans,
   getServerFull,
@@ -20,7 +22,7 @@ import {
 } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { Message, Permission, ServerInvitePublic } from '../types.js';
-import { ALL_CHANNEL_PERMISSIONS, ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
+import { ALL_CHANNEL_PERMISSIONS, ALL_PERMISSIONS, hasChannelPermission, hasPermission, isServerMember } from '../utils/permissions.js';
 import type { GatewayController } from '../ws/gateway.js';
 
 const SERVERS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'servers');
@@ -783,7 +785,9 @@ export function createServersRouter(gateway: GatewayController): Router {
       return;
     }
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const type = req.body?.type === 'voice' ? 'voice' : 'text';
+    const reqType = req.body?.type;
+    const isForum = reqType === 'forum';
+    const type = reqType === 'voice' ? 'voice' : 'text';
     const categoryId = typeof req.body?.categoryId === 'string' && req.body.categoryId.trim()
       ? req.body.categoryId.trim()
       : null;
@@ -809,9 +813,15 @@ export function createServersRouter(gateway: GatewayController): Router {
       : 0;
     const userLimit = type === 'voice' ? rawLimit : 0;
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, position, user_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, serverId, categoryId, name, type, maxPos + 1, userLimit, Date.now());
-    addAuditLog(serverId, req.user!.id, 'CHANNEL_CREATE', `#${name}`, type === 'voice' ? 'Голосовой канал' : 'Текстовый канал');
+    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, is_forum, position, user_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, categoryId, name, type, isForum ? 1 : 0, maxPos + 1, userLimit, Date.now());
+    addAuditLog(
+      serverId,
+      req.user!.id,
+      'CHANNEL_CREATE',
+      `#${name}`,
+      isForum ? 'Форум-канал' : type === 'voice' ? 'Голосовой канал' : 'Текстовый канал'
+    );
 
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
@@ -2327,6 +2337,214 @@ export function createServersRouter(gateway: GatewayController): Router {
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
+  });
+
+  // Scheduled Server Events
+  router.post('/:serverId/events', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS') && !hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания события' });
+      return;
+    }
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 100) : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 500) : '';
+    const location = typeof req.body?.location === 'string' ? req.body.location.trim().slice(0, 120) : '';
+    const channelId = typeof req.body?.channelId === 'string' && req.body.channelId.trim() ? req.body.channelId.trim() : null;
+    const startsAt = Number(req.body?.startsAt);
+    if (title.length < 2) {
+      res.status(400).json({ error: 'Название события должно содержать минимум 2 символа' });
+      return;
+    }
+    if (!Number.isFinite(startsAt)) {
+      res.status(400).json({ error: 'Укажите корректную дату и время события' });
+      return;
+    }
+    const id = crypto.randomUUID();
+    db.prepare(
+      "INSERT INTO server_events (id, server_id, creator_id, title, description, location, channel_id, starts_at, status, interested_user_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)"
+    ).run(id, serverId, req.user!.id, title, description, location, channelId, Math.floor(startsAt), JSON.stringify([req.user!.id]), Date.now());
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', title, 'Создано событие');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({ server, eventId: id });
+  });
+
+  router.post('/:serverId/events/:eventId/interest', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const eventId = String(req.params.eventId);
+    if (!isServerMember(serverId, req.user!.id)) {
+      res.status(403).json({ error: 'Нет доступа к серверу' });
+      return;
+    }
+    const row = db
+      .prepare('SELECT interested_user_ids FROM server_events WHERE id = ? AND server_id = ?')
+      .get(eventId, serverId) as { interested_user_ids: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Событие не найдено' });
+      return;
+    }
+    let list: string[] = [];
+    try {
+      const p = JSON.parse(row.interested_user_ids);
+      if (Array.isArray(p)) list = p.filter((x): x is string => typeof x === 'string');
+    } catch {
+      list = [];
+    }
+    const uid = req.user!.id;
+    const next = list.includes(uid) ? list.filter((id) => id !== uid) : [...list, uid];
+    db.prepare('UPDATE server_events SET interested_user_ids = ? WHERE id = ? AND server_id = ?').run(
+      JSON.stringify(next),
+      eventId,
+      serverId
+    );
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.patch('/:serverId/events/:eventId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const eventId = String(req.params.eventId);
+    const row = db
+      .prepare('SELECT creator_id FROM server_events WHERE id = ? AND server_id = ?')
+      .get(eventId, serverId) as { creator_id: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Событие не найдено' });
+      return;
+    }
+    const canManage =
+      row.creator_id === req.user!.id ||
+      hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS') ||
+      hasPermission(serverId, req.user!.id, 'MANAGE_SERVER');
+    if (!canManage) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения события' });
+      return;
+    }
+    const status = req.body?.status;
+    if (status === 'scheduled' || status === 'active' || status === 'ended') {
+      db.prepare('UPDATE server_events SET status = ? WHERE id = ? AND server_id = ?').run(status, eventId, serverId);
+    }
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.delete('/:serverId/events/:eventId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const eventId = String(req.params.eventId);
+    const row = db
+      .prepare('SELECT creator_id FROM server_events WHERE id = ? AND server_id = ?')
+      .get(eventId, serverId) as { creator_id: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Событие не найдено' });
+      return;
+    }
+    const canManage =
+      row.creator_id === req.user!.id ||
+      hasPermission(serverId, req.user!.id, 'MANAGE_CHANNELS') ||
+      hasPermission(serverId, req.user!.id, 'MANAGE_SERVER');
+    if (!canManage) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления события' });
+      return;
+    }
+    db.prepare('DELETE FROM server_events WHERE id = ? AND server_id = ?').run(eventId, serverId);
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Forum Posts
+  router.get('/:serverId/channels/:channelId/forum-posts', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    if (!isServerMember(serverId, req.user!.id)) {
+      res.status(403).json({ error: 'Нет доступа к серверу' });
+      return;
+    }
+    res.json({ posts: getForumPosts(serverId, channelId) });
+  });
+
+  router.post('/:serverId/channels/:channelId/forum-posts', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    if (!isServerMember(serverId, req.user!.id)) {
+      res.status(403).json({ error: 'Нет доступа к серверу' });
+      return;
+    }
+    if (!hasChannelPermission(serverId, channelId, req.user!.id, 'SEND_MESSAGES')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания темы' });
+      return;
+    }
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 100) : '';
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim().slice(0, 4000) : '';
+    const rawTags = Array.isArray(req.body?.tags) ? req.body.tags : [];
+    const tags: string[] = Array.from(
+      new Set<string>(
+        rawTags
+          .filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0)
+          .map((t: string) => t.trim().slice(0, 24))
+      )
+    ).slice(0, 5);
+    if (title.length < 2 || !content) {
+      res.status(400).json({ error: 'Укажите заголовок (от 2 символов) и текст публикации' });
+      return;
+    }
+    const post = createForumPost({
+      serverId,
+      channelId,
+      authorId: req.user!.id,
+      title,
+      content,
+      tags
+    });
+    res.status(201).json({ post });
+  });
+
+  router.patch('/:serverId/channels/:channelId/forum-posts/:postId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    const postId = String(req.params.postId);
+    const row = db
+      .prepare('SELECT author_id FROM forum_posts WHERE id = ? AND server_id = ? AND channel_id = ?')
+      .get(postId, serverId, channelId) as { author_id: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Тема не найдена' });
+      return;
+    }
+    const isMod = hasPermission(serverId, req.user!.id, 'MANAGE_MESSAGES');
+    if (!isMod && row.author_id !== req.user!.id) {
+      res.status(403).json({ error: 'Недостаточно прав' });
+      return;
+    }
+    if (req.body?.locked !== undefined) {
+      db.prepare('UPDATE forum_posts SET locked = ? WHERE id = ?').run(req.body.locked ? 1 : 0, postId);
+    }
+    if (req.body?.pinned !== undefined && isMod) {
+      db.prepare('UPDATE forum_posts SET pinned = ? WHERE id = ?').run(req.body.pinned ? 1 : 0, postId);
+    }
+    const post = getForumPosts(serverId, channelId).find((p) => p.id === postId);
+    res.json({ post });
+  });
+
+  router.delete('/:serverId/channels/:channelId/forum-posts/:postId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    const postId = String(req.params.postId);
+    const row = db
+      .prepare('SELECT author_id FROM forum_posts WHERE id = ? AND server_id = ? AND channel_id = ?')
+      .get(postId, serverId, channelId) as { author_id: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Тема не найдена' });
+      return;
+    }
+    const isMod = hasPermission(serverId, req.user!.id, 'MANAGE_MESSAGES');
+    if (!isMod && row.author_id !== req.user!.id) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления темы' });
+      return;
+    }
+    db.prepare('DELETE FROM messages WHERE channel_id = ?').run(`forum:${postId}`);
+    db.prepare('DELETE FROM forum_posts WHERE id = ?').run(postId);
+    res.json({ ok: true });
   });
 
   return router;

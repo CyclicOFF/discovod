@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Bell,
   BellOff,
+  Calendar,
   ChevronDown,
   Copy,
   FolderPlus,
@@ -12,6 +13,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  MessagesSquare,
   Mic,
   MicOff,
   Pencil,
@@ -42,6 +44,7 @@ import {
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { SoundboardPopover } from '../voice/SoundboardPopover';
+import { ServerEventsModal } from '../modals/ServerEventsModal';
 
 export function ChannelsSidebar() {
   const {
@@ -113,7 +116,8 @@ export function ChannelsSidebar() {
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const [createChannelModal, setCreateChannelModal] = useState<{ categoryId: string | null } | null>(null);
   const [newChannelName, setNewChannelName] = useState('');
-  const [newChannelType, setNewChannelType] = useState<'text' | 'voice'>('text');
+  const [newChannelType, setNewChannelType] = useState<'text' | 'voice' | 'forum'>('text');
+  const [eventsModalOpen, setEventsModalOpen] = useState(false);
   const [newChannelUserLimit, setNewChannelUserLimit] = useState(0);
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -1108,6 +1112,21 @@ export function ChannelsSidebar() {
 
       {/* Channels List */}
       <div className="flex-1 overflow-y-auto p-2 scrollbar-thin">
+        <button
+          type="button"
+          onClick={() => setEventsModalOpen(true)}
+          className="w-full mb-2 px-2.5 py-1.5 rounded-md flex items-center justify-between text-sm text-[var(--text-muted)] hover:bg-[var(--bg-modifier-hover)] hover:text-white cursor-pointer transition-colors"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Calendar className="w-4 h-4 flex-shrink-0 text-discord-gray-400" />
+            <span className="truncate font-medium">Мероприятия</span>
+          </span>
+          {(server.events || []).length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-discord-blue/30 text-[#c9cdfb] text-[10px] font-bold leading-none tabular-nums">
+              {(server.events || []).length}
+            </span>
+          )}
+        </button>
         {uncategorizedChannels.map(renderChannel)}
 
         {server.categories.map((cat) => {
@@ -1257,6 +1276,19 @@ export function ChannelsSidebar() {
                 >
                   <Volume2 className="w-4 h-4" />
                   Голосовой
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewChannelType('forum')}
+                  className={cn(
+                    'flex-1 flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    newChannelType === 'forum'
+                      ? 'bg-[#3f4147] border-discord-blue text-white'
+                      : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
+                  )}
+                >
+                  <MessagesSquare className="w-4 h-4" />
+                  Форум
                 </button>
               </div>
             </div>
@@ -1796,6 +1828,12 @@ export function ChannelsSidebar() {
           document.body
         )}
 
+      <ServerEventsModal
+        server={server}
+        isOpen={eventsModalOpen}
+        onClose={() => setEventsModalOpen(false)}
+      />
+
       {/* Voice user volume & moderation context menu */}
       {voiceCtx && (() => {
         const canVoiceMod =
@@ -2013,7 +2051,7 @@ function ChannelItem({
   onDelete
 }: {
   name: string;
-  type: 'text' | 'voice';
+  type: 'text' | 'voice' | 'forum';
   isPrivate?: boolean;
   isMuted?: boolean;
   isActive: boolean;
@@ -2046,6 +2084,8 @@ function ChannelItem({
       )}
       {isPrivate ? (
         <Lock className={cn('w-4 h-4 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
+      ) : type === 'forum' ? (
+        <MessagesSquare className={cn('w-4 h-4 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
       ) : type === 'text' ? (
         <Hash className={cn('w-5 h-5 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
       ) : (

@@ -130,7 +130,7 @@ export interface ServerChannel {
   serverId: string;
   categoryId: string | null;
   name: string;
-  type: 'text' | 'voice';
+  type: 'text' | 'voice' | 'forum';
   position: number;
   topic?: string;
   isPrivate?: boolean;
@@ -264,6 +264,37 @@ export interface FavoriteGif {
   createdAt: number;
 }
 
+export interface ServerEvent {
+  id: string;
+  serverId: string;
+  creatorId: string;
+  title: string;
+  description: string;
+  location: string;
+  channelId: string | null;
+  startsAt: number;
+  status: 'scheduled' | 'active' | 'ended';
+  interestedUserIds: string[];
+  createdAt: number;
+}
+
+export interface ForumPost {
+  id: string;
+  channelId: string;
+  serverId: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: string | null;
+  title: string;
+  content: string;
+  tags: string[];
+  pinned: boolean;
+  locked: boolean;
+  replyCount: number;
+  createdAt: number;
+  lastActivityAt: number;
+}
+
 export interface ServerAutoModConfig {
   enabled: boolean;
   bannedWords: string[];
@@ -279,6 +310,7 @@ export interface ServerFull {
   bannerUrl?: string | null;
   ownerId: string;
   autoMod?: ServerAutoModConfig;
+  events?: ServerEvent[];
   createdAt: number;
   categories: ServerCategory[];
   channels: ServerChannel[];
@@ -675,7 +707,7 @@ export const api = {
   },
 
   // Channels
-  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice'; categoryId?: string | null; userLimit?: number }) {
+  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice' | 'forum'; categoryId?: string | null; userLimit?: number }) {
     return request<{ server: ServerFull; channelId: string }>(`/servers/${encodeURIComponent(serverId)}/channels`, {
       method: 'POST',
       body: JSON.stringify(payload)
@@ -929,6 +961,73 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(config)
     });
+  },
+
+  createServerEvent(
+    serverId: string,
+    payload: { title: string; description?: string; location?: string; channelId?: string | null; startsAt: number }
+  ) {
+    return request<{ server: ServerFull; eventId: string }>(
+      `/servers/${encodeURIComponent(serverId)}/events`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  toggleServerEventInterest(serverId: string, eventId: string) {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/events/${encodeURIComponent(eventId)}/interest`,
+      { method: 'POST' }
+    );
+  },
+
+  updateServerEventStatus(serverId: string, eventId: string, status: 'scheduled' | 'active' | 'ended') {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/events/${encodeURIComponent(eventId)}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    );
+  },
+
+  deleteServerEvent(serverId: string, eventId: string) {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/events/${encodeURIComponent(eventId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  getForumPosts(serverId: string, channelId: string) {
+    return request<{ posts: ForumPost[] }>(
+      `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/forum-posts`
+    );
+  },
+
+  createForumPost(
+    serverId: string,
+    channelId: string,
+    payload: { title: string; content: string; tags?: string[] }
+  ) {
+    return request<{ post: ForumPost }>(
+      `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/forum-posts`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  updateForumPost(
+    serverId: string,
+    channelId: string,
+    postId: string,
+    payload: { locked?: boolean; pinned?: boolean }
+  ) {
+    return request<{ post: ForumPost }>(
+      `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/forum-posts/${encodeURIComponent(postId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    );
+  },
+
+  deleteForumPost(serverId: string, channelId: string, postId: string) {
+    return request<{ ok: boolean }>(
+      `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/forum-posts/${encodeURIComponent(postId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   uploadAttachments(channelId: string, files: File[], onProgress?: (pct: number) => void) {
