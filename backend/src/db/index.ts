@@ -260,6 +260,9 @@ if (!chColSet.has('is_private')) {
 if (!chColSet.has('allowed_role_ids')) {
   db.exec("ALTER TABLE channels ADD COLUMN allowed_role_ids TEXT NOT NULL DEFAULT '[]';");
 }
+if (!chColSet.has('permission_overrides')) {
+  db.exec("ALTER TABLE channels ADD COLUMN permission_overrides TEXT NOT NULL DEFAULT '[]';");
+}
 if (!chColSet.has('slowmode_seconds')) {
   db.exec('ALTER TABLE channels ADD COLUMN slowmode_seconds INTEGER NOT NULL DEFAULT 0;');
 }
@@ -544,6 +547,7 @@ export function getServerFull(serverId: string): ServerFull | null {
       topic: string | null;
       is_private: number | null;
       allowed_role_ids: string | null;
+      permission_overrides: string | null;
       slowmode_seconds: number | null;
       user_limit: number | null;
       created_at: number;
@@ -558,6 +562,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     topic: ch.topic || '',
     isPrivate: Boolean(ch.is_private),
     allowedRoleIds: safeParseJsonArray<string>(ch.allowed_role_ids),
+    permissionOverrides: safeParseJsonArray<any>(ch.permission_overrides),
     slowmodeSeconds: Number(ch.slowmode_seconds || 0),
     userLimit: Number(ch.user_limit || 0),
     createdAt: Number(ch.created_at)

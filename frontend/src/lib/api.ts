@@ -112,6 +112,19 @@ export interface ServerCategory {
   position: number;
 }
 
+export type ChannelPermissionKey =
+  | 'VIEW_CHANNEL'
+  | 'SEND_MESSAGES'
+  | 'ATTACH_FILES'
+  | 'CONNECT_VOICE';
+
+export interface ChannelPermissionOverride {
+  targetType: 'role' | 'user';
+  targetId: string;
+  allow: ChannelPermissionKey[];
+  deny: ChannelPermissionKey[];
+}
+
 export interface ServerChannel {
   id: string;
   serverId: string;
@@ -122,6 +135,7 @@ export interface ServerChannel {
   topic?: string;
   isPrivate?: boolean;
   allowedRoleIds?: string[];
+  permissionOverrides?: ChannelPermissionOverride[];
   slowmodeSeconds?: number;
   userLimit?: number;
   createdAt: number;
@@ -668,6 +682,7 @@ export const api = {
       topic?: string;
       isPrivate?: boolean;
       allowedRoleIds?: string[];
+      permissionOverrides?: ChannelPermissionOverride[];
       slowmodeSeconds?: number;
       userLimit?: number;
     }

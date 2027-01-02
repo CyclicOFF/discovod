@@ -30,10 +30,15 @@ import {
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
-import type { DmChannel, ServerChannel, UserPublic } from '../../lib/api';
+import type { ChannelPermissionKey, ChannelPermissionOverride, DmChannel, ServerChannel, UserPublic } from '../../lib/api';
 import { voiceManager } from '../../lib/webrtc';
 import { cn } from '../../lib/utils';
-import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import {
+  hasChannelPermissionClient,
+  hasServerPermission,
+  isChannelMutedNow,
+  useAppStore
+} from '../../store/useAppStore';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { SoundboardPopover } from '../voice/SoundboardPopover';
@@ -64,12 +69,19 @@ export function ChannelsSidebar() {
     messagesByChannel: _messagesByChannel,
     readStates: _readStates,
     mutedChannels,
+    channelNotifLevel,
+    channelMutedUntil,
     toggleMuteChannel,
+    setChannelNotifLevel,
+    muteChannelFor,
+    markChannelAsRead,
     mutedServers,
     toggleMuteServer
   } = useAppStore();
 
   const [voiceCtx, setVoiceCtx] = useState<{ x: number; y: number; userId: string } | null>(null);
+  const [channelCtx, setChannelCtx] = useState<{ x: number; y: number; channel: ServerChannel } | null>(null);
+  const [categoryCtx, setCategoryCtx] = useState<{ x: number; y: number; categoryId: string; name: string } | null>(null);
   const [dmCtx, setDmCtx] = useState<{
     x: number;
     y: number;
@@ -79,10 +91,12 @@ export function ChannelsSidebar() {
   } | null>(null);
 
   useEffect(() => {
-    if (!voiceCtx && !dmCtx) return;
+    if (!voiceCtx && !dmCtx && !channelCtx && !categoryCtx) return;
     const close = () => {
       setVoiceCtx(null);
       setDmCtx(null);
+      setChannelCtx(null);
+      setCategoryCtx(null);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
@@ -93,7 +107,7 @@ export function ChannelsSidebar() {
       window.removeEventListener('click', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [voiceCtx, dmCtx]);
+  }, [voiceCtx, dmCtx, channelCtx, categoryCtx]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
@@ -116,12 +130,15 @@ export function ChannelsSidebar() {
   const [editChTopic, setEditChTopic] = useState('');
   const [editChPrivate, setEditChPrivate] = useState(false);
   const [editChRoleIds, setEditChRoleIds] = useState<string[]>([]);
+  const [editChOverrides, setEditChOverrides] = useState<ChannelPermissionOverride[]>([]);
+  const [selectedOverrideRoleId, setSelectedOverrideRoleId] = useState<string>('');
   const [editChSlowmode, setEditChSlowmode] = useState(0);
   const [editChUserLimit, setEditChUserLimit] = useState(0);
   const [savingChannel, setSavingChannel] = useState(false);
 
-  // Drag & Drop state for channels
+  // Drag & Drop state for channels and categories
   const [dragChannelId, setDragChannelId] = useState<string | null>(null);
+  const [dragCategoryId, setDragCategoryId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
@@ -630,6 +647,16 @@ export function ChannelsSidebar() {
     setEditChTopic(ch.topic || '');
     setEditChPrivate(Boolean(ch.isPrivate));
     setEditChRoleIds(ch.allowedRoleIds ? [...ch.allowedRoleIds] : []);
+    setEditChOverrides(
+      Array.isArray(ch.permissionOverrides)
+        ? ch.permissionOverrides.map((o) => ({
+            ...o,
+            allow: [...(o.allow || [])],
+            deny: [...(o.deny || [])]
+          }))
+        : []
+    );
+    setSelectedOverrideRoleId(server.roles[0]?.id || '');
     setEditChSlowmode(ch.slowmodeSeconds || 0);
     setEditChUserLimit(ch.userLimit || 0);
   };
@@ -645,6 +672,7 @@ export function ChannelsSidebar() {
         topic: editChTopic.trim(),
         isPrivate: editChPrivate,
         allowedRoleIds: editChRoleIds,
+        permissionOverrides: editChOverrides.filter((o) => o.allow.length > 0 || o.deny.length > 0),
         slowmodeSeconds: editChSlowmode,
         userLimit: editingChannel.type === 'voice' ? editChUserLimit : 0
       });
@@ -654,6 +682,78 @@ export function ChannelsSidebar() {
       setModalError(err?.message || 'Ошибка сохранения настроек канала');
     } finally {
       setSavingChannel(false);
+    }
+  };
+
+  const setRoleOverrideState = (roleId: string, perm: ChannelPermissionKey, state: 'allow' | 'inherit' | 'deny') => {
+    setEditChOverrides((prev) => {
+      const copy = prev.map((o) => ({ ...o, allow: [...o.allow], deny: [...o.deny] }));
+      let entry = copy.find((o) => o.targetType === 'role' && o.targetId === roleId);
+      if (!entry) {
+        entry = { targetType: 'role', targetId: roleId, allow: [], deny: [] };
+        copy.push(entry);
+      }
+      entry.allow = entry.allow.filter((p) => p !== perm);
+      entry.deny = entry.deny.filter((p) => p !== perm);
+      if (state === 'allow') entry.allow.push(perm);
+      else if (state === 'deny') entry.deny.push(perm);
+      return copy.filter((o) => o.allow.length > 0 || o.deny.length > 0);
+    });
+  };
+
+  const getRoleOverrideState = (roleId: string, perm: ChannelPermissionKey): 'allow' | 'inherit' | 'deny' => {
+    const entry = editChOverrides.find((o) => o.targetType === 'role' && o.targetId === roleId);
+    if (entry?.allow.includes(perm)) return 'allow';
+    if (entry?.deny.includes(perm)) return 'deny';
+    return 'inherit';
+  };
+
+  const handleDuplicateChannel = async (ch: ServerChannel) => {
+    try {
+      const createRes = await api.createChannel(server.id, {
+        name: `${ch.name}-копия`.slice(0, 40),
+        type: ch.type,
+        categoryId: ch.categoryId
+      });
+      const existingIds = new Set(server.channels.map((x) => x.id));
+      const newCh = createRes.server.channels.find((x) => !existingIds.has(x.id));
+      if (newCh) {
+        const updRes = await api.updateChannel(server.id, newCh.id, {
+          topic: ch.topic || '',
+          isPrivate: Boolean(ch.isPrivate),
+          allowedRoleIds: ch.allowedRoleIds || [],
+          permissionOverrides: ch.permissionOverrides || [],
+          slowmodeSeconds: ch.slowmodeSeconds || 0,
+          userLimit: ch.userLimit || 0
+        });
+        upsertServer(updRes.server);
+      } else {
+        upsertServer(createRes.server);
+      }
+    } catch (err) {
+      console.error('Failed to duplicate channel:', err);
+    }
+  };
+
+  const handleDropOnCategoryOrder = async (targetCatId: string) => {
+    setDragOverTarget(null);
+    if (!canManageChannels || !dragCategoryId || dragCategoryId === targetCatId) {
+      setDragCategoryId(null);
+      return;
+    }
+    const sorted = [...server.categories].sort((a, b) => a.position - b.position);
+    const fromIdx = sorted.findIndex((c) => c.id === dragCategoryId);
+    const toIdx = sorted.findIndex((c) => c.id === targetCatId);
+    setDragCategoryId(null);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = sorted.splice(fromIdx, 1);
+    sorted.splice(toIdx, 0, moved);
+    const categoryOrders = sorted.map((c, idx) => ({ id: c.id, position: idx }));
+    try {
+      const res = await api.reorderChannels(server.id, { categoryOrders });
+      upsertServer(res.server);
+    } catch (err) {
+      console.error('Failed to reorder categories:', err);
     }
   };
 
@@ -716,10 +816,13 @@ export function ChannelsSidebar() {
   };
 
   const renderChannel = (ch: ServerChannel) => {
+    if (!canManageChannels && !hasChannelPermissionClient(server, ch, currentUser?.id, 'VIEW_CHANNEL')) {
+      return null;
+    }
     const msgs = ch.type === 'text' ? (useAppStore.getState().messagesByChannel[ch.id] || []) : [];
     const lastRead = useAppStore.getState().readStates[ch.id] || 0;
     const isCurrent = activeChannelId === ch.id;
-    const isMutedCh = Boolean(mutedChannels[ch.id]);
+    const isMutedCh = isChannelMutedNow(ch.id, { mutedChannels, channelMutedUntil, channelNotifLevel });
     let hasUnread = false;
     let mentions = 0;
     if (!isCurrent && ch.type === 'text') {
@@ -761,6 +864,13 @@ export function ChannelsSidebar() {
         onDrop={(e) => {
           e.preventDefault();
           handleDropOnChannel(ch);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setCategoryCtx(null);
+          setVoiceCtx(null);
+          setChannelCtx({ x: e.clientX, y: e.clientY, channel: ch });
         }}
         className={cn(
           dragOverTarget === `ch:${ch.id}` && 'border-t-2 border-discord-blue'
@@ -1006,21 +1116,57 @@ export function ChannelsSidebar() {
           return (
             <div
               key={cat.id}
-              className={cn('mt-3 rounded', dragOverTarget === `cat:${cat.id}` && 'bg-discord-blue/15 ring-1 ring-discord-blue/50')}
+              draggable={canManageChannels}
+              onDragStart={(e) => {
+                if (!canManageChannels || dragChannelId) return;
+                setDragCategoryId(cat.id);
+                e.dataTransfer.effectAllowed = 'move';
+              }}
+              onDragEnd={() => {
+                setDragCategoryId(null);
+                setDragOverTarget(null);
+              }}
+              className={cn(
+                'mt-3 rounded',
+                dragOverTarget === `cat:${cat.id}` && 'bg-discord-blue/15 ring-1 ring-discord-blue/50',
+                dragOverTarget === `catOrder:${cat.id}` && 'border-t-2 border-discord-blue'
+              )}
               onDragOver={(e) => {
-                if (!canManageChannels || !dragChannelId) return;
-                e.preventDefault();
-                setDragOverTarget(`cat:${cat.id}`);
+                if (!canManageChannels) return;
+                if (dragCategoryId && dragCategoryId !== cat.id) {
+                  e.preventDefault();
+                  setDragOverTarget(`catOrder:${cat.id}`);
+                  return;
+                }
+                if (dragChannelId) {
+                  e.preventDefault();
+                  setDragOverTarget(`cat:${cat.id}`);
+                }
               }}
               onDragLeave={() => {
-                if (dragOverTarget === `cat:${cat.id}`) setDragOverTarget(null);
+                if (dragOverTarget === `cat:${cat.id}` || dragOverTarget === `catOrder:${cat.id}`) {
+                  setDragOverTarget(null);
+                }
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                handleDropOnCategory(cat.id);
+                if (dragCategoryId) {
+                  handleDropOnCategoryOrder(cat.id);
+                } else {
+                  handleDropOnCategory(cat.id);
+                }
               }}
             >
-              <div className="flex items-center justify-between px-1 mb-1 group">
+              <div
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setChannelCtx(null);
+                  setVoiceCtx(null);
+                  setCategoryCtx({ x: e.clientX, y: e.clientY, categoryId: cat.id, name: cat.name });
+                }}
+                className="flex items-center justify-between px-1 mb-1 group"
+              >
                 <button
                   type="button"
                   onClick={() => toggleCategory(cat.id)}
@@ -1346,6 +1492,79 @@ export function ChannelsSidebar() {
               )}
             </div>
 
+            {/* Channel Permission Overrides Matrix */}
+            <div className="mb-4 p-3 rounded-lg bg-[#1a1b1f] border border-white/[0.06]">
+              <div className="text-sm font-semibold text-white mb-1">Права ролей в канале</div>
+              <div className="text-xs text-discord-gray-400 mb-2.5">
+                Переопределяет базовый доступ: ✕ Запретить / • Наследовать / ✓ Разрешить
+              </div>
+              {server.roles.length === 0 ? (
+                <div className="text-xs text-discord-gray-400">Создайте роль в настройках сервера, чтобы настроить права.</div>
+              ) : (
+                <>
+                  <select
+                    value={selectedOverrideRoleId || server.roles[0]?.id || ''}
+                    onChange={(e) => setSelectedOverrideRoleId(e.target.value)}
+                    className="w-full h-9 px-2.5 mb-2.5 rounded bg-[#121317] border border-white/[0.06] text-xs text-gray-100 outline-none"
+                  >
+                    {server.roles.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                  {(() => {
+                    const roleId = selectedOverrideRoleId || server.roles[0]?.id;
+                    if (!roleId) return null;
+                    const permList: Array<{ key: ChannelPermissionKey; label: string }> =
+                      editingChannel.type === 'voice'
+                        ? [
+                            { key: 'VIEW_CHANNEL', label: 'Просматривать канал' },
+                            { key: 'CONNECT_VOICE', label: 'Подключаться к голосу' }
+                          ]
+                        : [
+                            { key: 'VIEW_CHANNEL', label: 'Просматривать канал' },
+                            { key: 'SEND_MESSAGES', label: 'Отправлять сообщения' },
+                            { key: 'ATTACH_FILES', label: 'Прикреплять файлы' }
+                          ];
+                    return (
+                      <div className="flex flex-col gap-2">
+                        {permList.map((perm) => {
+                          const st = getRoleOverrideState(roleId, perm.key);
+                          return (
+                            <div key={perm.key} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-gray-200 truncate">{perm.label}</span>
+                              <div className="flex items-center rounded overflow-hidden border border-white/[0.08] flex-shrink-0">
+                                {(['deny', 'inherit', 'allow'] as const).map((mode) => (
+                                  <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={() => setRoleOverrideState(roleId, perm.key, mode)}
+                                    className={cn(
+                                      'w-7 h-6 flex items-center justify-center font-bold cursor-pointer transition-colors',
+                                      st === mode
+                                        ? mode === 'deny'
+                                          ? 'bg-red-600 text-white'
+                                          : mode === 'allow'
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-[#3f4147] text-white'
+                                        : 'bg-[#121317] text-discord-gray-400 hover:text-white'
+                                    )}
+                                  >
+                                    {mode === 'deny' ? '✕' : mode === 'allow' ? '✓' : '/'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1365,6 +1584,217 @@ export function ChannelsSidebar() {
           </form>
         </div>
       )}
+
+      {/* Channel right-click context menu */}
+      {channelCtx && (() => {
+        const ch = channelCtx.channel;
+        const mutedNow = isChannelMutedNow(ch.id, { mutedChannels, channelMutedUntil, channelNotifLevel });
+        const level = channelNotifLevel[ch.id] || 'all';
+        return createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: Math.min(channelCtx.x, window.innerWidth - 245),
+              top: Math.min(channelCtx.y, window.innerHeight - 340)
+            }}
+            className="fixed z-[320] w-[235px] bg-[#18191e] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.75)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
+          >
+            {ch.type === 'text' && (
+              <button
+                type="button"
+                onClick={() => {
+                  markChannelAsRead(ch.id);
+                  setChannelCtx(null);
+                }}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+              >
+                <span>Пометить прочитанным</span>
+              </button>
+            )}
+            <div className="px-2.5 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400">
+              Уведомления
+            </div>
+            <div className="grid grid-cols-3 gap-1 px-1.5 pb-1">
+              {([
+                { id: 'all', label: 'Все' },
+                { id: 'mentions', label: 'Только @' },
+                { id: 'none', label: 'Нет' }
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setChannelNotifLevel(ch.id, opt.id);
+                    setChannelCtx(null);
+                  }}
+                  className={cn(
+                    'py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors',
+                    level === opt.id ? 'bg-discord-blue text-white' : 'bg-[#25272e] text-gray-300 hover:text-white'
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {mutedNow ? (
+              <button
+                type="button"
+                onClick={() => {
+                  muteChannelFor(ch.id, 0);
+                  setChannelCtx(null);
+                }}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-emerald-300 hover:bg-emerald-600 hover:text-white cursor-pointer"
+              >
+                <span>Включить уведомления</span>
+                <Bell className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <div className="px-1.5 pb-1">
+                <div className="px-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400">
+                  Заглушить на
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {([
+                    { label: '15м', ms: 15 * 60_000 },
+                    { label: '1ч', ms: 60 * 60_000 },
+                    { label: '8ч', ms: 8 * 60 * 60_000 },
+                    { label: '24ч', ms: 24 * 60 * 60_000 },
+                    { label: 'Навсегда', ms: 'forever' as const }
+                  ]).map((t) => (
+                    <button
+                      key={t.label}
+                      type="button"
+                      onClick={() => {
+                        muteChannelFor(ch.id, t.ms);
+                        setChannelCtx(null);
+                      }}
+                      className="px-2 py-1 rounded-md bg-[#25272e] hover:bg-discord-blue text-[11px] text-gray-200 hover:text-white cursor-pointer transition-colors"
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="my-1 border-b border-white/[0.06]" />
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(`${window.location.origin}/#channel=${ch.id}`).catch(() => {});
+                setChannelCtx(null);
+              }}
+              className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+            >
+              <span>Копировать ссылку</span>
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            {canManageChannels && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChannelCtx(null);
+                    handleDuplicateChannel(ch);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+                >
+                  <span>Дублировать канал</span>
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setChannelCtx(null);
+                    openEditChannel(e, ch);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+                >
+                  <span>Настроить канал</span>
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setChannelCtx(null);
+                    handleDeleteChannel(e, ch.id);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-red-400 hover:bg-red-600 hover:text-white cursor-pointer"
+                >
+                  <span>Удалить канал</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        );
+      })()}
+
+      {/* Category right-click context menu */}
+      {categoryCtx &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: Math.min(categoryCtx.x, window.innerWidth - 220),
+              top: Math.min(categoryCtx.y, window.innerHeight - 200)
+            }}
+            className="fixed z-[320] w-[210px] bg-[#18191e] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.75)] p-1.5 flex flex-col gap-0.5 text-sm animate-popout-in"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const all: Record<string, boolean> = {};
+                for (const c of server.categories) all[c.id] = true;
+                setCollapsedCats(all);
+                setCategoryCtx(null);
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-left text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+            >
+              Свернуть все категории
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCollapsedCats({});
+                setCategoryCtx(null);
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-left text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+            >
+              Развернуть все категории
+            </button>
+            {canManageChannels && (
+              <>
+                <div className="my-1 border-b border-white/[0.06]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalError(null);
+                    setCreateChannelModal({ categoryId: categoryCtx.categoryId });
+                    setCategoryCtx(null);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-gray-200 hover:bg-discord-blue hover:text-white cursor-pointer"
+                >
+                  <span>Создать канал</span>
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    const id = categoryCtx.categoryId;
+                    setCategoryCtx(null);
+                    handleDeleteCategory(e, id);
+                  }}
+                  className="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-red-400 hover:bg-red-600 hover:text-white cursor-pointer"
+                >
+                  <span>Удалить категорию</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
 
       {/* Voice user volume & moderation context menu */}
       {voiceCtx && (() => {

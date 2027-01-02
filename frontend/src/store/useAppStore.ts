@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { api, clearStoredToken, getStoredToken, setStoredToken } from '../lib/api';
 import type {
+  ChannelPermissionKey,
+  ChannelPermissionOverride,
   DmChannel,
   FavoriteGif,
   MessageAttachment,
@@ -107,24 +109,46 @@ function saveDesktopPrefs(prefs: DesktopPrefs) {
   }
 }
 
+export type NotificationLevel = 'all' | 'mentions' | 'none';
+
 interface UxPrefs {
   showMembersSidebar: boolean;
   mutedChannels: Record<string, boolean>;
   mutedServers: Record<string, boolean>;
+  channelNotifLevel: Record<string, NotificationLevel>;
+  channelMutedUntil: Record<string, number>;
 }
 
 function loadUxPrefs(): UxPrefs {
   try {
     const raw = localStorage.getItem(UX_KEY);
-    if (!raw) return { showMembersSidebar: true, mutedChannels: {}, mutedServers: {} };
+    if (!raw) {
+      return {
+        showMembersSidebar: true,
+        mutedChannels: {},
+        mutedServers: {},
+        channelNotifLevel: {},
+        channelMutedUntil: {}
+      };
+    }
     const parsed = JSON.parse(raw);
     return {
       showMembersSidebar: parsed?.showMembersSidebar !== false,
       mutedChannels: parsed?.mutedChannels && typeof parsed.mutedChannels === 'object' ? parsed.mutedChannels : {},
-      mutedServers: parsed?.mutedServers && typeof parsed.mutedServers === 'object' ? parsed.mutedServers : {}
+      mutedServers: parsed?.mutedServers && typeof parsed.mutedServers === 'object' ? parsed.mutedServers : {},
+      channelNotifLevel:
+        parsed?.channelNotifLevel && typeof parsed.channelNotifLevel === 'object' ? parsed.channelNotifLevel : {},
+      channelMutedUntil:
+        parsed?.channelMutedUntil && typeof parsed.channelMutedUntil === 'object' ? parsed.channelMutedUntil : {}
     };
   } catch {
-    return { showMembersSidebar: true, mutedChannels: {}, mutedServers: {} };
+    return {
+      showMembersSidebar: true,
+      mutedChannels: {},
+      mutedServers: {},
+      channelNotifLevel: {},
+      channelMutedUntil: {}
+    };
   }
 }
 
@@ -374,6 +398,48 @@ export interface LightboxItem {
   timestamp?: string;
 }
 
+export function hasChannelPermissionClient(
+  server: ServerFull | undefined,
+  channel: { permissionOverrides?: ChannelPermissionOverride[] } | undefined,
+  userId: string | undefined,
+  perm: ChannelPermissionKey
+): boolean {
+  if (!server || !channel || !userId) return true;
+  if (hasServerPermission(server, userId, 'ADMINISTRATOR')) return true;
+  const overrides = channel.permissionOverrides;
+  if (!Array.isArray(overrides) || overrides.length === 0) return true;
+
+  const userOv = overrides.find((o) => o && o.targetType === 'user' && o.targetId === userId);
+  if (userOv) {
+    if (userOv.allow?.includes(perm)) return true;
+    if (userOv.deny?.includes(perm)) return false;
+  }
+
+  const member = server.members.find((m) => m.userId === userId);
+  if (!member) return false;
+  const roleSet = new Set(member.roleIds);
+  let roleAllowed = false;
+  let roleDenied = false;
+  for (const ov of overrides) {
+    if (!ov || ov.targetType !== 'role' || !roleSet.has(ov.targetId)) continue;
+    if (ov.allow?.includes(perm)) roleAllowed = true;
+    if (ov.deny?.includes(perm)) roleDenied = true;
+  }
+  if (roleAllowed) return true;
+  if (roleDenied) return false;
+  return true;
+}
+
+export function isChannelMutedNow(
+  channelId: string,
+  state: Pick<AppState, 'mutedChannels' | 'channelMutedUntil' | 'channelNotifLevel'>
+): boolean {
+  if (state.mutedChannels[channelId]) return true;
+  if (state.channelNotifLevel[channelId] === 'none') return true;
+  const until = state.channelMutedUntil[channelId];
+  return typeof until === 'number' && until > Date.now();
+}
+
 export interface ServerSettingsState {
   serverId: string;
   tab?: 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
@@ -441,8 +507,12 @@ interface AppState {
 
   mutedChannels: Record<string, boolean>;
   mutedServers: Record<string, boolean>;
+  channelNotifLevel: Record<string, NotificationLevel>;
+  channelMutedUntil: Record<string, number>;
   toggleMuteChannel: (channelId: string) => void;
   toggleMuteServer: (serverId: string) => void;
+  setChannelNotifLevel: (channelId: string, level: NotificationLevel) => void;
+  muteChannelFor: (channelId: string, durationMs: number | 'forever' | 0) => void;
 
   serverSettings: ServerSettingsState | null;
   setServerSettings: (settings: ServerSettingsState | null) => void;
@@ -872,7 +942,9 @@ export const useAppStore = create<AppState>((set) => ({
       saveUxPrefs({
         showMembersSidebar: next,
         mutedChannels: state.mutedChannels,
-        mutedServers: state.mutedServers
+        mutedServers: state.mutedServers,
+        channelNotifLevel: state.channelNotifLevel,
+        channelMutedUntil: state.channelMutedUntil
       });
       return { showMembersSidebar: next };
     }),
@@ -886,17 +958,26 @@ export const useAppStore = create<AppState>((set) => ({
 
   mutedChannels: initialUx.mutedChannels,
   mutedServers: initialUx.mutedServers,
+  channelNotifLevel: initialUx.channelNotifLevel,
+  channelMutedUntil: initialUx.channelMutedUntil,
   toggleMuteChannel: (channelId) =>
     set((state) => {
       const next = { ...state.mutedChannels };
-      if (next[channelId]) delete next[channelId];
-      else next[channelId] = true;
+      const nextUntil = { ...state.channelMutedUntil };
+      if (next[channelId] || (nextUntil[channelId] && nextUntil[channelId] > Date.now())) {
+        delete next[channelId];
+        delete nextUntil[channelId];
+      } else {
+        next[channelId] = true;
+      }
       saveUxPrefs({
         showMembersSidebar: state.showMembersSidebar,
         mutedChannels: next,
-        mutedServers: state.mutedServers
+        mutedServers: state.mutedServers,
+        channelNotifLevel: state.channelNotifLevel,
+        channelMutedUntil: nextUntil
       });
-      return { mutedChannels: next };
+      return { mutedChannels: next, channelMutedUntil: nextUntil };
     }),
   toggleMuteServer: (serverId) =>
     set((state) => {
@@ -906,9 +987,53 @@ export const useAppStore = create<AppState>((set) => ({
       saveUxPrefs({
         showMembersSidebar: state.showMembersSidebar,
         mutedChannels: state.mutedChannels,
-        mutedServers: next
+        mutedServers: next,
+        channelNotifLevel: state.channelNotifLevel,
+        channelMutedUntil: state.channelMutedUntil
       });
       return { mutedServers: next };
+    }),
+  setChannelNotifLevel: (channelId, level) =>
+    set((state) => {
+      const nextLevel = { ...state.channelNotifLevel, [channelId]: level };
+      const nextMuted = { ...state.mutedChannels };
+      const nextUntil = { ...state.channelMutedUntil };
+      if (level === 'none') nextMuted[channelId] = true;
+      else {
+        delete nextMuted[channelId];
+        delete nextUntil[channelId];
+      }
+      saveUxPrefs({
+        showMembersSidebar: state.showMembersSidebar,
+        mutedChannels: nextMuted,
+        mutedServers: state.mutedServers,
+        channelNotifLevel: nextLevel,
+        channelMutedUntil: nextUntil
+      });
+      return { channelNotifLevel: nextLevel, mutedChannels: nextMuted, channelMutedUntil: nextUntil };
+    }),
+  muteChannelFor: (channelId, durationMs) =>
+    set((state) => {
+      const nextMuted = { ...state.mutedChannels };
+      const nextUntil = { ...state.channelMutedUntil };
+      if (durationMs === 0) {
+        delete nextMuted[channelId];
+        delete nextUntil[channelId];
+      } else if (durationMs === 'forever') {
+        nextMuted[channelId] = true;
+        delete nextUntil[channelId];
+      } else {
+        delete nextMuted[channelId];
+        nextUntil[channelId] = Date.now() + durationMs;
+      }
+      saveUxPrefs({
+        showMembersSidebar: state.showMembersSidebar,
+        mutedChannels: nextMuted,
+        mutedServers: state.mutedServers,
+        channelNotifLevel: state.channelNotifLevel,
+        channelMutedUntil: nextUntil
+      });
+      return { mutedChannels: nextMuted, channelMutedUntil: nextUntil };
     }),
 
   serverSettings: null,

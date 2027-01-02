@@ -1503,4 +1503,33 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const futureBody = await futureRes.json();
     assert.equal(futureBody.messages.length, 0);
   });
+
+  test('v1.8.3: channel permissionOverrides persist and sanitize cleanly', async () => {
+    const ch = createdServer.channels.find((c) => c.type === 'text');
+    assert.ok(ch);
+    const patchRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels/${ch.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        permissionOverrides: [
+          {
+            targetType: 'user',
+            targetId: secondUser.id,
+            allow: ['VIEW_CHANNEL', 'BOGUS_PERM'],
+            deny: ['SEND_MESSAGES', 'ATTACH_FILES']
+          }
+        ]
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patchBody = await patchRes.json();
+    const updatedCh = patchBody.server.channels.find((c) => c.id === ch.id);
+    assert.ok(Array.isArray(updatedCh.permissionOverrides));
+    assert.equal(updatedCh.permissionOverrides.length, 1);
+    assert.deepEqual(updatedCh.permissionOverrides[0].allow, ['VIEW_CHANNEL']);
+    assert.deepEqual(updatedCh.permissionOverrides[0].deny, ['SEND_MESSAGES', 'ATTACH_FILES']);
+  });
 });

@@ -19,7 +19,7 @@ import {
 } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { Message, Permission, ServerInvitePublic } from '../types.js';
-import { ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
+import { ALL_CHANNEL_PERMISSIONS, ALL_PERMISSIONS, hasPermission, isServerMember } from '../utils/permissions.js';
 import type { GatewayController } from '../ws/gateway.js';
 
 const SERVERS_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'servers');
@@ -916,6 +916,25 @@ export function createServersRouter(gateway: GatewayController): Router {
       params.push(JSON.stringify(rawIds));
     }
 
+    if (req.body?.permissionOverrides !== undefined) {
+      const rawOverrides = Array.isArray(req.body.permissionOverrides) ? req.body.permissionOverrides : [];
+      const cleanOverrides = rawOverrides
+        .filter((o: any) => o && (o.targetType === 'role' || o.targetType === 'user') && typeof o.targetId === 'string' && o.targetId.trim())
+        .map((o: any) => ({
+          targetType: o.targetType as 'role' | 'user',
+          targetId: o.targetId.trim(),
+          allow: Array.isArray(o.allow)
+            ? Array.from(new Set(o.allow.filter((p: any) => ALL_CHANNEL_PERMISSIONS.includes(p))))
+            : [],
+          deny: Array.isArray(o.deny)
+            ? Array.from(new Set(o.deny.filter((p: any) => ALL_CHANNEL_PERMISSIONS.includes(p))))
+            : []
+        }))
+        .filter((o: any) => o.allow.length > 0 || o.deny.length > 0);
+      updates.push('permission_overrides = ?');
+      params.push(JSON.stringify(cleanOverrides));
+    }
+
     if (req.body?.slowmodeSeconds !== undefined && typeof req.body.slowmodeSeconds === 'number' && Number.isFinite(req.body.slowmodeSeconds)) {
       const cleanSlow = Math.max(0, Math.min(21600, Math.floor(req.body.slowmodeSeconds)));
       updates.push('slowmode_seconds = ?');
@@ -938,6 +957,7 @@ export function createServersRouter(gateway: GatewayController): Router {
       if (req.body?.slowmodeSeconds !== undefined) details.push(`Slowmode: ${chAfter?.slowmode_seconds || 0}с`);
       if (req.body?.isPrivate !== undefined) details.push(chAfter?.is_private ? 'Приватный' : 'Публичный');
       if (req.body?.topic !== undefined) details.push('Обновлена тема');
+      if (req.body?.permissionOverrides !== undefined) details.push('Обновлены права канала');
       addAuditLog(serverId, req.user!.id, 'CHANNEL_UPDATE', `#${chAfter?.name || channelId}`, details.join(', ') || null);
     }
 

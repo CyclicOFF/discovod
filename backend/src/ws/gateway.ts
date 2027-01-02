@@ -42,7 +42,7 @@ import type {
 import { extractClientIp, parseDeviceLabel, toPublicUser, verifyToken } from '../utils/auth.js';
 import { fetchEmbedsForText } from '../utils/embeds.js';
 import { sendPushToUsers } from '../utils/push.js';
-import { hasPermission } from '../utils/permissions.js';
+import { hasChannelPermission, hasPermission } from '../utils/permissions.js';
 
 interface ClientMetadata {
   userId: string;
@@ -431,6 +431,9 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
             return;
           }
+          if (chRow && !hasChannelPermission(chRow.server_id, channelId, client.userId, 'SEND_MESSAGES')) {
+            return;
+          }
           if (!chRow) {
             const dmCheck = getDmChannel(channelId);
             if (dmCheck && dmCheck.type === 'direct') {
@@ -751,6 +754,9 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
           return;
         }
+        if (chRow && !hasChannelPermission(chRow.server_id, channelId, client.userId, 'CONNECT_VOICE')) {
+          return;
+        }
         if (chRow && chRow.user_limit && chRow.user_limit > 0) {
           const existingMap = voiceByChannel.get(channelId);
           const alreadyIn = Boolean(existingMap?.has(client.userId));
@@ -847,6 +853,9 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           | { server_id: string; user_limit: number | null }
           | undefined;
         if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
+          return;
+        }
+        if (chRow && !hasChannelPermission(chRow.server_id, channelId, client.userId, 'CONNECT_VOICE')) {
           return;
         }
         if (chRow && chRow.user_limit && chRow.user_limit > 0) {

@@ -52,7 +52,7 @@ import type { BookmarkedMessage, ServerSticker } from '../../lib/api';
 import { socketClient } from '../../lib/socket';
 import { cn, formatMessageTimestamp, shouldStartMessageGroup } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
-import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { hasChannelPermissionClient, hasServerPermission, useAppStore } from '../../store/useAppStore';
 import type { Message } from '../../store/useAppStore';
 import { DateDivider } from '../chat/DateDivider';
 import { EmojiPicker } from '../chat/EmojiPicker';
@@ -742,6 +742,11 @@ export function ChatArea() {
     socketClient.sendMessage(activeChannelId, '', null, [attachment]);
   };
 
+  const canSendInChannel =
+    isDm || hasChannelPermissionClient(activeServer, currentChannel, currentUser?.id, 'SEND_MESSAGES');
+  const canAttachInChannel =
+    isDm || hasChannelPermissionClient(activeServer, currentChannel, currentUser?.id, 'ATTACH_FILES');
+
   const canBypassSlowmode =
     isDm ||
     hasServerPermission(activeServer, currentUser?.id, 'MANAGE_MESSAGES') ||
@@ -762,7 +767,7 @@ export function ChatArea() {
       : 0;
 
   const handleSendCurrent = async () => {
-    if (!activeChannelId || uploadingFiles || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0) return;
+    if (!activeChannelId || uploadingFiles || !canSendInChannel || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0) return;
     const text = inputValue.trim();
     if (!text && pendingFiles.length === 0) return;
 
@@ -2317,9 +2322,10 @@ export function ChatArea() {
             />
             <button
               type="button"
+              disabled={!canAttachInChannel || !canSendInChannel}
               onClick={() => fileInputRef.current?.click()}
-              title="Прикрепить файл"
-              className="w-6 h-6 bg-discord-gray-400 text-discord-gray-700 rounded-full flex items-center justify-center hover:text-white hover:bg-discord-blue transition-colors flex-shrink-0 cursor-pointer"
+              title={canAttachInChannel ? 'Прикрепить файл' : 'Нет прав прикреплять файлы в этом канале'}
+              className="w-6 h-6 bg-discord-gray-400 text-discord-gray-700 rounded-full flex items-center justify-center hover:text-white hover:bg-discord-blue transition-colors flex-shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -2404,15 +2410,17 @@ export function ChatArea() {
                       setTimeout(() => scrollMessagesToBottom(false), 120);
                     }
                   }}
-                  disabled={uploadingFiles || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0}
+                  disabled={uploadingFiles || !canSendInChannel || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0}
                   placeholder={
-                    uploadingFiles
-                      ? 'Загрузка файлов...'
-                      : timeoutRemainingMin > 0
-                        ? `Вы в тайм-ауте на этом сервере ещё ${timeoutRemainingMin} мин.`
-                        : slowmodeRemainingSec > 0
-                          ? `Медленный режим: подождите ${slowmodeRemainingSec} с...`
-                          : `Написать в #${channelName}`
+                    !canSendInChannel
+                      ? 'У вас нет прав писать в этом канале'
+                      : uploadingFiles
+                        ? 'Загрузка файлов...'
+                        : timeoutRemainingMin > 0
+                          ? `Вы в тайм-ауте на этом сервере ещё ${timeoutRemainingMin} мин.`
+                          : slowmodeRemainingSec > 0
+                            ? `Медленный режим: подождите ${slowmodeRemainingSec} с...`
+                            : `Написать в #${channelName}`
                   }
                   className="bg-transparent border-none outline-none text-[16px] md:text-sm text-gray-200 w-full placeholder-discord-gray-400 disabled:opacity-60"
                 />

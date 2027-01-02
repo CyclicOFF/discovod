@@ -5,6 +5,7 @@ import express, { Router } from 'express';
 import multer from 'multer';
 import { UPLOADS_DIR } from '../config.js';
 import {
+  db,
   getChannelMessagesPage,
   getPinnedMessages,
   markChannelRead,
@@ -12,6 +13,7 @@ import {
 } from '../db/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { MessageAttachment } from '../types.js';
+import { hasChannelPermission } from '../utils/permissions.js';
 
 const ATTACHMENTS_DIR = path.resolve(UPLOADS_DIR, 'attachments');
 fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
@@ -94,6 +96,14 @@ channelsRouter.get('/:channelId/search', (req, res) => {
 });
 
 channelsRouter.post('/:channelId/attachments', handleAttachmentsUpload, (req, res) => {
+  const channelId = String(req.params.channelId);
+  const chRow = db.prepare('SELECT server_id FROM channels WHERE id = ?').get(channelId) as
+    | { server_id: string }
+    | undefined;
+  if (chRow && !hasChannelPermission(chRow.server_id, channelId, req.user!.id, 'ATTACH_FILES')) {
+    res.status(403).json({ error: 'Недостаточно прав для прикрепления файлов в этом канале' });
+    return;
+  }
   const files = (req.files as Express.Multer.File[]) || [];
   if (files.length === 0) {
     res.status(400).json({ error: 'Файлы не переданы' });
