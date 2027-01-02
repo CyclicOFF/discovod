@@ -14,6 +14,7 @@ import {
   getServerFull,
   getServersForUser,
   getServerWebhooks,
+  purgeChannelMessages,
   saveMessage,
   searchMessages
 } from '../db/index.js';
@@ -219,6 +220,12 @@ export function createServersRouter(gateway: GatewayController): Router {
     const fromUsername = typeof req.query.from === 'string' && req.query.from.trim()
       ? req.query.from.trim()
       : undefined;
+    const mentions = typeof req.query.mentions === 'string' && req.query.mentions.trim()
+      ? req.query.mentions.trim()
+      : undefined;
+    const inChannelName = typeof req.query.in === 'string' && req.query.in.trim()
+      ? req.query.in.trim()
+      : undefined;
     const rawHas = typeof req.query.has === 'string' ? req.query.has : '';
     const has = rawHas === 'file' || rawHas === 'image' || rawHas === 'link' ? rawHas : undefined;
     const before = req.query.before ? Number(req.query.before) : undefined;
@@ -226,6 +233,8 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({
       messages: searchMessages({
         serverId,
+        inChannelName,
+        mentions,
         query: q,
         authorId,
         fromUsername,
@@ -234,6 +243,37 @@ export function createServersRouter(gateway: GatewayController): Router {
         after: after && Number.isFinite(after) ? after : undefined
       })
     });
+  });
+
+  // Bulk delete (Purge) recent messages in a channel
+  router.post('/:serverId/channels/:channelId/purge', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const channelId = String(req.params.channelId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_MESSAGES')) {
+      res.status(403).json({ error: 'Недостаточно прав для массового удаления сообщений' });
+      return;
+    }
+    const chRow = db
+      .prepare('SELECT id, name FROM channels WHERE id = ? AND server_id = ?')
+      .get(channelId, serverId) as { id: string; name: string } | undefined;
+    if (!chRow) {
+      res.status(404).json({ error: 'Канал не найден' });
+      return;
+    }
+    const rawCount = Number(req.body?.count ?? 10);
+    const count = Number.isFinite(rawCount) ? Math.min(100, Math.max(1, Math.floor(rawCount))) : 10;
+    const deletedIds = purgeChannelMessages(channelId, count);
+    if (deletedIds.length > 0) {
+      addAuditLog(
+        serverId,
+        req.user!.id,
+        'MESSAGES_PURGE',
+        `#${chRow.name}`,
+        `Удалено сообщений: ${deletedIds.length}`
+      );
+      gateway.broadcastMessagesPurged(channelId, deletedIds);
+    }
+    res.json({ deletedIds });
   });
 
   // Create server

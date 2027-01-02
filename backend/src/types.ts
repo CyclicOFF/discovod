@@ -676,6 +676,13 @@ export type ServerEvent =
       };
     }
   | {
+      type: 'MESSAGES_PURGED';
+      payload: {
+        channelId: string;
+        messageIds: string[];
+      };
+    }
+  | {
       type: 'TYPING_START';
       payload: {
         channelId: string;

@@ -68,6 +68,7 @@ export interface GatewayController {
   broadcastDmUpdate: (dmId: string) => void;
   broadcastDmDelete: (dmId: string, userIds: string[]) => void;
   broadcastMessageCreate: (channelId: string, message: Message) => void;
+  broadcastMessagesPurged: (channelId: string, messageIds: string[]) => void;
   disconnectSessions: (userId: string, sessionIds: string[]) => void;
   kickFromServerVoice: (serverId: string, userId: string) => void;
   broadcastRelationshipUpdate: (recipientUserId: string, otherUserId: string, relationship: RelationshipRecord | null) => void;
@@ -1308,6 +1309,14 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     );
   }
 
+  function broadcastMessagesPurged(channelId: string, messageIds: string[]) {
+    if (messageIds.length === 0) return;
+    broadcast({
+      type: 'MESSAGES_PURGED',
+      payload: { channelId, messageIds }
+    });
+  }
+
   return {
     wss,
     isUserConnected,
@@ -1320,6 +1329,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
     broadcastDmUpdate,
     broadcastDmDelete,
     broadcastMessageCreate,
+    broadcastMessagesPurged,
     disconnectSessions,
     kickFromServerVoice,
     broadcastRelationshipUpdate

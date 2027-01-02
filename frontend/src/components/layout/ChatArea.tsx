@@ -291,8 +291,12 @@ export function ChatArea() {
   // Search panel
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchScope, setSearchScope] = useState<'channel' | 'server' | 'global'>('server');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchResults, setSearchResults] = useState<Message[]>([]);
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  const [purgeCount, setPurgeCount] = useState(10);
+  const [purging, setPurging] = useState(false);
 
   // Pagination
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -1148,12 +1152,22 @@ export function ChatArea() {
   const parseSearchFilters = (raw: string) => {
     let text = raw;
     let from: string | undefined;
+    let mentions: string | undefined;
+    let inChannel: string | undefined;
     let has: 'file' | 'image' | 'link' | undefined;
     let before: number | undefined;
     let after: number | undefined;
 
     text = text.replace(/(?:от|from):\s*@?([^\s]+)/gi, (_, u) => {
       from = u;
+      return '';
+    });
+    text = text.replace(/(?:упоминает|mentions):\s*@?([^\s]+)/gi, (_, u) => {
+      mentions = u;
+      return '';
+    });
+    text = text.replace(/(?:в|in):\s*#?([^\s]+)/gi, (_, ch) => {
+      inChannel = ch;
       return '';
     });
     text = text.replace(/(?:есть|has):\s*(файл|file|картинка|изображение|image|ссылка|link)/gi, (_, kind) => {
@@ -1174,28 +1188,58 @@ export function ChatArea() {
       return '';
     });
 
-    return { q: text.replace(/\s+/g, ' ').trim(), from, has, before, after };
+    return { q: text.replace(/\s+/g, ' ').trim(), from, mentions, inChannel, has, before, after };
   };
 
-  const runSearch = async (rawQuery: string) => {
+  const renderHighlightedSnippet = (text: string, query: string) => {
+    const cleanQ = query.trim();
+    if (!cleanQ) return text;
+    const escaped = cleanQ.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+    return parts.map((part, idx) =>
+      part.toLowerCase() === cleanQ.toLowerCase() ? (
+        <mark key={idx} className="bg-amber-400/35 text-amber-200 rounded px-0.5">
+          {part}
+        </mark>
+      ) : (
+        <React.Fragment key={idx}>{part}</React.Fragment>
+      )
+    );
+  };
+
+  const runSearch = async (rawQuery: string, overrideScope?: 'channel' | 'server' | 'global') => {
     if (!rawQuery.trim() || (!activeServerId && !activeChannelId)) return;
+    const effectiveScope = overrideScope || (isDm && searchScope === 'server' ? 'channel' : searchScope);
     setSearchOpen(true);
     setSearchLoading(true);
     try {
       const parsed = parseSearchFilters(rawQuery);
-      const res = activeServerId && activeServerId !== 'home'
-        ? await api.searchServerMessages(activeServerId, parsed.q, {
-            from: parsed.from,
-            has: parsed.has,
-            before: parsed.before,
-            after: parsed.after
-          })
-        : await api.searchChannelMessages(activeChannelId!, parsed.q, {
-            from: parsed.from,
-            has: parsed.has,
-            before: parsed.before,
-            after: parsed.after
-          });
+      const res =
+        effectiveScope === 'global'
+          ? await api.searchGlobalMessages(parsed.q, {
+              from: parsed.from,
+              mentions: parsed.mentions,
+              inChannel: parsed.inChannel,
+              has: parsed.has,
+              before: parsed.before,
+              after: parsed.after
+            })
+          : effectiveScope === 'server' && activeServerId && activeServerId !== 'home'
+            ? await api.searchServerMessages(activeServerId, parsed.q, {
+                from: parsed.from,
+                mentions: parsed.mentions,
+                inChannel: parsed.inChannel,
+                has: parsed.has,
+                before: parsed.before,
+                after: parsed.after
+              })
+            : await api.searchChannelMessages(activeChannelId!, parsed.q, {
+                from: parsed.from,
+                mentions: parsed.mentions,
+                has: parsed.has,
+                before: parsed.before,
+                after: parsed.after
+              });
       setSearchResults(res.messages);
     } catch (err) {
       console.error('Search error:', err);
@@ -1746,6 +1790,20 @@ export function ChatArea() {
                     <ImageIcon className="w-4 h-4 text-discord-gray-400" />
                     <span>Медиа, файлы и ссылки</span>
                   </button>
+
+                  {!isDm && canModerate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMoreOpen(false);
+                        setPurgeOpen(true);
+                      }}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-red-400 hover:bg-red-500/15 text-left cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Очистить сообщения (Purge)</span>
+                    </button>
+                  )}
 
                   {isDm && (
                     <button
@@ -2616,6 +2674,75 @@ export function ChatArea() {
         </div>
       </div>
 
+      {/* Moderator Purge Modal */}
+      {purgeOpen && activeServer && activeChannelId && (
+        <div
+          onClick={() => setPurgeOpen(false)}
+          className="fixed inset-0 z-[270] bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4 animate-backdrop-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[380px] rounded-xl bg-[#222328] border border-white/[0.08] shadow-2xl p-5 animate-modal-in"
+          >
+            <h3 className="text-lg font-bold text-white mb-1">Очистить сообщения</h3>
+            <p className="text-xs text-discord-gray-400 mb-4">
+              Будут удалены последние сообщения в канале #{channelName} для всех участников. Действие запишется в журнал аудита.
+            </p>
+            <div className="flex gap-1.5 mb-3">
+              {[10, 25, 50, 100].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPurgeCount(n)}
+                  className={cn(
+                    'flex-1 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors',
+                    purgeCount === n ? 'bg-red-600 text-white' : 'bg-[#16171d] text-gray-300 hover:text-white'
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={purgeCount}
+              onChange={(e) => setPurgeCount(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+              className="w-full h-10 px-3 mb-4 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-white outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPurgeOpen(false)}
+                className="px-4 py-2 text-sm text-gray-300 hover:underline cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={purging}
+                onClick={async () => {
+                  setPurging(true);
+                  try {
+                    const res = await api.purgeChannelMessages(activeServer.id, activeChannelId, purgeCount);
+                    useAppStore.getState().deleteMessagesBulk(activeChannelId, res.deletedIds);
+                    setPurgeOpen(false);
+                  } catch (err) {
+                    console.error('Purge failed:', err);
+                  } finally {
+                    setPurging(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {purging ? 'Удаление...' : `Удалить ${purgeCount}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Search Results Sidebar */}
       {searchOpen && (
         <div className="fixed inset-0 z-[230] bg-[#16171d] pt-safe flex flex-col animate-drawer-right md:static md:z-auto md:w-[320px] md:bg-[#2b2d31] md:border-l md:border-[#1e1f22] md:pt-0 md:flex-shrink-0 md:animate-none">
@@ -2673,8 +2800,33 @@ export function ChatArea() {
               Найти
             </button>
           </form>
+          <div className="px-3 pt-2 pb-1.5 border-b border-white/[0.06] md:border-[#1e1f22] flex gap-1 flex-shrink-0">
+            {([
+              { id: 'channel' as const, label: 'Канал' },
+              ...(!isDm ? [{ id: 'server' as const, label: 'Сервер' }] : []),
+              { id: 'global' as const, label: 'Везде' }
+            ]).map((sc) => {
+              const active = (isDm && searchScope === 'server' ? 'channel' : searchScope) === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => {
+                    setSearchScope(sc.id);
+                    if (searchQuery.trim()) runSearch(searchQuery, sc.id);
+                  }}
+                  className={cn(
+                    'flex-1 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors',
+                    active ? 'bg-discord-blue text-white' : 'bg-[#1e1f22] text-discord-gray-300 hover:text-white'
+                  )}
+                >
+                  {sc.label}
+                </button>
+              );
+            })}
+          </div>
           <div className="px-3 py-2 border-b border-white/[0.06] md:border-[#1e1f22] flex flex-wrap gap-1.5 flex-shrink-0">
-            {['от:', 'есть:картинка', 'есть:файл', 'есть:ссылка'].map((chip) => (
+            {['от:', 'упоминает:', 'в:#', 'есть:картинка', 'есть:файл', 'есть:ссылка'].map((chip) => (
               <button
                 key={chip}
                 type="button"
@@ -2683,7 +2835,7 @@ export function ChatArea() {
                     ? searchQuery
                     : `${searchQuery.trim()} ${chip}`.trim();
                   setSearchQuery(next);
-                  if (!chip.endsWith(':')) {
+                  if (!chip.endsWith(':') && !chip.endsWith('#')) {
                     runSearch(next);
                   } else {
                     mobileSearchInputRef.current?.focus();
@@ -2731,24 +2883,37 @@ export function ChatArea() {
               <div className="text-sm text-discord-gray-400 text-center py-8">Ничего не найдено</div>
             ) : (
               searchResults.map((res) => {
-                const ch = activeServer?.channels.find((c) => c.id === res.channelId);
+                const ownerSrv = servers.find((s) => s.channels.some((c) => c.id === res.channelId));
+                const ch = ownerSrv?.channels.find((c) => c.id === res.channelId);
+                const ownerDm = !ownerSrv ? dms.find((d) => d.id === res.channelId) : undefined;
+                const label = ownerSrv && ch
+                  ? (ownerSrv.id === activeServerId ? `#${ch.name}` : `${ownerSrv.name} • #${ch.name}`)
+                  : ownerDm
+                    ? `ЛС • ${ownerDm.name || 'Личный чат'}`
+                    : `#${res.channelId}`;
+                const parsedQ = parseSearchFilters(searchQuery).q;
                 return (
                   <div
                     key={res.id}
                     onClick={() => {
-                      jumpToMessage(res.id, res.channelId);
+                      if (ownerSrv && ownerSrv.id !== activeServerId) {
+                        setActiveServer(ownerSrv.id);
+                      } else if (ownerDm && ownerDm.id !== activeDmId) {
+                        setActiveDm(ownerDm.id);
+                      }
+                      setTimeout(() => jumpToMessage(res.id, res.channelId), 60);
                       if (window.innerWidth < 768) setSearchOpen(false);
                     }}
                     className="p-2.5 rounded bg-[#313338] hover:bg-[#383a40] cursor-pointer border border-[#1e1f22]"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-discord-gray-400 mb-1">
-                      <span className="font-medium text-gray-300">
-                        {isDm ? `ЛС • ${channelName}` : `#${ch?.name || res.channelId}`}
-                      </span>
-                      <span>{formatMessageTimestamp(res.createdAt, res.timestamp)}</span>
+                    <div className="flex items-center justify-between text-[11px] text-discord-gray-400 mb-1 gap-2">
+                      <span className="font-medium text-gray-300 truncate">{label}</span>
+                      <span className="flex-shrink-0">{formatMessageTimestamp(res.createdAt, res.timestamp)}</span>
                     </div>
                     <div className="text-xs font-semibold text-white mb-0.5">{res.author?.name}</div>
-                    <div className="text-xs text-gray-200 line-clamp-3 break-words">{res.content}</div>
+                    <div className="text-xs text-gray-200 line-clamp-3 break-words">
+                      {renderHighlightedSnippet(res.content || '', parsedQ)}
+                    </div>
                   </div>
                 );
               })

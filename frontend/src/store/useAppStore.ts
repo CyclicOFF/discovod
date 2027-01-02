@@ -391,6 +391,37 @@ export interface SoundboardToast {
   ts: number;
 }
 
+const REMINDERS_KEY = 'discovod_reminders';
+
+export interface MessageReminder {
+  id: string;
+  messageId: string;
+  channelId: string;
+  serverId: string | null;
+  authorName: string;
+  preview: string;
+  remindAt: number;
+}
+
+function loadReminders(): MessageReminder[] {
+  try {
+    const raw = localStorage.getItem(REMINDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveReminders(list: MessageReminder[]) {
+  try {
+    localStorage.setItem(REMINDERS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
 export interface LightboxItem {
   url: string;
   name: string;
@@ -565,6 +596,13 @@ interface AppState {
   addMessageFromServer: (channelId: string, message: Message) => void;
   updateMessageFromServer: (channelId: string, message: Message) => void;
   deleteMessage: (channelId: string, messageId: string) => void;
+  deleteMessagesBulk: (channelId: string, messageIds: string[]) => void;
+
+  reminders: MessageReminder[];
+  addReminder: (r: Omit<MessageReminder, 'id'>) => void;
+  removeReminder: (id: string) => void;
+  activeReminderToast: MessageReminder | null;
+  setActiveReminderToast: (r: MessageReminder | null) => void;
 
   readStates: Record<string, number>;
   setReadStates: (readStates: Record<string, number>) => void;
@@ -1358,6 +1396,31 @@ export const useAppStore = create<AppState>((set) => ({
       }
     };
   }),
+
+  deleteMessagesBulk: (channelId, messageIds) => set((state) => {
+    const idSet = new Set(messageIds);
+    const channelMsgs = state.messagesByChannel[channelId] || [];
+    return {
+      messagesByChannel: {
+        ...state.messagesByChannel,
+        [channelId]: channelMsgs.filter((m) => !idSet.has(m.id))
+      }
+    };
+  }),
+
+  reminders: loadReminders(),
+  addReminder: (r) => set((state) => {
+    const next = [...state.reminders, { ...r, id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }];
+    saveReminders(next);
+    return { reminders: next };
+  }),
+  removeReminder: (id) => set((state) => {
+    const next = state.reminders.filter((x) => x.id !== id);
+    saveReminders(next);
+    return { reminders: next };
+  }),
+  activeReminderToast: null,
+  setActiveReminderToast: (r) => set({ activeReminderToast: r }),
 
   readStates: {},
   setReadStates: (readStates) => set({ readStates }),

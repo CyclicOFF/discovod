@@ -7,7 +7,9 @@ import { UPLOADS_DIR } from '../config.js';
 import {
   db,
   getChannelMessagesPage,
+  getDmsForUser,
   getPinnedMessages,
+  getServersForUser,
   markChannelRead,
   searchMessages
 } from '../db/index.js';
@@ -50,6 +52,50 @@ const handleAttachmentsUpload: express.RequestHandler = (req, res, next) => {
 export const channelsRouter = Router();
 channelsRouter.use(requireAuth);
 
+// Global search across all accessible servers and DMs (must be before /:channelId routes)
+channelsRouter.get('/search/global', (req, res) => {
+  const userId = req.user!.id;
+  const userServers = getServersForUser(userId);
+  const userDms = getDmsForUser(userId);
+
+  const channelIds: string[] = [];
+  for (const srv of userServers) {
+    for (const ch of srv.channels) {
+      if (hasChannelPermission(srv.id, ch.id, userId, 'VIEW_CHANNEL')) {
+        channelIds.push(ch.id);
+      }
+    }
+  }
+  for (const dm of userDms) {
+    channelIds.push(dm.id);
+  }
+
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const authorId = typeof req.query.authorId === 'string' ? req.query.authorId : undefined;
+  const fromUsername = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const mentions = typeof req.query.mentions === 'string' ? req.query.mentions : undefined;
+  const inChannelName = typeof req.query.in === 'string' ? req.query.in : undefined;
+  const rawHas = typeof req.query.has === 'string' ? req.query.has : '';
+  const has = rawHas === 'file' || rawHas === 'image' || rawHas === 'link' ? rawHas : undefined;
+  const before = req.query.before ? Number(req.query.before) : undefined;
+  const after = req.query.after ? Number(req.query.after) : undefined;
+
+  res.json({
+    messages: searchMessages({
+      channelIds,
+      inChannelName,
+      mentions,
+      query: q,
+      authorId,
+      fromUsername,
+      has,
+      before: before && Number.isFinite(before) ? before : undefined,
+      after: after && Number.isFinite(after) ? after : undefined,
+      limit: 50
+    })
+  });
+});
+
 channelsRouter.get('/:channelId/messages', (req, res) => {
   const channelId = String(req.params.channelId);
   const before = req.query.before ? Number(req.query.before) : undefined;
@@ -78,6 +124,7 @@ channelsRouter.get('/:channelId/search', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const authorId = typeof req.query.authorId === 'string' ? req.query.authorId : undefined;
   const fromUsername = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const mentions = typeof req.query.mentions === 'string' ? req.query.mentions : undefined;
   const rawHas = typeof req.query.has === 'string' ? req.query.has : '';
   const has = rawHas === 'file' || rawHas === 'image' || rawHas === 'link' ? rawHas : undefined;
   const before = req.query.before ? Number(req.query.before) : undefined;
@@ -85,6 +132,7 @@ channelsRouter.get('/:channelId/search', (req, res) => {
   res.json({
     messages: searchMessages({
       channelId,
+      mentions,
       query: q,
       authorId,
       fromUsername,

@@ -46,6 +46,7 @@ export type ServerEvent =
   | { type: 'MESSAGE_CREATE'; payload: { channelId: string; message: Message } }
   | { type: 'MESSAGE_UPDATE'; payload: { channelId: string; message: Message } }
   | { type: 'MESSAGE_DELETE'; payload: { channelId: string; messageId: string } }
+  | { type: 'MESSAGES_PURGED'; payload: { channelId: string; messageIds: string[] } }
   | { type: 'TYPING_START'; payload: { channelId: string; userId: string; displayName: string } }
   | { type: 'PRESENCE_UPDATE'; payload: { userId: string; status: UserStatus } }
   | { type: 'ACTIVITY_UPDATE'; payload: { userId: string; activity: UserActivity | null } }
@@ -409,6 +410,10 @@ class SocketClient {
 
       case 'MESSAGE_DELETE':
         store.deleteMessage(event.payload.channelId, event.payload.messageId);
+        break;
+
+      case 'MESSAGES_PURGED':
+        store.deleteMessagesBulk(event.payload.channelId, event.payload.messageIds);
         break;
 
       case 'TYPING_START':

@@ -987,9 +987,24 @@ export function markChannelRead(userId: string, channelId: string, timestamp = D
   return timestamp;
 }
 
+export function purgeChannelMessages(channelId: string, count: number): string[] {
+  const limit = Math.min(Math.max(1, Math.floor(count)), 100);
+  const rows = db
+    .prepare('SELECT id FROM messages WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?')
+    .all(channelId, limit) as unknown as Array<{ id: string }>;
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const placeholders = ids.map(() => '?').join(', ');
+  db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).run(...ids);
+  return ids;
+}
+
 export function searchMessages(opts: {
   serverId?: string;
   channelId?: string;
+  channelIds?: string[];
+  inChannelName?: string;
+  mentions?: string;
   query: string;
   authorId?: string;
   fromUsername?: string;
@@ -1006,15 +1021,44 @@ export function searchMessages(opts: {
   if (opts.channelId) {
     conditions.push('m.channel_id = ?');
     params.push(opts.channelId);
+  } else if (Array.isArray(opts.channelIds)) {
+    if (opts.channelIds.length === 0) return [];
+    conditions.push(`m.channel_id IN (${opts.channelIds.map(() => '?').join(', ')})`);
+    params.push(...opts.channelIds);
   } else if (opts.serverId) {
     conditions.push('m.channel_id IN (SELECT id FROM channels WHERE server_id = ?)');
     params.push(opts.serverId);
   }
 
+  if (opts.inChannelName && opts.inChannelName.trim()) {
+    const chClean = opts.inChannelName.trim().replace(/^#/, '').toLowerCase();
+    const chRows = db
+      .prepare('SELECT id, name, server_id FROM channels')
+      .all() as unknown as Array<{ id: string; name: string; server_id: string }>;
+    const matchedChIds = chRows
+      .filter((c) => {
+        if (opts.serverId && c.server_id !== opts.serverId) return false;
+        return (c.name || '').toLowerCase().includes(chClean);
+      })
+      .map((c) => c.id);
+    if (matchedChIds.length === 0) return [];
+    conditions.push(`m.channel_id IN (${matchedChIds.map(() => '?').join(', ')})`);
+    params.push(...matchedChIds);
+  }
+
+  const mentionsLower = opts.mentions?.trim().replace(/^@/, '').toLowerCase() || '';
   const hasNonAsciiQuery = Boolean(q && /[^\x00-\x7F]/.test(q));
+  const hasNonAsciiMention = Boolean(mentionsLower && /[^\x00-\x7F]/.test(mentionsLower));
+  const postFilterInJs = hasNonAsciiQuery || hasNonAsciiMention;
+
   if (q && !hasNonAsciiQuery) {
     conditions.push('LOWER(m.content) LIKE LOWER(?)');
     params.push(`%${q}%`);
+  }
+
+  if (mentionsLower && !hasNonAsciiMention) {
+    conditions.push('LOWER(m.content) LIKE LOWER(?)');
+    params.push(`%@${mentionsLower}%`);
   }
 
   if (opts.authorId) {
@@ -1059,15 +1103,22 @@ export function searchMessages(opts: {
 
   if (conditions.length === 0) return [];
 
-  const sqlLimit = hasNonAsciiQuery ? 2000 : limit;
+  const sqlLimit = postFilterInJs ? 2000 : limit;
   params.push(sqlLimit);
   let rows = db
     .prepare(`SELECT m.* FROM messages m WHERE ${conditions.join(' AND ')} ORDER BY m.created_at DESC LIMIT ?`)
     .all(...params) as unknown as MessageRow[];
 
-  if (hasNonAsciiQuery) {
+  if (postFilterInJs) {
     const qLower = q.toLowerCase();
-    rows = rows.filter((r) => (r.content || '').toLowerCase().includes(qLower)).slice(0, limit);
+    rows = rows
+      .filter((r) => {
+        const contentLower = (r.content || '').toLowerCase();
+        if (qLower && !contentLower.includes(qLower)) return false;
+        if (mentionsLower && !contentLower.includes(`@${mentionsLower}`)) return false;
+        return true;
+      })
+      .slice(0, limit);
   }
 
   return hydrateRows(rows);

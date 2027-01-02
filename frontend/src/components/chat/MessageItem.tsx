@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, BarChart2, Bookmark, Check, Copy, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, Play, SmilePlus, Star, Trash2 } from 'lucide-react';
+import { ArrowRight, BarChart2, Bookmark, Check, Clock, Copy, CornerUpLeft, Download, Eye, EyeOff, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, Play, SmilePlus, Star, Trash2 } from 'lucide-react';
 import { cn, formatMessageTimeOnly, formatMessageTimestamp } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
@@ -77,9 +77,10 @@ export function MessageItem({
   onContextMenu,
   onLongPress
 }: MessageProps) {
-  const { setUserPopout, users, servers, activeServerId, activeChannelId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif, relationships, openLightbox } = useAppStore();
+  const { setUserPopout, users, servers, activeServerId, activeChannelId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif, relationships, openLightbox, addReminder } = useAppStore();
   const [showBlocked, setShowBlocked] = useState(false);
   const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
+  const [filePreviews, setFilePreviews] = useState<Record<string, { open: boolean; loading?: boolean; text?: string; error?: string; kind: 'text' | 'pdf' }>>({});
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -456,7 +457,7 @@ export function MessageItem({
         });
       }}
       className={cn(
-        'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0 touch-pan-y',
+        'relative flex flex-col px-4 py-0.5 group transition-colors duration-100 animate-message-in min-w-0 touch-pan-y [content-visibility:auto] [contain-intrinsic-size:64px]',
         showHeader && !compactMode ? 'mt-[17px]' : '',
         mentionsMe ? 'bg-[#f0b232]/10 border-l-2 border-[#f0b232] hover:bg-[#f0b232]/15' : 'hover:bg-[var(--bg-message-hover)]',
         isHighlighted && 'bg-discord-blue/20!'
@@ -935,22 +936,84 @@ export function MessageItem({
                   </button>
                 );
               }
+              const lowerName = displayName.toLowerCase();
+              const isPdf = att.mimeType === 'application/pdf' || lowerName.endsWith('.pdf');
+              const isTextFile =
+                att.mimeType?.startsWith('text/') ||
+                att.mimeType === 'application/json' ||
+                /\.(txt|md|json|log|js|ts|tsx|jsx|py|css|html|xml|yml|yaml|csv|sh|rs|go|sql)$/i.test(lowerName);
+              const previewState = filePreviews[att.id];
+              const togglePreview = async () => {
+                if (previewState?.open) {
+                  setFilePreviews((prev) => ({ ...prev, [att.id]: { ...prev[att.id], open: false } }));
+                  return;
+                }
+                if (isPdf) {
+                  setFilePreviews((prev) => ({ ...prev, [att.id]: { open: true, kind: 'pdf' } }));
+                  return;
+                }
+                setFilePreviews((prev) => ({ ...prev, [att.id]: { open: true, loading: true, kind: 'text' } }));
+                try {
+                  const resp = await fetch(url);
+                  if (!resp.ok) throw new Error('load');
+                  const raw = await resp.text();
+                  const capped = raw.length > 40000 ? `${raw.slice(0, 40000)}\n\n... (обрезано до 40 КБ)` : raw;
+                  setFilePreviews((prev) => ({ ...prev, [att.id]: { open: true, loading: false, text: capped, kind: 'text' } }));
+                } catch {
+                  setFilePreviews((prev) => ({ ...prev, [att.id]: { open: true, loading: false, error: 'Не удалось загрузить превью', kind: 'text' } }));
+                }
+              };
+
               return (
-                <a
-                  key={att.id}
-                  href={url}
-                  download={displayName}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 max-w-[380px] bg-[#2b2d31] hover:bg-[#313338] border border-[#1e1f22] rounded-md p-3 transition-colors"
-                >
-                  <FileText className="w-7 h-7 text-discord-blue flex-shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-[#00a8fc] truncate">{displayName}</div>
-                    <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
+                <div key={att.id} className="max-w-[560px] rounded-md border border-[#1e1f22] bg-[#2b2d31] overflow-hidden">
+                  <div className="flex items-center gap-3 p-3 hover:bg-[#313338] transition-colors">
+                    <FileText className="w-7 h-7 text-discord-blue flex-shrink-0" />
+                    <a
+                      href={url}
+                      download={displayName}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-w-0 flex-1"
+                    >
+                      <div className="text-sm font-medium text-[#00a8fc] hover:underline truncate">{displayName}</div>
+                      <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
+                    </a>
+                    {(isPdf || isTextFile) && (
+                      <button
+                        type="button"
+                        onClick={togglePreview}
+                        className="px-2 py-1 rounded bg-[#1e1f22] hover:bg-discord-blue text-[11px] font-medium text-gray-200 hover:text-white flex items-center gap-1 cursor-pointer transition-colors flex-shrink-0"
+                      >
+                        {previewState?.open ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        <span>{previewState?.open ? 'Скрыть' : 'Превью'}</span>
+                      </button>
+                    )}
+                    <a
+                      href={url}
+                      download={displayName}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-discord-gray-400 hover:text-white flex-shrink-0"
+                    >
+                      <Download className="w-4 h-4" />
+                    </a>
                   </div>
-                  <Download className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
-                </a>
+                  {previewState?.open && (
+                    <div className="border-t border-[#1e1f22] bg-[#1e1f22]">
+                      {previewState.kind === 'pdf' ? (
+                        <iframe src={url} title={displayName} className="w-full h-[360px] bg-white" />
+                      ) : previewState.loading ? (
+                        <div className="p-3 text-xs text-discord-gray-400">Загрузка...</div>
+                      ) : previewState.error ? (
+                        <div className="p-3 text-xs text-red-300">{previewState.error}</div>
+                      ) : (
+                        <pre className="p-3 text-[12px] font-mono text-gray-200 max-h-[280px] overflow-auto whitespace-pre-wrap break-words scrollbar-thin">
+                          {previewState.text}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -1240,6 +1303,41 @@ export function MessageItem({
               <Bookmark className="w-4 h-4" />
               {isBookmarked ? 'Убрать из закладок' : 'В закладки'}
             </button>
+            {activeChannelId && (
+              <div className="px-2.5 py-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400 mb-1">
+                  <Clock className="w-3 h-3" />
+                  Напомнить через
+                </div>
+                <div className="flex gap-1">
+                  {([
+                    { label: '15м', ms: 15 * 60_000 },
+                    { label: '1ч', ms: 60 * 60_000 },
+                    { label: '3ч', ms: 3 * 60 * 60_000 },
+                    { label: '24ч', ms: 24 * 60 * 60_000 }
+                  ]).map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        addReminder({
+                          messageId: message.id,
+                          channelId: activeChannelId,
+                          serverId: activeServerId && activeServerId !== 'home' ? activeServerId : null,
+                          authorName: message.author?.name || 'Пользователь',
+                          preview: (content || '').slice(0, 120) || 'Вложение / сообщение',
+                          remindAt: Date.now() + opt.ms
+                        });
+                        setMsgCtx(null);
+                      }}
+                      className="flex-1 py-1 rounded bg-[#25272e] hover:bg-discord-blue text-[11px] font-semibold text-gray-200 hover:text-white cursor-pointer transition-colors"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {content && (
               <button
                 type="button"

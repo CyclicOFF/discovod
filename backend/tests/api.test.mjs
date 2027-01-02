@@ -1532,4 +1532,37 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.deepEqual(updatedCh.permissionOverrides[0].allow, ['VIEW_CHANNEL']);
     assert.deepEqual(updatedCh.permissionOverrides[0].deny, ['SEND_MESSAGES', 'ATTACH_FILES']);
   });
+
+  test('v1.8.4: global search and moderator purge work end-to-end', async () => {
+    const gRes = await fetch(
+      `${baseUrl}/api/channels/search/global?has=link&q=test-link`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(gRes.status, 200);
+    const gBody = await gRes.json();
+    assert.ok(Array.isArray(gBody.messages));
+    assert.ok(gBody.messages.some((m) => m.content.includes('test-link')));
+
+    const tempChRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'purge-test', type: 'text' })
+    });
+    assert.equal(tempChRes.status, 201);
+    const tempChBody = await tempChRes.json();
+    const purgeCh = tempChBody.server.channels.find((c) => c.name === 'purge-test');
+    assert.ok(purgeCh);
+
+    const purgeRes = await fetch(
+      `${baseUrl}/api/servers/${createdServer.id}/channels/${purgeCh.id}/purge`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ count: 5 })
+      }
+    );
+    assert.equal(purgeRes.status, 200);
+    const purgeBody = await purgeRes.json();
+    assert.ok(Array.isArray(purgeBody.deletedIds));
+  });
 });

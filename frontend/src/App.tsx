@@ -57,8 +57,35 @@ function App() {
     messagesByChannel,
     readStates,
     activeChannelId,
-    dms
+    dms,
+    reminders,
+    removeReminder,
+    activeReminderToast,
+    setActiveReminderToast
   } = useAppStore();
+
+  // Check due message reminders every 5 seconds
+  useEffect(() => {
+    if (reminders.length === 0) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const due = useAppStore.getState().reminders.filter((r) => r.remindAt <= now);
+      if (due.length === 0) return;
+      const first = due[0];
+      for (const r of due) {
+        removeReminder(r.id);
+      }
+      setActiveReminderToast(first);
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+          new Notification(`Напоминание: ${first.authorName}`, { body: first.preview });
+        }
+      } catch {
+        // ignore
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [reminders.length, removeReminder, setActiveReminderToast]);
 
   // Sync unread badge to document.title & Web Badging API (iOS PWA / Chrome / Desktop)
   useEffect(() => {
@@ -546,6 +573,41 @@ function App() {
           <span className="font-semibold text-white">{soundboardToast.playedByName}</span>
           <span className="text-discord-gray-400">проиграл</span>
           <span className="font-medium text-discord-blue">{soundboardToast.soundName}</span>
+        </div>
+      )}
+      {activeReminderToast && (
+        <div className="fixed bottom-20 md:bottom-6 right-3 left-3 md:left-auto md:w-[340px] z-[296] rounded-xl bg-[#18191e]/98 border border-amber-500/40 shadow-[0_16px_48px_rgba(0,0,0,0.75)] p-3.5 flex flex-col gap-2 animate-popout-in">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-amber-300">Напоминание • {activeReminderToast.authorName}</span>
+            <button
+              type="button"
+              onClick={() => setActiveReminderToast(null)}
+              className="text-discord-gray-400 hover:text-white cursor-pointer text-xs"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="text-xs text-gray-200 line-clamp-2 break-words">{activeReminderToast.preview || 'Сообщение'}</div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const r = activeReminderToast;
+                setActiveReminderToast(null);
+                setMobileTab('home');
+                setMobileNavOpen(false);
+                if (r.serverId) {
+                  setActiveServer(r.serverId);
+                  setActiveChannel(r.channelId);
+                } else {
+                  setActiveDm(r.channelId);
+                }
+              }}
+              className="px-3 py-1 rounded-md bg-discord-blue hover:bg-discord-blue-hover text-white text-xs font-semibold cursor-pointer"
+            >
+              Перейти
+            </button>
+          </div>
         </div>
       )}
       </div>

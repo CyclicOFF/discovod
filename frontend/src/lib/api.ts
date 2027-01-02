@@ -847,7 +847,7 @@ export const api = {
   searchServerMessages(
     serverId: string,
     q: string,
-    opts?: string | { authorId?: string; from?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
+    opts?: string | { authorId?: string; from?: string; mentions?: string; inChannel?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
   ) {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
@@ -856,6 +856,8 @@ export const api = {
     } else if (opts) {
       if (opts.authorId) params.set('authorId', opts.authorId);
       if (opts.from) params.set('from', opts.from);
+      if (opts.mentions) params.set('mentions', opts.mentions);
+      if (opts.inChannel) params.set('in', opts.inChannel);
       if (opts.has) params.set('has', opts.has);
       if (typeof opts.before === 'number') params.set('before', String(opts.before));
       if (typeof opts.after === 'number') params.set('after', String(opts.after));
@@ -868,19 +870,48 @@ export const api = {
   searchChannelMessages(
     channelId: string,
     q: string,
-    opts?: { authorId?: string; from?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
+    opts?: { authorId?: string; from?: string; mentions?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
   ) {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (opts) {
       if (opts.authorId) params.set('authorId', opts.authorId);
       if (opts.from) params.set('from', opts.from);
+      if (opts.mentions) params.set('mentions', opts.mentions);
       if (opts.has) params.set('has', opts.has);
       if (typeof opts.before === 'number') params.set('before', String(opts.before));
       if (typeof opts.after === 'number') params.set('after', String(opts.after));
     }
     return request<{ messages: any[] }>(
       `/channels/${encodeURIComponent(channelId)}/search?${params.toString()}`
+    );
+  },
+
+  searchGlobalMessages(
+    q: string,
+    opts?: { authorId?: string; from?: string; mentions?: string; inChannel?: string; has?: 'file' | 'image' | 'link'; before?: number; after?: number }
+  ) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (opts) {
+      if (opts.authorId) params.set('authorId', opts.authorId);
+      if (opts.from) params.set('from', opts.from);
+      if (opts.mentions) params.set('mentions', opts.mentions);
+      if (opts.inChannel) params.set('in', opts.inChannel);
+      if (opts.has) params.set('has', opts.has);
+      if (typeof opts.before === 'number') params.set('before', String(opts.before));
+      if (typeof opts.after === 'number') params.set('after', String(opts.after));
+    }
+    return request<{ messages: any[] }>(`/channels/search/global?${params.toString()}`);
+  },
+
+  purgeChannelMessages(serverId: string, channelId: string, count: number) {
+    return request<{ deletedIds: string[] }>(
+      `/servers/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/purge`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ count })
+      }
     );
   },
 
