@@ -2289,5 +2289,45 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ ok: true });
   });
 
+  // Update server AutoMod config
+  router.put('/:serverId/automod', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для настройки AutoMod' });
+      return;
+    }
+    const rawWords = Array.isArray(req.body?.bannedWords) ? req.body.bannedWords : [];
+    const bannedWords = Array.from(
+      new Set(
+        rawWords
+          .filter((w: unknown): w is string => typeof w === 'string' && w.trim().length > 0)
+          .map((w: string) => w.trim().slice(0, 40))
+      )
+    ).slice(0, 100);
+    const maxMentionsRaw = Number(req.body?.maxMentions ?? 0);
+    const config = {
+      enabled: Boolean(req.body?.enabled),
+      bannedWords,
+      blockLinks: Boolean(req.body?.blockLinks),
+      maxMentions: Number.isFinite(maxMentionsRaw)
+        ? Math.max(0, Math.min(20, Math.floor(maxMentionsRaw)))
+        : 0,
+      action: req.body?.action === 'timeout' ? 'timeout' : 'block'
+    };
+    db.prepare('UPDATE servers SET automod_config = ? WHERE id = ?').run(JSON.stringify(config), serverId);
+    addAuditLog(
+      serverId,
+      req.user!.id,
+      'AUTOMOD_UPDATE',
+      'AutoMod',
+      config.enabled
+        ? `Слов: ${config.bannedWords.length}, ссылки: ${config.blockLinks ? 'блок' : 'ок'}, @: ${config.maxMentions}`
+        : 'Выключен'
+    );
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   return router;
 }

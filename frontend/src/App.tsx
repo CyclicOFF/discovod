@@ -61,7 +61,9 @@ function App() {
     reminders,
     removeReminder,
     activeReminderToast,
-    setActiveReminderToast
+    setActiveReminderToast,
+    systemToast,
+    clearSystemToast
   } = useAppStore();
 
   // Check due message reminders every 5 seconds
@@ -573,6 +575,18 @@ function App() {
           <span className="font-semibold text-white">{soundboardToast.playedByName}</span>
           <span className="text-discord-gray-400">проиграл</span>
           <span className="font-medium text-discord-blue">{soundboardToast.soundName}</span>
+        </div>
+      )}
+      {systemToast && (
+        <div
+          onClick={clearSystemToast}
+          className={`fixed top-[calc(env(safe-area-inset-top)+14px)] left-1/2 -translate-x-1/2 z-[360] max-w-[92vw] px-4 py-2.5 rounded-xl border shadow-[0_12px_36px_rgba(0,0,0,0.65)] text-xs sm:text-sm font-medium cursor-pointer animate-popout-in ${
+            systemToast.kind === 'error'
+              ? 'bg-[#2a1517]/95 border-red-500/50 text-red-200'
+              : 'bg-[#151822]/95 border-discord-blue/50 text-gray-100'
+          }`}
+        >
+          {systemToast.message}
         </div>
       )}
       {activeReminderToast && (

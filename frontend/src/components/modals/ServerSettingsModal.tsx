@@ -19,7 +19,7 @@ const PERMISSION_META: Array<{ key: Permission; label: string; desc: string }> =
   { key: 'CREATE_INVITE', label: 'Создавать приглашения', desc: 'Генерировать инвайт-коды на этот сервер.' }
 ];
 
-type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'webhooks' | 'emojis' | 'stickers' | 'soundboard';
+type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'automod' | 'invites' | 'webhooks' | 'emojis' | 'stickers' | 'soundboard';
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   SERVER_UPDATE: 'Изменение сервера',
@@ -36,7 +36,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   MEMBER_TIMEOUT: 'Тайм-аут участника',
   MEMBER_TIMEOUT_REMOVE: 'Снят тайм-аут',
   SOUND_CREATE: 'Добавлен звук',
-  SOUND_DELETE: 'Удалён звук'
+  SOUND_DELETE: 'Удалён звук',
+  MESSAGES_PURGE: 'Очистка сообщений',
+  AUTOMOD_UPDATE: 'Настройка AutoMod',
+  AUTOMOD_BLOCK: 'Блокировка AutoMod'
 };
 
 export function ServerSettingsModal() {
@@ -106,7 +109,25 @@ export function ServerSettingsModal() {
   const [newWebhookChannelId, setNewWebhookChannelId] = useState('');
   const [copiedWebhookId, setCopiedWebhookId] = useState<string | null>(null);
 
+  // AutoMod state
+  const [amEnabled, setAmEnabled] = useState(false);
+  const [amWordsText, setAmWordsText] = useState('');
+  const [amBlockLinks, setAmBlockLinks] = useState(false);
+  const [amMaxMentions, setAmMaxMentions] = useState(0);
+  const [amAction, setAmAction] = useState<'block' | 'timeout'>('block');
+  const [savingAutoMod, setSavingAutoMod] = useState(false);
+
   const server = serverSettings ? servers.find((s) => s.id === serverSettings.serverId) : undefined;
+
+  useEffect(() => {
+    if (!server) return;
+    const am = server.autoMod;
+    setAmEnabled(Boolean(am?.enabled));
+    setAmWordsText((am?.bannedWords || []).join('\n'));
+    setAmBlockLinks(Boolean(am?.blockLinks));
+    setAmMaxMentions(Number(am?.maxMentions || 0));
+    setAmAction(am?.action === 'timeout' ? 'timeout' : 'block');
+  }, [server?.id, serverSettings]);
 
   useEffect(() => {
     if (serverSettings?.tab) {
@@ -236,6 +257,7 @@ export function ServerSettingsModal() {
     { id: 'members', label: 'Участники', visible: true },
     { id: 'bans', label: 'Блокировки', visible: canBan },
     { id: 'audit', label: 'Журнал аудита', visible: canManageServer },
+    { id: 'automod', label: 'AutoMod', visible: canManageServer },
     { id: 'webhooks', label: 'Интеграции (Вебхуки)', visible: canManageServer },
     { id: 'invites', label: 'Приглашения', visible: canInvite }
   ];
@@ -1592,6 +1614,116 @@ export function ServerSettingsModal() {
                     );
                   })
                 )}
+              </div>
+            </div>
+          )}
+          {activeTab === 'automod' && canManageServer && (
+            <div className="max-w-xl">
+              <h2 className="text-xl font-bold text-white mb-2">AutoMod</h2>
+              <p className="text-sm text-discord-gray-400 mb-5">
+                Автоматически блокирует сообщения с запрещёнными словами, ссылками и спамом упоминаний от обычных участников.
+              </p>
+
+              <div className="flex flex-col gap-4 bg-[#1a1b1f] border border-white/[0.06] rounded-xl p-5">
+                <label className="flex items-center justify-between gap-4 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Включить AutoMod</div>
+                    <div className="text-xs text-discord-gray-400">Модераторы и администраторы не ограничиваются</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={amEnabled}
+                    onChange={(e) => setAmEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-discord-blue cursor-pointer"
+                  />
+                </label>
+
+                <div className="border-t border-white/[0.06] pt-4">
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                    Запрещённые слова (через запятую или с новой строки)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={amWordsText}
+                    onChange={(e) => setAmWordsText(e.target.value)}
+                    placeholder="спам&#10;реклама&#10;..."
+                    className="w-full p-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/50 resize-y"
+                  />
+                </div>
+
+                <label className="flex items-center justify-between gap-4 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Блокировать внешние ссылки</div>
+                    <div className="text-xs text-discord-gray-400">Запрещает http:// и https:// в сообщениях</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={amBlockLinks}
+                    onChange={(e) => setAmBlockLinks(e.target.checked)}
+                    className="w-4 h-4 accent-discord-blue cursor-pointer"
+                  />
+                </label>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                    Макс. число @упоминаний в сообщении (0 = выкл)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    value={amMaxMentions}
+                    onChange={(e) => setAmMaxMentions(Math.max(0, Math.min(20, Number(e.target.value) || 0)))}
+                    className="w-full h-10 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                    Действие при нарушении
+                  </label>
+                  <select
+                    value={amAction}
+                    onChange={(e) => setAmAction(e.target.value === 'timeout' ? 'timeout' : 'block')}
+                    className="w-full h-10 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-gray-100 outline-none"
+                  >
+                    <option value="block">Только заблокировать сообщение</option>
+                    <option value="timeout">Заблокировать + тайм-аут на 5 минут</option>
+                  </select>
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    disabled={savingAutoMod}
+                    onClick={async () => {
+                      setFeedback(null);
+                      setSavingAutoMod(true);
+                      try {
+                        const words = amWordsText
+                          .split(/[,\n]+/)
+                          .map((w) => w.trim())
+                          .filter(Boolean);
+                        const res = await api.updateServerAutoMod(server.id, {
+                          enabled: amEnabled,
+                          bannedWords: words,
+                          blockLinks: amBlockLinks,
+                          maxMentions: amMaxMentions,
+                          action: amAction
+                        });
+                        upsertServer(res.server);
+                        setFeedback({ type: 'ok', text: 'Настройки AutoMod сохранены!' });
+                      } catch (err: any) {
+                        setFeedback({ type: 'err', text: err?.message || 'Ошибка сохранения AutoMod' });
+                      } finally {
+                        setSavingAutoMod(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-lg bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {savingAutoMod ? 'Сохранение...' : 'Сохранить AutoMod'}
+                  </button>
+                </div>
               </div>
             </div>
           )}

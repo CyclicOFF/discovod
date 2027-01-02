@@ -604,6 +604,10 @@ interface AppState {
   activeReminderToast: MessageReminder | null;
   setActiveReminderToast: (r: MessageReminder | null) => void;
 
+  systemToast: { message: string; kind: 'error' | 'info' } | null;
+  showSystemToast: (message: string, kind?: 'error' | 'info') => void;
+  clearSystemToast: () => void;
+
   readStates: Record<string, number>;
   setReadStates: (readStates: Record<string, number>) => void;
   markChannelAsRead: (channelId: string) => void;
@@ -1421,6 +1425,17 @@ export const useAppStore = create<AppState>((set) => ({
   }),
   activeReminderToast: null,
   setActiveReminderToast: (r) => set({ activeReminderToast: r }),
+
+  systemToast: null,
+  showSystemToast: (message, kind = 'info') => {
+    set({ systemToast: { message, kind } });
+    setTimeout(() => {
+      if (useAppStore.getState().systemToast?.message === message) {
+        set({ systemToast: null });
+      }
+    }, 4500);
+  },
+  clearSystemToast: () => set({ systemToast: null }),
 
   readStates: {},
   setReadStates: (readStates) => set({ readStates }),

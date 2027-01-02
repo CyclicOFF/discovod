@@ -301,9 +301,10 @@ export function ChatArea() {
   // Pagination
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Mentions & emoji & channel autocomplete
+  // Mentions & emoji & channel & slash autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [channelQuery, setChannelQuery] = useState<string | null>(null);
+  const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [emojiQuery, setEmojiQuery] = useState<string | null>(null);
 
   // Voice message recording (hybrid hold-to-record + lock + live waveform)
@@ -457,6 +458,7 @@ export function ChatArea() {
       setPinsOpen(false);
       setMentionQuery(null);
       setChannelQuery(null);
+      setSlashQuery(null);
       setActiveThreadId(null);
       setThreadInput('');
       setIsScrolledUp(false);
@@ -561,6 +563,10 @@ export function ChatArea() {
       setChannelQuery(null);
     }
 
+    // Check /slash command token at start of input
+    const slMatch = val.match(/^\/([a-zA-Z0-9_-]*)$/);
+    setSlashQuery(slMatch ? slMatch[1].toLowerCase() : null);
+
     // Check :emoji: token at end of input
     const emMatch = val.match(/(?:^|\s):([a-zA-Z0-9_]{2,32})$/);
     setEmojiQuery(emMatch ? emMatch[1].toLowerCase() : null);
@@ -576,6 +582,30 @@ export function ChatArea() {
   const insertMention = (username: string) => {
     setInputValue((prev) => prev.replace(/@([a-zA-Z0-9а-яА-ЯёЁ_.-]*)$/, `@${username} `));
     setMentionQuery(null);
+    inputRef.current?.focus();
+  };
+
+  const SLASH_COMMANDS = [
+    { name: 'shrug', usage: '/shrug [текст]', desc: 'Добавить ¯\\_(ツ)_/¯' },
+    { name: 'tableflip', usage: '/tableflip [текст]', desc: 'Добавить (╯°□°)╯︵ ┻━┻' },
+    { name: 'unflip', usage: '/unflip [текст]', desc: 'Добавить ┬─┬ノ( º _ ºノ)' },
+    { name: 'me', usage: '/me <текст>', desc: 'Действие курсивом' },
+    { name: 'spoiler', usage: '/spoiler <текст>', desc: 'Скрыть текст под спойлер' },
+    { name: 'coin', usage: '/coin', desc: 'Подбросить монетку' },
+    { name: 'roll', usage: '/roll [макс]', desc: 'Случайное число (1..100)' },
+    { name: 'poll', usage: '/poll', desc: 'Открыть создание опроса' },
+    { name: 'remind', usage: '/remind <мин> <текст>', desc: 'Напоминание через N минут' },
+    ...(isDm ? [] : [{ name: 'nick', usage: '/nick [ник]', desc: 'Сменить ник на сервере' }]),
+    ...(!isDm && canModerate ? [{ name: 'clear', usage: '/clear <кол-во>', desc: 'Удалить последние N сообщений' }] : [])
+  ];
+
+  const slashCandidates = slashQuery === null
+    ? []
+    : SLASH_COMMANDS.filter((c) => c.name.includes(slashQuery));
+
+  const insertSlashCommand = (name: string) => {
+    setInputValue(`/${name} `);
+    setSlashQuery(null);
     inputRef.current?.focus();
   };
 
@@ -772,8 +802,85 @@ export function ChatArea() {
 
   const handleSendCurrent = async () => {
     if (!activeChannelId || uploadingFiles || !canSendInChannel || slowmodeRemainingSec > 0 || timeoutRemainingMin > 0) return;
-    const text = inputValue.trim();
+    let text = inputValue.trim();
     if (!text && pendingFiles.length === 0) return;
+
+    // Intercept Slash Commands (/)
+    if (text.startsWith('/') && pendingFiles.length === 0) {
+      const sp = text.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+      if (sp) {
+        const cmd = sp[1].toLowerCase();
+        const arg = (sp[2] || '').trim();
+        const store = useAppStore.getState();
+
+        if (cmd === 'shrug') {
+          text = arg ? `${arg} ¯\\_(ツ)_/¯` : '¯\\_(ツ)_/¯';
+        } else if (cmd === 'tableflip') {
+          text = arg ? `${arg} (╯°□°)╯︵ ┻━┻` : '(╯°□°)╯︵ ┻━┻';
+        } else if (cmd === 'unflip') {
+          text = arg ? `${arg} ┬─┬ノ( º _ ºノ)` : '┬─┬ノ( º _ ºノ)';
+        } else if (cmd === 'me' && arg) {
+          text = `*${arg}*`;
+        } else if (cmd === 'spoiler' && arg) {
+          text = `||${arg}||`;
+        } else if (cmd === 'coin') {
+          text = `Подбросил монетку: **${Math.random() < 0.5 ? 'Орёл' : 'Решка'}**`;
+        } else if (cmd === 'roll') {
+          const max = Math.max(2, Math.min(1_000_000, parseInt(arg, 10) || 100));
+          const val = Math.floor(Math.random() * max) + 1;
+          text = `Бросил кубик (1–${max}): **${val}**`;
+        } else if (cmd === 'poll') {
+          setInputValue('');
+          setChannelDraft(activeChannelId, '');
+          setSlashQuery(null);
+          setPollOpen(true);
+          return;
+        } else if (cmd === 'nick' && !isDm && activeServer) {
+          setInputValue('');
+          setChannelDraft(activeChannelId, '');
+          setSlashQuery(null);
+          try {
+            const res = await api.setMyServerNickname(activeServer.id, arg);
+            store.upsertServer(res.server);
+            store.showSystemToast(arg ? `Ник на сервере изменён на «${arg}»` : 'Ник на сервере сброшен', 'info');
+          } catch (err: any) {
+            store.showSystemToast(err?.message || 'Не удалось сменить ник', 'error');
+          }
+          return;
+        } else if (cmd === 'clear' && !isDm && activeServer && canModerate) {
+          const count = Math.max(1, Math.min(100, parseInt(arg, 10) || 10));
+          setInputValue('');
+          setChannelDraft(activeChannelId, '');
+          setSlashQuery(null);
+          try {
+            const res = await api.purgeChannelMessages(activeServer.id, activeChannelId, count);
+            store.deleteMessagesBulk(activeChannelId, res.deletedIds);
+            store.showSystemToast(`Удалено сообщений: ${res.deletedIds.length}`, 'info');
+          } catch (err: any) {
+            store.showSystemToast(err?.message || 'Ошибка очистки канала', 'error');
+          }
+          return;
+        } else if (cmd === 'remind') {
+          const rm = arg.match(/^(\d+)\s+([\s\S]+)$/);
+          if (rm) {
+            const mins = Math.max(1, Math.min(10080, parseInt(rm[1], 10)));
+            store.addReminder({
+              messageId: `cmd-${Date.now()}`,
+              channelId: activeChannelId,
+              serverId: activeServerId && activeServerId !== 'home' ? activeServerId : null,
+              authorName: 'Напоминание',
+              preview: rm[2].trim().slice(0, 120),
+              remindAt: Date.now() + mins * 60_000
+            });
+            setInputValue('');
+            setChannelDraft(activeChannelId, '');
+            setSlashQuery(null);
+            store.showSystemToast(`Напомню через ${mins} мин.`, 'info');
+            return;
+          }
+        }
+      }
+    }
 
     const targetReplyId = replyTo?.id || null;
     let uploadedAttachments: any[] = [];
@@ -820,9 +927,15 @@ export function ChatArea() {
     setReplyTo(null);
     setMentionQuery(null);
     setChannelQuery(null);
+    setSlashQuery(null);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (slashQuery !== null && slashCandidates.length > 0 && e.key === 'Tab') {
+      e.preventDefault();
+      insertSlashCommand(slashCandidates[0].name);
+      return;
+    }
     if (emojiQuery !== null && emojiCandidates.length > 0 && (e.key === 'Tab' || e.key === 'Enter')) {
       e.preventDefault();
       insertEmojiCode(emojiCandidates[0].insert);
@@ -2194,6 +2307,26 @@ export function ChatArea() {
                     <img src={em.iconUrl} alt={em.label} className="w-5 h-5 object-contain flex-shrink-0" />
                   )}
                   <span className="font-medium truncate">{em.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* /Slash commands autocomplete */}
+          {slashQuery !== null && slashCandidates.length > 0 && (
+            <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md max-h-[260px] overflow-y-auto scrollbar-thin animate-popout-in">
+              <div className="px-2 py-0.5 text-[10px] font-bold uppercase text-discord-gray-400">
+                Команды
+              </div>
+              {slashCandidates.map((cmd) => (
+                <button
+                  key={cmd.name}
+                  type="button"
+                  onClick={() => insertSlashCommand(cmd.name)}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer transition-colors"
+                >
+                  <span className="font-mono font-semibold text-[#99a5ff] flex-shrink-0">{cmd.usage}</span>
+                  <span className="text-xs text-discord-gray-400 truncate">{cmd.desc}</span>
                 </button>
               ))}
             </div>

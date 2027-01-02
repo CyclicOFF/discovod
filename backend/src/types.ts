@@ -239,12 +239,21 @@ export interface ServerSound {
   createdAt: number;
 }
 
+export interface ServerAutoModConfig {
+  enabled: boolean;
+  bannedWords: string[];
+  blockLinks: boolean;
+  maxMentions: number;
+  action: 'block' | 'timeout';
+}
+
 export interface ServerFull {
   id: string;
   name: string;
   iconUrl: string | null;
   bannerUrl?: string | null;
   ownerId: string;
+  autoMod?: ServerAutoModConfig;
   createdAt: number;
   categories: ServerCategory[];
   channels: ServerChannel[];

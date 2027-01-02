@@ -8,7 +8,9 @@ import {
   getDmChannel,
   getDmsForUser,
   getMessageById,
+  getServerAutoModConfig,
   getServerFull,
+  addAuditLog,
   getServersForUser,
   getUserBookmarkedIds,
   getUserFavoriteGifs,
@@ -507,10 +509,54 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         const nowDate = new Date();
         const nowTs = nowDate.getTime();
 
-        // Enforce channel slowmode for non-moderators
-        const chSlow = db.prepare('SELECT server_id, slowmode_seconds FROM channels WHERE id = ?').get(channelId) as
-          | { server_id: string; slowmode_seconds: number }
+        // Enforce channel slowmode & AutoMod for non-moderators
+        const chSlow = db.prepare('SELECT server_id, name, slowmode_seconds FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string; name: string; slowmode_seconds: number }
           | undefined;
+        if (chSlow && cleanContent) {
+          const isMod =
+            hasPermission(chSlow.server_id, client.userId, 'MANAGE_MESSAGES') ||
+            hasPermission(chSlow.server_id, client.userId, 'ADMINISTRATOR');
+          if (!isMod) {
+            const am = getServerAutoModConfig(chSlow.server_id);
+            if (am.enabled) {
+              const lowerText = cleanContent.toLowerCase();
+              let violation: string | null = null;
+              const hitWord = am.bannedWords.find((w) => w && lowerText.includes(w.toLowerCase()));
+              if (hitWord) {
+                violation = `запрещённое слово «${hitWord}»`;
+              } else if (am.blockLinks && /https?:\/\/[^\s]+/i.test(cleanContent)) {
+                violation = 'внешние ссылки запрещены на этом сервере';
+              } else if (am.maxMentions > 0) {
+                const mentionsCount = (cleanContent.match(/@[a-zA-Z0-9а-яА-ЯёЁ_.-]+/g) || []).length;
+                if (mentionsCount > am.maxMentions) {
+                  violation = `превышен лимит @упоминаний (${mentionsCount}/${am.maxMentions})`;
+                }
+              }
+              if (violation) {
+                if (am.action === 'timeout') {
+                  const until = nowTs + 5 * 60_000;
+                  db.prepare('UPDATE server_members SET timeout_until = ? WHERE server_id = ? AND user_id = ?').run(
+                    until,
+                    chSlow.server_id,
+                    client.userId
+                  );
+                  broadcastServerUpdate(chSlow.server_id);
+                }
+                addAuditLog(chSlow.server_id, client.userId, 'AUTOMOD_BLOCK', `#${chSlow.name}`, violation);
+                ws.send(
+                  JSON.stringify({
+                    type: 'ERROR',
+                    payload: {
+                      message: `AutoMod: сообщение заблокировано (${violation})${am.action === 'timeout' ? ' • тайм-аут 5 мин.' : ''}`
+                    }
+                  })
+                );
+                return;
+              }
+            }
+          }
+        }
         if (chSlow && Number(chSlow.slowmode_seconds) > 0) {
           const bypass =
             hasPermission(chSlow.server_id, client.userId, 'MANAGE_MESSAGES') ||

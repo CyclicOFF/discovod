@@ -264,12 +264,21 @@ export interface FavoriteGif {
   createdAt: number;
 }
 
+export interface ServerAutoModConfig {
+  enabled: boolean;
+  bannedWords: string[];
+  blockLinks: boolean;
+  maxMentions: number;
+  action: 'block' | 'timeout';
+}
+
 export interface ServerFull {
   id: string;
   name: string;
   iconUrl: string | null;
   bannerUrl?: string | null;
   ownerId: string;
+  autoMod?: ServerAutoModConfig;
   createdAt: number;
   categories: ServerCategory[];
   channels: ServerChannel[];
@@ -913,6 +922,13 @@ export const api = {
         body: JSON.stringify({ count })
       }
     );
+  },
+
+  updateServerAutoMod(serverId: string, config: ServerAutoModConfig) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/automod`, {
+      method: 'PUT',
+      body: JSON.stringify(config)
+    });
   },
 
   uploadAttachments(channelId: string, files: File[], onProgress?: (pct: number) => void) {

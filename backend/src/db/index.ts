@@ -16,6 +16,7 @@ import type {
   MessageSystemInfo,
   Permission,
   ServerBanPublic,
+  ServerAutoModConfig,
   ServerCategory,
   ServerChannel,
   ServerEmoji,
@@ -275,6 +276,9 @@ const srvColSet = new Set(srvColumns.map((c) => c.name));
 if (!srvColSet.has('banner_url')) {
   db.exec('ALTER TABLE servers ADD COLUMN banner_url TEXT;');
 }
+if (!srvColSet.has('automod_config')) {
+  db.exec("ALTER TABLE servers ADD COLUMN automod_config TEXT NOT NULL DEFAULT '{}';");
+}
 
 const smColumns = db.prepare('PRAGMA table_info(server_members)').all() as Array<{ name: string }>;
 const smColSet = new Set(smColumns.map((c) => c.name));
@@ -515,9 +519,54 @@ export function isMemberTimedOut(serverId: string, userId: string): number | nul
   return until > Date.now() ? until : null;
 }
 
+export function parseAutoModConfig(raw?: string | null): ServerAutoModConfig {
+  const defaults: ServerAutoModConfig = {
+    enabled: false,
+    bannedWords: [],
+    blockLinks: false,
+    maxMentions: 0,
+    action: 'block'
+  };
+  if (!raw) return defaults;
+  try {
+    const p = JSON.parse(raw);
+    return {
+      enabled: Boolean(p?.enabled),
+      bannedWords: Array.isArray(p?.bannedWords)
+        ? p.bannedWords
+            .filter((w: unknown): w is string => typeof w === 'string' && w.trim().length > 0)
+            .map((w: string) => w.trim().slice(0, 40))
+            .slice(0, 100)
+        : [],
+      blockLinks: Boolean(p?.blockLinks),
+      maxMentions: Number.isFinite(Number(p?.maxMentions))
+        ? Math.max(0, Math.min(20, Math.floor(Number(p.maxMentions))))
+        : 0,
+      action: p?.action === 'timeout' ? 'timeout' : 'block'
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function getServerAutoModConfig(serverId: string): ServerAutoModConfig {
+  const row = db.prepare('SELECT automod_config FROM servers WHERE id = ?').get(serverId) as
+    | { automod_config?: string | null }
+    | undefined;
+  return parseAutoModConfig(row?.automod_config);
+}
+
 export function getServerFull(serverId: string): ServerFull | null {
   const s = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as
-    | { id: string; name: string; icon_url: string | null; banner_url?: string | null; owner_id: string; created_at: number }
+    | {
+        id: string;
+        name: string;
+        icon_url: string | null;
+        banner_url?: string | null;
+        automod_config?: string | null;
+        owner_id: string;
+        created_at: number;
+      }
     | undefined;
 
   if (!s) return null;
@@ -677,6 +726,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     iconUrl: s.icon_url,
     bannerUrl: s.banner_url || null,
     ownerId: s.owner_id,
+    autoMod: parseAutoModConfig(s.automod_config),
     createdAt: Number(s.created_at),
     categories,
     channels,

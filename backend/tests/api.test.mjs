@@ -1565,4 +1565,56 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     const purgeBody = await purgeRes.json();
     assert.ok(Array.isArray(purgeBody.deletedIds));
   });
+
+  test('v1.8.5: server AutoMod config persists and blocks banned words via WS', async () => {
+    const chRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'automod-test', type: 'text' })
+    });
+    assert.equal(chRes.status, 201);
+    const chBody = await chRes.json();
+    const ch = chBody.server.channels.find((c) => c.name === 'automod-test');
+    assert.ok(ch);
+
+    const amRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/automod`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        enabled: true,
+        bannedWords: ['запрещенка'],
+        blockLinks: false,
+        maxMentions: 2,
+        action: 'block'
+      })
+    });
+    assert.equal(amRes.status, 200);
+    const amBody = await amRes.json();
+    assert.equal(amBody.server.autoMod.enabled, true);
+    assert.deepEqual(amBody.server.autoMod.bannedWords, ['запрещенка']);
+
+    const wsErr = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(secondToken)}`);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error('AutoMod WS block timed out'));
+      }, 4000);
+      ws.on('message', (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          ws.send(
+            JSON.stringify({
+              action: 'SEND_MESSAGE',
+              payload: { channelId: ch.id, content: 'Привет это ЗАПРЕЩЕНКА тест' }
+            })
+          );
+        } else if (ev.type === 'ERROR') {
+          clearTimeout(timer);
+          ws.close();
+          resolve(ev.payload.message);
+        }
+      });
+    });
+    assert.ok(String(wsErr).includes('AutoMod'));
+  });
 });
