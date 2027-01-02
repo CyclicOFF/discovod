@@ -20,6 +20,7 @@ import {
   PhoneCall,
   PhoneOff,
   Plus,
+  Radio,
   Settings,
   Signal,
   Trash2,
@@ -116,7 +117,7 @@ export function ChannelsSidebar() {
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
   const [createChannelModal, setCreateChannelModal] = useState<{ categoryId: string | null } | null>(null);
   const [newChannelName, setNewChannelName] = useState('');
-  const [newChannelType, setNewChannelType] = useState<'text' | 'voice' | 'forum'>('text');
+  const [newChannelType, setNewChannelType] = useState<'text' | 'voice' | 'forum' | 'stage'>('text');
   const [eventsModalOpen, setEventsModalOpen] = useState(false);
   const [newChannelUserLimit, setNewChannelUserLimit] = useState(0);
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
@@ -584,9 +585,10 @@ export function ChannelsSidebar() {
     try {
       const res = await api.createChannel(server.id, {
         name: newChannelName.trim(),
-        type: newChannelType,
+        type: newChannelType === 'stage' ? 'voice' : newChannelType,
+        isStage: newChannelType === 'stage',
         categoryId: createChannelModal.categoryId,
-        userLimit: newChannelType === 'voice' ? newChannelUserLimit : 0
+        userLimit: newChannelType === 'voice' || newChannelType === 'stage' ? newChannelUserLimit : 0
       });
       upsertServer(res.server);
       setActiveChannel(res.channelId);
@@ -883,6 +885,7 @@ export function ChannelsSidebar() {
         <ChannelItem
           name={ch.name}
           type={ch.type}
+          isStage={Boolean(ch.isStage)}
           isPrivate={Boolean(ch.isPrivate)}
           isMuted={isMutedCh}
           isActive={isCurrent}
@@ -1250,47 +1253,65 @@ export function ChannelsSidebar() {
             )}
             <div className="mb-4">
               <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">Тип канала</div>
-              <div className="flex gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => setNewChannelType('text')}
                   className={cn(
-                    'flex-1 flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    'flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
                     newChannelType === 'text'
                       ? 'bg-[#3f4147] border-discord-blue text-white'
                       : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
                   )}
                 >
-                  <Hash className="w-4 h-4" />
+                  <Hash className="w-4 h-4 flex-shrink-0" />
                   Текстовый
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewChannelType('voice')}
                   className={cn(
-                    'flex-1 flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    'flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
                     newChannelType === 'voice'
                       ? 'bg-[#3f4147] border-discord-blue text-white'
                       : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
                   )}
                 >
-                  <Volume2 className="w-4 h-4" />
+                  <Volume2 className="w-4 h-4 flex-shrink-0" />
                   Голосовой
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewChannelType('stage')}
+                  className={cn(
+                    'flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    newChannelType === 'stage'
+                      ? 'bg-[#3f4147] border-discord-blue text-white'
+                      : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
+                  )}
+                >
+                  <Radio className="w-4 h-4 flex-shrink-0" />
+                  Трибуна
                 </button>
                 <button
                   type="button"
                   onClick={() => setNewChannelType('forum')}
                   className={cn(
-                    'flex-1 flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
+                    'flex items-center gap-2 px-3 py-2 rounded border text-sm font-medium cursor-pointer',
                     newChannelType === 'forum'
                       ? 'bg-[#3f4147] border-discord-blue text-white'
                       : 'bg-[#2b2d31] border-transparent text-discord-gray-300'
                   )}
                 >
-                  <MessagesSquare className="w-4 h-4" />
+                  <MessagesSquare className="w-4 h-4 flex-shrink-0" />
                   Форум
                 </button>
               </div>
+              {newChannelType === 'stage' && (
+                <p className="mt-2 text-[11px] text-discord-gray-400">
+                  Спикеры выступают на сцене, а слушатели заходят с выключенным микрофоном и могут поднимать руку.
+                </p>
+              )}
             </div>
             <div className="mb-5">
               <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
@@ -1307,7 +1328,7 @@ export function ChannelsSidebar() {
                 className="w-full h-10 px-3 rounded bg-[#1e1f22] text-gray-100 outline-none focus:ring-2 focus:ring-discord-blue/60"
               />
             </div>
-            {newChannelType === 'voice' && (
+            {(newChannelType === 'voice' || newChannelType === 'stage') && (
               <div className="mb-5">
                 <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-2">
                   Лимит участников (0 = без лимита)
@@ -2037,6 +2058,7 @@ export function ChannelsSidebar() {
 function ChannelItem({
   name,
   type,
+  isStage,
   isPrivate,
   isMuted,
   isActive,
@@ -2052,6 +2074,7 @@ function ChannelItem({
 }: {
   name: string;
   type: 'text' | 'voice' | 'forum';
+  isStage?: boolean;
   isPrivate?: boolean;
   isMuted?: boolean;
   isActive: boolean;
@@ -2088,10 +2111,17 @@ function ChannelItem({
         <MessagesSquare className={cn('w-4 h-4 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
       ) : type === 'text' ? (
         <Hash className={cn('w-5 h-5 flex-shrink-0', hasUnread && !isActive ? 'text-gray-200' : 'text-discord-gray-400')} />
+      ) : isStage ? (
+        <Radio className={cn('w-5 h-5 flex-shrink-0', voiceCount > 0 ? 'text-green-400' : 'text-discord-gray-400')} />
       ) : (
         <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
       )}
       <span className="font-medium truncate flex-1 min-w-0">{name}</span>
+      {isStage && voiceCount > 0 && (
+        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-green-500/20 text-green-300 flex-shrink-0">
+          ТРИБУНА
+        </span>
+      )}
       {type === 'voice' && userLimit > 0 && (
         <span
           className={cn(

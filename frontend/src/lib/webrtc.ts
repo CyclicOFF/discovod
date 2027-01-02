@@ -574,9 +574,13 @@ class VoiceManager {
   }
 
   private applyLocalTrackEnabled() {
-    const { isMuted, isDeafened, audioSettings } = useAppStore.getState();
+    const { isMuted, isDeafened, audioSettings, activeVoiceChannelId, voiceStates, currentUser } = useAppStore.getState();
+    const myParticipant = activeVoiceChannelId
+      ? (voiceStates[activeVoiceChannelId] || []).find((p) => p.userId === currentUser?.id)
+      : undefined;
+    const blockedByStage = myParticipant?.stageSpeaker === false;
     const allowedByMode = audioSettings.inputMode === 'vad' || this.pttActive;
-    const enabled = !isMuted && !isDeafened && allowedByMode;
+    const enabled = !isMuted && !isDeafened && !blockedByStage && allowedByMode;
     this.localStream?.getAudioTracks().forEach((t) => {
       t.enabled = enabled;
     });

@@ -787,7 +787,8 @@ export function createServersRouter(gateway: GatewayController): Router {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const reqType = req.body?.type;
     const isForum = reqType === 'forum';
-    const type = reqType === 'voice' ? 'voice' : 'text';
+    const isStage = reqType === 'stage' || Boolean(req.body?.isStage);
+    const type = reqType === 'voice' || isStage ? 'voice' : 'text';
     const categoryId = typeof req.body?.categoryId === 'string' && req.body.categoryId.trim()
       ? req.body.categoryId.trim()
       : null;
@@ -813,14 +814,14 @@ export function createServersRouter(gateway: GatewayController): Router {
       : 0;
     const userLimit = type === 'voice' ? rawLimit : 0;
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, is_forum, position, user_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, serverId, categoryId, name, type, isForum ? 1 : 0, maxPos + 1, userLimit, Date.now());
+    db.prepare('INSERT INTO channels (id, server_id, category_id, name, type, is_forum, is_stage, position, user_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, serverId, categoryId, name, type, isForum ? 1 : 0, isStage ? 1 : 0, maxPos + 1, userLimit, Date.now());
     addAuditLog(
       serverId,
       req.user!.id,
       'CHANNEL_CREATE',
       `#${name}`,
-      isForum ? 'Форум-канал' : type === 'voice' ? 'Голосовой канал' : 'Текстовый канал'
+      isForum ? 'Форум-канал' : isStage ? 'Трибуна (Stage)' : type === 'voice' ? 'Голосовой канал' : 'Текстовый канал'
     );
 
     const server = getServerFull(serverId);
@@ -953,6 +954,11 @@ export function createServersRouter(gateway: GatewayController): Router {
     if (req.body?.isPrivate !== undefined) {
       updates.push('is_private = ?');
       params.push(req.body.isPrivate ? 1 : 0);
+    }
+
+    if (req.body?.isStage !== undefined) {
+      updates.push('is_stage = ?');
+      params.push(req.body.isStage ? 1 : 0);
     }
 
     if (req.body?.allowedRoleIds !== undefined) {

@@ -146,6 +146,7 @@ export interface ServerChannel {
   isPrivate?: boolean;
   allowedRoleIds?: string[];
   permissionOverrides?: ChannelPermissionOverride[];
+  isStage?: boolean;
   slowmodeSeconds?: number;
   userLimit?: number;
   createdAt: number;
@@ -723,7 +724,7 @@ export const api = {
   },
 
   // Channels
-  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice' | 'forum'; categoryId?: string | null; userLimit?: number }) {
+  createChannel(serverId: string, payload: { name: string; type: 'text' | 'voice' | 'forum'; isStage?: boolean; categoryId?: string | null; userLimit?: number }) {
     return request<{ server: ServerFull; channelId: string }>(`/servers/${encodeURIComponent(serverId)}/channels`, {
       method: 'POST',
       body: JSON.stringify(payload)
@@ -740,6 +741,7 @@ export const api = {
       isPrivate?: boolean;
       allowedRoleIds?: string[];
       permissionOverrides?: ChannelPermissionOverride[];
+      isStage?: boolean;
       slowmodeSeconds?: number;
       userLimit?: number;
     }

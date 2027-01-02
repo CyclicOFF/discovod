@@ -169,6 +169,19 @@ export interface VoiceParticipant {
   screen: boolean;
   serverMuted?: boolean;
   serverDeafened?: boolean;
+  stageSpeaker?: boolean;
+  handRaised?: boolean;
+}
+
+export interface WatchTogetherState {
+  channelId: string;
+  videoId: string;
+  title?: string;
+  playing: boolean;
+  positionSec: number;
+  updatedAt: number;
+  hostUserId: string;
+  hostName: string;
 }
 
 export interface IncomingCall {
@@ -576,6 +589,10 @@ interface AppState {
 
   voiceReactions: Record<string, { emoji: string; ts: number }>;
   setVoiceReaction: (userId: string, emoji: string, ts: number) => void;
+
+  watchTogetherByChannel: Record<string, WatchTogetherState>;
+  setWatchTogetherStates: (states: Record<string, WatchTogetherState>) => void;
+  setWatchTogetherState: (channelId: string, state: WatchTogetherState | null) => void;
 
   desktopPrefs: DesktopPrefs;
   setDesktopPrefs: (partial: Partial<DesktopPrefs>) => void;
@@ -1639,6 +1656,19 @@ export const useAppStore = create<AppState>((set) => ({
       });
     }, 3500);
   },
+
+  watchTogetherByChannel: {},
+  setWatchTogetherStates: (states) => set({ watchTogetherByChannel: states }),
+  setWatchTogetherState: (channelId, next) =>
+    set((state) => {
+      const copy = { ...state.watchTogetherByChannel };
+      if (next) {
+        copy[channelId] = next;
+      } else {
+        delete copy[channelId];
+      }
+      return { watchTogetherByChannel: copy };
+    }),
 
   relationships: {},
   setRelationships: (list) => {

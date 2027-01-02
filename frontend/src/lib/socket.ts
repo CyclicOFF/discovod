@@ -1,5 +1,5 @@
 import { useAppStore } from '../store/useAppStore';
-import type { Message, UserActivity, VoiceParticipant } from '../store/useAppStore';
+import type { Message, UserActivity, VoiceParticipant, WatchTogetherState } from '../store/useAppStore';
 import type {
   DmChannel,
   FavoriteGif,
@@ -34,6 +34,7 @@ export type ServerEvent =
         activities?: Record<string, UserActivity>;
         bookmarkedIds?: string[];
         favoriteGifs?: FavoriteGif[];
+        watchTogether?: Record<string, WatchTogetherState>;
       };
     }
   | { type: 'VOICE_STATES_SYNC'; payload: { voiceStates: Record<string, VoiceParticipant[]> } }
@@ -103,6 +104,13 @@ export type ServerEvent =
         userId: string;
         emoji: string;
         ts: number;
+      };
+    }
+  | {
+      type: 'WATCH_TOGETHER_SYNC';
+      payload: {
+        channelId: string;
+        state: WatchTogetherState | null;
       };
     };
 
@@ -276,6 +284,9 @@ class SocketClient {
         if (event.payload.favoriteGifs) {
           store.setFavoriteGifs(event.payload.favoriteGifs);
         }
+        if (event.payload.watchTogether) {
+          store.setWatchTogetherStates(event.payload.watchTogether);
+        }
         break;
 
       case 'VOICE_STATES_SYNC':
@@ -441,6 +452,10 @@ class SocketClient {
 
       case 'VOICE_REACTION':
         store.setVoiceReaction(event.payload.userId, event.payload.emoji, event.payload.ts);
+        break;
+
+      case 'WATCH_TOGETHER_SYNC':
+        store.setWatchTogetherState(event.payload.channelId, event.payload.state);
         break;
 
       case 'VOICE_MOD_ENFORCE': {
@@ -646,6 +661,31 @@ class SocketClient {
       this.ws.send(JSON.stringify({
         action: 'VOICE_REACTION',
         payload: { channelId, emoji }
+      }));
+    }
+  }
+
+  sendStageAction(
+    channelId: string,
+    type: 'raise_hand' | 'lower_hand' | 'invite_speaker' | 'move_to_audience',
+    targetUserId?: string
+  ) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'STAGE_ACTION',
+        payload: { channelId, type, targetUserId }
+      }));
+    }
+  }
+
+  sendWatchTogether(
+    channelId: string,
+    payload: { type: 'start' | 'play' | 'pause' | 'seek' | 'stop'; videoId?: string; title?: string; positionSec?: number }
+  ) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'WATCH_TOGETHER_UPDATE',
+        payload: { channelId, ...payload }
       }));
     }
   }

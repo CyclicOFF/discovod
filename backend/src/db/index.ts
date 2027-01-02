@@ -278,6 +278,9 @@ if (!chColSet.has('permission_overrides')) {
 if (!chColSet.has('is_forum')) {
   db.exec('ALTER TABLE channels ADD COLUMN is_forum INTEGER NOT NULL DEFAULT 0;');
 }
+if (!chColSet.has('is_stage')) {
+  db.exec('ALTER TABLE channels ADD COLUMN is_stage INTEGER NOT NULL DEFAULT 0;');
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS server_events (
     id TEXT PRIMARY KEY,
@@ -745,6 +748,7 @@ export function getServerFull(serverId: string): ServerFull | null {
       allowed_role_ids: string | null;
       permission_overrides: string | null;
       is_forum?: number | null;
+      is_stage?: number | null;
       slowmode_seconds: number | null;
       user_limit: number | null;
       created_at: number;
@@ -760,6 +764,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     isPrivate: Boolean(ch.is_private),
     allowedRoleIds: safeParseJsonArray<string>(ch.allowed_role_ids),
     permissionOverrides: safeParseJsonArray<any>(ch.permission_overrides),
+    isStage: Boolean(ch.is_stage),
     slowmodeSeconds: Number(ch.slowmode_seconds || 0),
     userLimit: Number(ch.user_limit || 0),
     createdAt: Number(ch.created_at)

@@ -1709,4 +1709,60 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(me.nickname, 'ServerNick');
     assert.equal(me.bio, 'Особое био на сервере');
   });
+
+  test('v1.8.8: stage channels & watch together WS sync', async () => {
+    const chRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/channels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ name: 'трибуна-тест', type: 'voice', isStage: true })
+    });
+    assert.equal(chRes.status, 201);
+    const chBody = await chRes.json();
+    const stageCh = chBody.server.channels.find((c) => c.id === chBody.channelId);
+    assert.ok(stageCh);
+    assert.equal(stageCh.type, 'voice');
+    assert.equal(stageCh.isStage, true);
+
+    const { started, stopped } = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(adminToken)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('Timed out waiting for Watch Together WS events'));
+      }, 5000);
+      let s = null;
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      ws.on('message', (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          ws.send(
+            JSON.stringify({
+              action: 'WATCH_TOGETHER_UPDATE',
+              payload: { channelId: stageCh.id, type: 'start', videoId: 'dQw4w9WgXcQ', positionSec: 0 }
+            })
+          );
+        } else if (ev.type === 'WATCH_TOGETHER_SYNC' && ev.payload.channelId === stageCh.id) {
+          if (ev.payload.state && !s) {
+            s = ev.payload.state;
+            ws.send(
+              JSON.stringify({
+                action: 'WATCH_TOGETHER_UPDATE',
+                payload: { channelId: stageCh.id, type: 'stop' }
+              })
+            );
+          } else if (ev.payload.state === null && s) {
+            clearTimeout(timer);
+            ws.close();
+            resolve({ started: s, stopped: true });
+          }
+        }
+      });
+    });
+
+    assert.equal(started.videoId, 'dQw4w9WgXcQ');
+    assert.equal(started.playing, true);
+    assert.equal(stopped, true);
+  });
 });

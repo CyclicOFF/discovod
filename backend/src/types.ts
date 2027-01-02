@@ -190,6 +190,8 @@ export interface ServerChannel {
   isPrivate?: boolean;
   allowedRoleIds?: string[];
   permissionOverrides?: ChannelPermissionOverride[];
+  isForum?: boolean;
+  isStage?: boolean;
   slowmodeSeconds?: number;
   userLimit?: number;
   createdAt: number;
@@ -495,6 +497,19 @@ export interface VoiceParticipant {
   screen: boolean;
   serverMuted?: boolean;
   serverDeafened?: boolean;
+  stageSpeaker?: boolean;
+  handRaised?: boolean;
+}
+
+export interface WatchTogetherState {
+  channelId: string;
+  videoId: string;
+  title?: string;
+  playing: boolean;
+  positionSec: number;
+  updatedAt: number;
+  hostUserId: string;
+  hostName: string;
 }
 
 export interface WebRtcSignalPayload {
@@ -650,6 +665,24 @@ export type ClientAction =
         channelId: string;
         emoji: string;
       };
+    }
+  | {
+      action: 'STAGE_ACTION';
+      payload: {
+        channelId: string;
+        type: 'raise_hand' | 'lower_hand' | 'invite_speaker' | 'move_to_audience';
+        targetUserId?: string;
+      };
+    }
+  | {
+      action: 'WATCH_TOGETHER_UPDATE';
+      payload: {
+        channelId: string;
+        type: 'start' | 'play' | 'pause' | 'seek' | 'stop';
+        videoId?: string;
+        title?: string;
+        positionSec?: number;
+      };
     };
 
 export type ServerEvent =
@@ -665,6 +698,7 @@ export type ServerEvent =
         activities?: Record<string, UserActivity>;
         bookmarkedIds?: string[];
         favoriteGifs?: FavoriteGif[];
+        watchTogether?: Record<string, WatchTogetherState>;
       };
     }
   | {
@@ -819,5 +853,12 @@ export type ServerEvent =
         userId: string;
         emoji: string;
         ts: number;
+      };
+    }
+  | {
+      type: 'WATCH_TOGETHER_SYNC';
+      payload: {
+        channelId: string;
+        state: WatchTogetherState | null;
       };
     };

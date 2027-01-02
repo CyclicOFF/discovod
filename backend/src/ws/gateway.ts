@@ -39,7 +39,8 @@ import type {
   UserActivity,
   UserRow,
   UserStatus,
-  VoiceParticipant
+  VoiceParticipant,
+  WatchTogetherState
 } from '../types.js';
 import { extractClientIp, parseDeviceLabel, toPublicUser, verifyToken } from '../utils/auth.js';
 import { fetchEmbedsForText } from '../utils/embeds.js';
@@ -83,6 +84,7 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
   const userVoiceChannel = new Map<string, string>();
   const userActivities = new Map<string, UserActivity>();
   const soundboardCooldown = new Map<string, number>();
+  const watchTogetherByChannel = new Map<string, WatchTogetherState>();
   const activeDmCalls = new Map<
     string,
     { messageId: string; callerId: string; callerName: string; startedAt: number; everAnswered: boolean }
@@ -123,6 +125,12 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       chMap.delete(userId);
       if (chMap.size === 0) {
         voiceByChannel.delete(prevChannel);
+        if (watchTogetherByChannel.delete(prevChannel)) {
+          broadcast({
+            type: 'WATCH_TOGETHER_SYNC',
+            payload: { channelId: prevChannel, state: null }
+          });
+        }
         if (activeDmCalls.has(prevChannel)) {
           finalizeDmCall(prevChannel);
         }
@@ -372,7 +380,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         voiceStates: serializeVoiceStates(),
         activities: Object.fromEntries(userActivities.entries()),
         bookmarkedIds,
-        favoriteGifs
+        favoriteGifs,
+        watchTogether: Object.fromEntries(watchTogetherByChannel.entries())
       }
     };
     ws.send(JSON.stringify(initEvent));
@@ -896,8 +905,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
       case 'VOICE_JOIN': {
         const channelId = action.payload?.channelId;
         if (!channelId || typeof channelId !== 'string') return;
-        const chRow = db.prepare('SELECT server_id, user_limit FROM channels WHERE id = ?').get(channelId) as
-          | { server_id: string; user_limit: number | null }
+        const chRow = db.prepare('SELECT server_id, user_limit, is_stage FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string; user_limit: number | null; is_stage: number | null }
           | undefined;
         if (chRow && isMemberTimedOut(chRow.server_id, client.userId)) {
           return;
@@ -905,6 +914,14 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         if (chRow && !hasChannelPermission(chRow.server_id, channelId, client.userId, 'CONNECT_VOICE')) {
           return;
         }
+        const isStage = Boolean(chRow?.is_stage);
+        const canSpeakOnStage =
+          !isStage ||
+          client.isAdmin ||
+          (chRow
+            ? hasPermission(chRow.server_id, client.userId, 'MANAGE_CHANNELS') ||
+              hasPermission(chRow.server_id, client.userId, 'ADMINISTRATOR')
+            : true);
         if (chRow && chRow.user_limit && chRow.user_limit > 0) {
           const existingMap = voiceByChannel.get(channelId);
           const alreadyIn = Boolean(existingMap?.has(client.userId));
@@ -924,10 +941,11 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         chMap.set(client.userId, {
           userId: client.userId,
           channelId,
-          muted: false,
+          muted: isStage && !canSpeakOnStage ? true : false,
           deafened: false,
           camera: false,
-          screen: false
+          screen: false,
+          ...(isStage ? { stageSpeaker: canSpeakOnStage, handRaised: false } : {})
         });
         userVoiceChannel.set(client.userId, channelId);
         const existingCall = activeDmCalls.get(channelId);
@@ -951,7 +969,8 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         const participant = voiceByChannel.get(chId)?.get(client.userId);
         if (!participant) return;
         if (typeof action.payload?.muted === 'boolean') {
-          participant.muted = participant.serverMuted ? true : action.payload.muted;
+          participant.muted =
+            participant.serverMuted || participant.stageSpeaker === false ? true : action.payload.muted;
         }
         if (typeof action.payload?.deafened === 'boolean') {
           participant.deafened = participant.serverDeafened ? true : action.payload.deafened;
@@ -1083,6 +1102,119 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
           },
           new Set(chMap.keys())
         );
+        break;
+      }
+
+      case 'STAGE_ACTION': {
+        const { channelId, type, targetUserId } = action.payload ?? {};
+        if (!channelId || !type) return;
+        const chRow = db.prepare('SELECT server_id, is_stage FROM channels WHERE id = ?').get(channelId) as
+          | { server_id: string; is_stage: number | null }
+          | undefined;
+        if (!chRow || !chRow.is_stage) return;
+        const chMap = voiceByChannel.get(channelId);
+        if (!chMap) return;
+
+        if (type === 'raise_hand' || type === 'lower_hand') {
+          const self = chMap.get(client.userId);
+          if (!self || self.stageSpeaker) return;
+          self.handRaised = type === 'raise_hand';
+          broadcastVoiceStates();
+          return;
+        }
+
+        if (type === 'invite_speaker' || type === 'move_to_audience') {
+          const canManage =
+            client.isAdmin ||
+            hasPermission(chRow.server_id, client.userId, 'MANAGE_CHANNELS') ||
+            hasPermission(chRow.server_id, client.userId, 'ADMINISTRATOR') ||
+            hasPermission(chRow.server_id, client.userId, 'KICK_MEMBERS');
+          if (!canManage || !targetUserId) return;
+          const target = chMap.get(targetUserId);
+          if (!target) return;
+          if (type === 'invite_speaker') {
+            target.stageSpeaker = true;
+            target.handRaised = false;
+            target.muted = false;
+            broadcastToUsers(
+              {
+                type: 'VOICE_MOD_ENFORCE',
+                payload: { action: 'unmute', byName: client.displayName }
+              },
+              new Set([targetUserId])
+            );
+          } else {
+            target.stageSpeaker = false;
+            target.handRaised = false;
+            target.muted = true;
+            broadcastToUsers(
+              {
+                type: 'VOICE_MOD_ENFORCE',
+                payload: { action: 'mute', byName: client.displayName }
+              },
+              new Set([targetUserId])
+            );
+          }
+          broadcastVoiceStates();
+        }
+        break;
+      }
+
+      case 'WATCH_TOGETHER_UPDATE': {
+        const { channelId, type, videoId, title, positionSec } = action.payload ?? {};
+        if (!channelId || typeof channelId !== 'string' || !type) return;
+
+        if (type === 'stop') {
+          watchTogetherByChannel.delete(channelId);
+          broadcast({
+            type: 'WATCH_TOGETHER_SYNC',
+            payload: { channelId, state: null }
+          });
+          return;
+        }
+
+        if (type === 'start') {
+          if (typeof videoId !== 'string' || !/^[a-zA-Z0-9_-]{11}$/.test(videoId.trim())) return;
+          const nextState: WatchTogetherState = {
+            channelId,
+            videoId: videoId.trim(),
+            title: typeof title === 'string' ? title.trim().slice(0, 120) : undefined,
+            playing: true,
+            positionSec:
+              typeof positionSec === 'number' && Number.isFinite(positionSec) && positionSec >= 0
+                ? positionSec
+                : 0,
+            updatedAt: Date.now(),
+            hostUserId: client.userId,
+            hostName: client.displayName
+          };
+          watchTogetherByChannel.set(channelId, nextState);
+          broadcast({
+            type: 'WATCH_TOGETHER_SYNC',
+            payload: { channelId, state: nextState }
+          });
+          return;
+        }
+
+        const existing = watchTogetherByChannel.get(channelId);
+        if (!existing) return;
+        const now = Date.now();
+        const elapsed = existing.playing ? Math.max(0, (now - existing.updatedAt) / 1000) : 0;
+        const currentPos =
+          typeof positionSec === 'number' && Number.isFinite(positionSec) && positionSec >= 0
+            ? positionSec
+            : existing.positionSec + elapsed;
+        const updated: WatchTogetherState = {
+          ...existing,
+          playing: type === 'play' ? true : type === 'pause' ? false : existing.playing,
+          positionSec: currentPos,
+          updatedAt: now
+        };
+        watchTogetherByChannel.set(channelId, updated);
+        broadcast({
+          type: 'WATCH_TOGETHER_SYNC',
+          payload: { channelId, state: updated }
+        });
         break;
       }
 

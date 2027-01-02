@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowDownToLine,
   Eye,
   EyeOff,
+  Hand,
   Headphones,
   Loader2,
   Maximize2,
@@ -12,10 +14,16 @@ import {
   MonitorOff,
   MonitorUp,
   Paperclip,
+  Pause,
   PhoneOff,
+  Pin,
+  Play,
   Radio,
+  RotateCcw,
   Send,
   Smile,
+  Tv,
+  UserPlus,
   Video,
   VideoOff,
   Volume2,
@@ -28,9 +36,35 @@ import { socketClient } from '../../lib/socket';
 import { cn, shouldStartMessageGroup } from '../../lib/utils';
 import { voiceManager } from '../../lib/webrtc';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import type { Message } from '../../store/useAppStore';
 import { MessageItem } from '../chat/MessageItem';
 import { ScreenShareModal } from '../modals/ScreenShareModal';
 import { SoundboardPopover } from './SoundboardPopover';
+
+function extractYoutubeId(raw: string): string | null {
+  const s = raw.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s;
+  try {
+    const url = new URL(s.startsWith('http') ? s : `https://${s}`);
+    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = url.pathname.slice(1).split('/')[0];
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host.endsWith('youtube.com')) {
+      const v = url.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = url.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live' || p === 'v');
+      if (markerIdx >= 0 && parts[markerIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[markerIdx + 1])) {
+        return parts[markerIdx + 1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export function StreamVideo({
   stream,
@@ -73,10 +107,12 @@ export function StreamVideo({
 }
 
 interface VoiceParticipantTileProps {
-  participant: { userId: string; muted: boolean; deafened: boolean; camera?: boolean; screen?: boolean };
+  participant: { userId: string; muted: boolean; deafened: boolean; camera?: boolean; screen?: boolean; stageSpeaker?: boolean; handRaised?: boolean };
   compact?: boolean;
   isConnectedHere: boolean;
   isFocused: boolean;
+  canDemoteSpeaker?: boolean;
+  onDemoteSpeaker?: () => void;
   onToggleFocus: () => void;
   onWatchStream: () => void;
   onStopWatchStream: () => void;
@@ -86,6 +122,8 @@ function VoiceParticipantTile({
   participant: p,
   compact = false,
   isConnectedHere,
+  canDemoteSpeaker = false,
+  onDemoteSpeaker,
   onToggleFocus,
   onWatchStream,
   onStopWatchStream
@@ -213,6 +251,20 @@ function VoiceParticipantTile({
       )}
 
       <div className={cn('absolute bottom-2 right-2 z-20 flex items-center gap-1.5 transition-opacity', volMenuOpen || isLocallyMuted ? 'opacity-100' : 'opacity-100 md:opacity-0 md:group-hover:opacity-100')}>
+        {canDemoteSpeaker && !isSelf && onDemoteSpeaker && (
+          <button
+            type="button"
+            title="Перевести в слушатели"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDemoteSpeaker();
+            }}
+            className="flex items-center gap-1 px-2 py-1 rounded-md bg-black/75 hover:bg-amber-600/90 text-white text-[11px] font-medium cursor-pointer transition-colors"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+            {!compact && <span>В слушатели</span>}
+          </button>
+        )}
         {!isSelf && (
           <button
             type="button"
@@ -364,6 +416,7 @@ function VoiceParticipantTile({
 export function VoiceRoomView({ channelId, channelName }: { channelId: string; channelName: string }) {
   const {
     voiceStates,
+    watchTogetherByChannel,
     activeVoiceChannelId,
     voiceChatChannelId,
     setVoiceChatChannelId,
@@ -389,12 +442,19 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
   const [focusedUserId, setFocusedUserId] = useState<string | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [reactionOpen, setReactionOpen] = useState(false);
+  const [watchMenuOpen, setWatchMenuOpen] = useState(false);
+  const [watchUrlInput, setWatchUrlInput] = useState('');
+  const [watchError, setWatchError] = useState<string | null>(null);
 
   // Side text chat state
   const [chatInput, setChatInput] = useState('');
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
+  const [showPinnedChat, setShowPinnedChat] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastTypingRef = useRef(0);
 
@@ -403,10 +463,42 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
   const isConnectedHere = activeVoiceChannelId === channelId;
   const focusedParticipant = focusedUserId ? participants.find((p) => p.userId === focusedUserId) : undefined;
   const streamers = participants.filter((p) => p.screen);
+  const watchTogether = watchTogetherByChannel[channelId] || null;
 
   const activeServer = servers.find((s) => s.id === activeServerId);
+  const activeChannel = activeServer?.channels.find((c) => c.id === channelId);
+  const isStageChannel = Boolean(activeChannel?.isStage);
+  const canManageStage =
+    Boolean(currentUser?.isAdmin) ||
+    hasServerPermission(activeServer, currentUser?.id, 'MANAGE_CHANNELS') ||
+    hasServerPermission(activeServer, currentUser?.id, 'ADMINISTRATOR');
+  const myParticipant = participants.find((p) => p.userId === currentUser?.id);
+  const isStageAudience = isStageChannel && isConnectedHere && myParticipant?.stageSpeaker === false;
+  const stageSpeakers = isStageChannel
+    ? participants.filter((p) => p.stageSpeaker !== false)
+    : participants;
+  const stageAudience = isStageChannel
+    ? participants.filter((p) => p.stageSpeaker === false)
+    : [];
+
   const canModerate = hasServerPermission(activeServer, currentUser?.id, 'MANAGE_MESSAGES');
   const messages = messagesByChannel[channelId] || [];
+  const pinnedMessages = useMemo(() => messages.filter((m) => m.pinned), [messages]);
+
+  const watchStartSec = useMemo(() => {
+    if (!watchTogether) return 0;
+    const elapsed = watchTogether.playing ? Math.max(0, (Date.now() - watchTogether.updatedAt) / 1000) : 0;
+    return Math.max(0, Math.floor(watchTogether.positionSec + elapsed));
+  }, [watchTogether?.videoId, watchTogether?.playing, watchTogether?.positionSec, watchTogether?.updatedAt]);
+
+  useEffect(() => {
+    if (isStageAudience && !isMuted) {
+      toggleMute();
+    }
+    if (isStageChannel && isConnectedHere) {
+      setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+    }
+  }, [isStageAudience, isStageChannel, isConnectedHere]);
 
   const messagesById = useMemo(() => {
     const map = new Map<string, (typeof messages)[number]>();
@@ -440,9 +532,34 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
     e.preventDefault();
     const text = chatInput.trim();
     if (!text) return;
-    addMessage(channelId, text);
-    socketClient.sendMessage(channelId, text);
+    const replyId = replyToMessage?.id ?? null;
+    addMessage(channelId, text, replyId);
+    socketClient.sendMessage(channelId, text, replyId);
     setChatInput('');
+    setReplyToMessage(null);
+  };
+
+  const handleStartWatchTogether = (e: React.FormEvent) => {
+    e.preventDefault();
+    const videoId = extractYoutubeId(watchUrlInput);
+    if (!videoId) {
+      setWatchError('Вставьте корректную ссылку на YouTube');
+      return;
+    }
+    setWatchError(null);
+    socketClient.sendWatchTogether(channelId, { type: 'start', videoId, positionSec: 0 });
+    setWatchUrlInput('');
+    setWatchMenuOpen(false);
+  };
+
+  const handleJumpToMessage = (messageId: string) => {
+    setShowPinnedChat(false);
+    const el = chatScrollRef.current?.querySelector(`[data-message-id="${messageId}"]`) as HTMLElement | null;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedMessageId(messageId);
+      setTimeout(() => setHighlightedMessageId((prev) => (prev === messageId ? null : prev)), 1800);
+    }
   };
 
   const handleChatFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -468,6 +585,8 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
       compact={compact}
       isConnectedHere={isConnectedHere}
       isFocused={focusedUserId === p.userId}
+      canDemoteSpeaker={isStageChannel && canManageStage && p.stageSpeaker !== false}
+      onDemoteSpeaker={() => socketClient.sendStageAction(channelId, 'move_to_audience', p.userId)}
       onToggleFocus={() => setFocusedUserId((prev) => (prev === p.userId ? null : p.userId))}
       onWatchStream={() => {
         voiceManager.watchStream(p.userId);
@@ -496,8 +615,17 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+            {isStageChannel ? (
+              <Radio className="w-5 h-5 text-green-400 flex-shrink-0" />
+            ) : (
+              <Volume2 className="w-5 h-5 text-discord-gray-400 flex-shrink-0" />
+            )}
             <span className="truncate">{channelName}</span>
+            {isStageChannel && (
+              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-green-500/20 text-green-300 flex-shrink-0">
+                Трибуна
+              </span>
+            )}
             <span className="text-xs font-normal text-discord-gray-400 ml-1 flex-shrink-0">
               {participants.length} участн.
             </span>
@@ -595,22 +723,88 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
         )}
 
         {/* Main area */}
-        <div className="flex-1 overflow-y-auto p-4 flex flex-col items-center justify-center min-h-0">
+        <div className="flex-1 overflow-y-auto p-4 flex flex-col items-center justify-center min-h-0 gap-4">
+          {/* Watch Together YouTube Player */}
+          {watchTogether && (
+            <div className="w-full max-w-4xl bg-[#18191e] border border-white/[0.08] rounded-xl overflow-hidden shadow-2xl flex-shrink-0">
+              <div className="px-3 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 bg-[#14151a]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Tv className="w-4 h-4 text-red-400 flex-shrink-0" />
+                  <span className="text-xs font-semibold text-white truncate">
+                    Смотрим вместе • запустил {watchTogether.hostName}
+                  </span>
+                  <span className={cn('text-[10px] px-1.5 py-0.5 rounded font-semibold uppercase flex-shrink-0', watchTogether.playing ? 'bg-green-500/20 text-green-300' : 'bg-amber-500/20 text-amber-300')}>
+                    {watchTogether.playing ? 'Эфир' : 'Пауза'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      socketClient.sendWatchTogether(channelId, {
+                        type: watchTogether.playing ? 'pause' : 'play',
+                        positionSec: watchStartSec
+                      })
+                    }
+                    className="flex items-center gap-1 px-2 py-1 rounded bg-[#2b2d31] hover:bg-[#3f4147] text-[11px] text-white cursor-pointer"
+                  >
+                    {watchTogether.playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span className="hidden sm:inline">{watchTogether.playing ? 'Пауза' : 'Продолжить'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="С начала"
+                    onClick={() => socketClient.sendWatchTogether(channelId, { type: 'seek', positionSec: 0 })}
+                    className="p-1 rounded bg-[#2b2d31] hover:bg-[#3f4147] text-gray-200 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Закрыть для всех"
+                    onClick={() => socketClient.sendWatchTogether(channelId, { type: 'stop' })}
+                    className="p-1 rounded bg-red-500/20 hover:bg-red-500/35 text-red-300 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="w-full aspect-video bg-black">
+                <iframe
+                  key={`${watchTogether.videoId}-${watchTogether.playing ? 'p' : 's'}-${watchTogether.updatedAt}`}
+                  src={`https://www.youtube.com/embed/${watchTogether.videoId}?autoplay=${watchTogether.playing ? 1 : 0}&start=${watchStartSec}&rel=0`}
+                  title="Watch Together YouTube"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                  allowFullScreen
+                  className="w-full h-full border-0"
+                />
+              </div>
+            </div>
+          )}
+
           {participants.length === 0 ? (
             <div className="text-center">
               <div className="w-16 h-16 rounded-full bg-[#1e1f22] flex items-center justify-center mx-auto mb-4">
-                <Volume2 className="w-8 h-8 text-discord-gray-400" />
+                {isStageChannel ? (
+                  <Radio className="w-8 h-8 text-green-400" />
+                ) : (
+                  <Volume2 className="w-8 h-8 text-discord-gray-400" />
+                )}
               </div>
-              <h3 className="text-xl font-bold text-white mb-2">В канале пока никого нет</h3>
+              <h3 className="text-xl font-bold text-white mb-2">
+                {isStageChannel ? 'Трибуна готова к эфиру' : 'В канале пока никого нет'}
+              </h3>
               <p className="text-sm text-discord-gray-400 mb-5">
-                Нажмите кнопку ниже, чтобы войти в голосовую комнату.
+                {isStageChannel
+                  ? 'Организаторы выходят на сцену, а слушатели могут поднимать руку для выступления.'
+                  : 'Нажмите кнопку ниже, чтобы войти в голосовую комнату.'}
               </p>
               <button
                 type="button"
                 onClick={() => voiceManager.joinChannel(channelId)}
                 className="px-5 py-2.5 rounded-md bg-green-600 hover:bg-green-700 text-white font-medium cursor-pointer"
               >
-                Подключиться к голосу
+                {isStageChannel ? 'Войти на трибуну' : 'Подключиться к голосу'}
               </button>
             </div>
           ) : focusedParticipant ? (
@@ -627,6 +821,75 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
                     .map((p) => renderTile(p, true))}
                 </div>
               )}
+            </div>
+          ) : isStageChannel ? (
+            <div className="w-full max-w-5xl flex flex-col gap-6">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-discord-gray-400 mb-2.5 flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 text-green-400" />
+                  Сцена (Спикеры) — {stageSpeakers.length}
+                </div>
+                {stageSpeakers.length === 0 ? (
+                  <div className="px-4 py-6 rounded-xl bg-[#18191c] border border-white/[0.06] text-sm text-discord-gray-400 text-center">
+                    На сцене пока никого нет. Модератор может пригласить слушателя выступить.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    {stageSpeakers.map((p) => renderTile(p, false))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-discord-gray-400 mb-2.5">
+                  Слушатели — {stageAudience.length}
+                </div>
+                {stageAudience.length === 0 ? (
+                  <div className="text-xs text-discord-gray-400">Слушателей пока нет.</div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {stageAudience.map((p) => {
+                      const u = users.find((x) => x.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
+                      const av = resolveAssetUrl(u?.avatarUrl);
+                      const nm = u?.displayName || 'Участник';
+                      return (
+                        <div
+                          key={p.userId}
+                          className={cn(
+                            'rounded-xl bg-[#1a1b20] border p-2.5 flex items-center gap-2.5 min-w-0',
+                            p.handRaised ? 'border-amber-400/60 bg-amber-500/10' : 'border-white/[0.06]'
+                          )}
+                        >
+                          <div className="relative w-9 h-9 rounded-full bg-discord-blue flex items-center justify-center text-white font-bold text-sm overflow-hidden flex-shrink-0">
+                            {av ? <img src={av} alt={nm} className="w-full h-full object-cover" /> : nm.charAt(0).toUpperCase()}
+                            {p.handRaised && (
+                              <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shadow">
+                                <Hand className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-gray-100 truncate">{nm}</div>
+                            {p.handRaised && (
+                              <div className="text-[10px] text-amber-300 font-medium">Поднял(а) руку</div>
+                            )}
+                          </div>
+                          {canManageStage && (
+                            <button
+                              type="button"
+                              title="Пригласить на сцену"
+                              onClick={() => socketClient.sendStageAction(channelId, 'invite_speaker', p.userId)}
+                              className="p-1.5 rounded-lg bg-green-600/25 hover:bg-green-600 text-green-200 hover:text-white transition-colors cursor-pointer flex-shrink-0"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div className="w-full max-w-5xl grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
@@ -679,6 +942,58 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
             <div className="relative">
               <button
                 type="button"
+                onClick={() => {
+                  setWatchMenuOpen((v) => !v);
+                  setWatchError(null);
+                }}
+                title="Смотреть вместе (YouTube)"
+                className={cn(
+                  'w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer',
+                  watchTogether || watchMenuOpen ? 'bg-red-600 text-white' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
+                )}
+              >
+                <Tv className="w-5 h-5" />
+              </button>
+              {watchMenuOpen && (
+                <form
+                  onSubmit={handleStartWatchTogether}
+                  className="absolute bottom-14 left-1/2 -translate-x-1/2 z-50 w-72 bg-[#18191e] border border-white/[0.1] rounded-xl shadow-2xl p-3 flex flex-col gap-2 animate-popout-in"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Tv className="w-3.5 h-3.5 text-red-400" />
+                      Смотреть вместе (YouTube)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWatchMenuOpen(false)}
+                      className="text-discord-gray-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={watchUrlInput}
+                    onChange={(e) => setWatchUrlInput(e.target.value)}
+                    placeholder="https://youtube.com/watch?v=..."
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#111216] border border-white/[0.08] text-xs text-white placeholder-[#6d6f78] outline-none focus:border-discord-blue"
+                  />
+                  {watchError && <div className="text-[11px] text-red-400">{watchError}</div>}
+                  <button
+                    type="submit"
+                    className="w-full py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Запустить для всех
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
                 onClick={() => setReactionOpen((v) => !v)}
                 title="Реакция в голосе"
                 className={cn(
@@ -707,20 +1022,41 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                toggleMute();
-                setTimeout(() => voiceManager.syncMuteDeafen(), 0);
-              }}
-              title={isMuted ? 'Включить микрофон' : 'Выключить микрофон'}
-              className={cn(
-                'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
-                isMuted ? 'bg-white text-black' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
-              )}
-            >
-              {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-            </button>
+            {isStageAudience ? (
+              <button
+                type="button"
+                onClick={() =>
+                  socketClient.sendStageAction(
+                    channelId,
+                    myParticipant?.handRaised ? 'lower_hand' : 'raise_hand'
+                  )
+                }
+                title={myParticipant?.handRaised ? 'Опустить руку' : 'Поднять руку'}
+                className={cn(
+                  'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
+                  myParticipant?.handRaised
+                    ? 'bg-amber-500 text-white shadow-lg'
+                    : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
+                )}
+              >
+                <Hand className="w-5 h-5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  toggleMute();
+                  setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+                }}
+                title={isMuted ? 'Включить микрофон' : 'Выключить микрофон'}
+                className={cn(
+                  'w-12 h-12 rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer',
+                  isMuted ? 'bg-white text-black' : 'bg-[#2b2d31] hover:bg-[#3f4147] text-white'
+                )}
+              >
+                {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              </button>
+            )}
 
             <button
               type="button"
@@ -752,51 +1088,101 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
       {/* Side Text Chat Panel */}
       {isChatOpen && (
         <div className="w-full md:w-[340px] border-l border-white/[0.06] bg-discord-gray-600 flex flex-col flex-shrink-0 md:static absolute inset-0 md:inset-y-0 md:left-auto md:right-0 z-40 shadow-2xl md:shadow-none pb-safe">
-          <div className="h-12 border-b border-white/[0.06] px-4 flex items-center justify-between flex-shrink-0">
+          <div className="h-12 border-b border-white/[0.06] px-4 flex items-center justify-between flex-shrink-0 relative">
             <div className="flex items-center gap-2 min-w-0">
               <MessageSquare className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
               <span className="font-bold text-sm text-white truncate">{channelName}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setVoiceChatChannelId(null)}
-              title="Закрыть чат"
-              className="p-1 rounded text-discord-gray-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowPinnedChat((v) => !v)}
+                title="Закреплённые сообщения"
+                className={cn(
+                  'relative p-1 rounded transition-colors cursor-pointer',
+                  showPinnedChat ? 'bg-white/10 text-white' : 'text-discord-gray-400 hover:text-white hover:bg-white/[0.06]'
+                )}
+              >
+                <Pin className="w-4 h-4" />
+                {pinnedMessages.length > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-discord-blue text-[9px] font-bold text-white flex items-center justify-center">
+                    {pinnedMessages.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVoiceChatChannelId(null)}
+                title="Закрыть чат"
+                className="p-1 rounded text-discord-gray-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {showPinnedChat && (
+              <div className="absolute top-12 right-2 left-2 z-50 max-h-72 overflow-y-auto bg-[#18191e] border border-white/[0.1] rounded-xl shadow-2xl p-2 flex flex-col gap-1.5">
+                <div className="px-2 py-1 text-[11px] font-bold uppercase text-discord-gray-400">
+                  Закреплённые сообщения ({pinnedMessages.length})
+                </div>
+                {pinnedMessages.length === 0 ? (
+                  <div className="px-2 py-3 text-xs text-discord-gray-400 text-center">
+                    Нет закреплённых сообщений
+                  </div>
+                ) : (
+                  pinnedMessages.map((pm) => (
+                    <button
+                      key={pm.id}
+                      type="button"
+                      onClick={() => handleJumpToMessage(pm.id)}
+                      className="text-left px-2.5 py-2 rounded-lg bg-[#23242a] hover:bg-[#2d2f36] cursor-pointer transition-colors"
+                    >
+                      <div className="text-[11px] font-semibold text-white truncate">{pm.author?.name || 'Участник'}</div>
+                      <div className="text-xs text-discord-gray-300 line-clamp-2">{pm.content || 'Вложение'}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex-1 overflow-y-auto py-3">
+          <div ref={chatScrollRef} className="flex-1 overflow-y-auto py-3">
             {messages.length === 0 ? (
               <div className="px-4 py-10 text-center text-sm text-discord-gray-400">
                 Чат голосового канала пока пуст. Напишите первое сообщение!
               </div>
             ) : (
               messages.map((msg, idx) => (
-                <MessageItem
+                <div
                   key={msg.id}
-                  message={msg}
-                  repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
-                  isEditing={editingMessageId === msg.id}
-                  isGroupStart={shouldStartMessageGroup(msg, idx > 0 ? messages[idx - 1] : undefined)}
-                  canModerate={canModerate}
-                  onStartEdit={(id) => setEditingMessageId(id)}
-                  onCancelEdit={() => setEditingMessageId(null)}
-                  onSaveEdit={(id, content) => {
-                    socketClient.editMessage(channelId, id, content);
-                    setEditingMessageId(null);
-                  }}
-                  onReply={() => {}}
-                  onTogglePin={(m) => socketClient.pinMessage(channelId, m.id, !m.pinned)}
-                  onToggleReaction={(id, emoji) => socketClient.toggleReaction(channelId, id, emoji)}
-                  onVotePoll={(id, optionId) => socketClient.votePoll(channelId, id, optionId)}
-                  onDelete={(id) => {
-                    deleteMessage(channelId, id);
-                    socketClient.deleteMessage(channelId, id);
-                  }}
-                  onJumpToMessage={() => {}}
-                />
+                  data-message-id={msg.id}
+                  className={cn(
+                    'transition-colors duration-500',
+                    highlightedMessageId === msg.id && 'bg-discord-blue/25'
+                  )}
+                >
+                  <MessageItem
+                    message={msg}
+                    repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
+                    isEditing={editingMessageId === msg.id}
+                    isGroupStart={shouldStartMessageGroup(msg, idx > 0 ? messages[idx - 1] : undefined)}
+                    canModerate={canModerate}
+                    onStartEdit={(id) => setEditingMessageId(id)}
+                    onCancelEdit={() => setEditingMessageId(null)}
+                    onSaveEdit={(id, content) => {
+                      socketClient.editMessage(channelId, id, content);
+                      setEditingMessageId(null);
+                    }}
+                    onReply={(m) => setReplyToMessage(m)}
+                    onTogglePin={(m) => socketClient.pinMessage(channelId, m.id, !m.pinned)}
+                    onToggleReaction={(id, emoji) => socketClient.toggleReaction(channelId, id, emoji)}
+                    onVotePoll={(id, optionId) => socketClient.votePoll(channelId, id, optionId)}
+                    onDelete={(id) => {
+                      deleteMessage(channelId, id);
+                      socketClient.deleteMessage(channelId, id);
+                    }}
+                    onJumpToMessage={handleJumpToMessage}
+                  />
+                </div>
               ))
             )}
             <div ref={chatEndRef} />
@@ -806,7 +1192,22 @@ export function VoiceRoomView({ channelId, channelName }: { channelId: string; c
             <div className="px-4 pb-1 text-[11px] text-discord-gray-400 truncate">{typingText}</div>
           )}
 
-          <form onSubmit={handleSendChat} className="p-3 border-t border-white/[0.06]">
+          {replyToMessage && (
+            <div className="mx-3 mt-1 px-2.5 py-1.5 rounded-t-lg bg-[#232428] border border-b-0 border-white/[0.06] flex items-center justify-between gap-2 text-xs">
+              <span className="text-discord-gray-300 truncate">
+                Ответ пользователю <strong className="text-white">{replyToMessage.author?.name || 'Участник'}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setReplyToMessage(null)}
+                className="text-discord-gray-400 hover:text-white cursor-pointer flex-shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleSendChat} className={cn('p-3 border-t border-white/[0.06]', replyToMessage && 'pt-0 border-t-0')}>
             <input ref={fileInputRef} type="file" onChange={handleChatFile} className="hidden" />
             <div className="flex items-center gap-2 bg-[#383a40] rounded-lg px-2.5 py-2">
               <button
