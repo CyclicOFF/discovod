@@ -58,6 +58,7 @@ export interface UserRow {
   status: UserStatus;
   custom_status: string;
   is_admin: number;
+  is_bot?: number;
   created_at: number;
   totp_secret?: string | null;
   totp_enabled?: number;
@@ -93,6 +94,7 @@ export interface UserPublic {
   status: UserStatus;
   customStatus: string;
   isAdmin: boolean;
+  isBot?: boolean;
   createdAt: number;
   totpEnabled?: boolean;
   backupCodesRemaining?: number;
@@ -212,6 +214,7 @@ export interface ServerMember {
   joinedAt: number;
   roleIds: string[];
   timeoutUntil?: number | null;
+  onboardingCompleted?: boolean;
   nickname?: string | null;
   avatarUrl?: string | null;
   bannerUrl?: string | null;
@@ -296,6 +299,33 @@ export interface ServerAutoModConfig {
   action: 'block' | 'timeout';
 }
 
+export interface BotSlashCommand {
+  name: string;
+  description: string;
+  replyTemplate: string;
+}
+
+export interface ServerBotPublic {
+  id: string;
+  serverId: string;
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  commands: BotSlashCommand[];
+  createdAt: number;
+}
+
+export interface ServerBotWithToken extends ServerBotPublic {
+  token: string;
+}
+
+export interface ServerOnboardingConfig {
+  enabled: boolean;
+  welcomeMessage: string;
+  rules: string[];
+  selectableRoleIds: string[];
+}
+
 export interface ServerFull {
   id: string;
   name: string;
@@ -303,6 +333,8 @@ export interface ServerFull {
   bannerUrl?: string | null;
   ownerId: string;
   autoMod?: ServerAutoModConfig;
+  onboarding?: ServerOnboardingConfig;
+  bots?: ServerBotPublic[];
   events?: ServerScheduledEvent[];
   createdAt: number;
   categories: ServerCategory[];
@@ -683,6 +715,15 @@ export type ClientAction =
         videoId?: string;
         title?: string;
         positionSec?: number;
+      };
+    }
+  | {
+      action: 'BOT_COMMAND';
+      payload: {
+        channelId: string;
+        botId: string;
+        commandName: string;
+        args?: string;
       };
     };
 

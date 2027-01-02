@@ -13,9 +13,13 @@ import {
   getForumPosts,
   getServerAuditLogs,
   getServerBans,
+  getServerBots,
   getServerFull,
+  getServerOnboardingConfig,
   getServersForUser,
   getServerWebhooks,
+  parseBotCommands,
+  parseOnboardingConfig,
   purgeChannelMessages,
   saveMessage,
   searchMessages
@@ -354,10 +358,11 @@ export function createServersRouter(gateway: GatewayController): Router {
 
     const alreadyMember = isServerMember(invite.server_id, user.id);
     if (!alreadyMember) {
+      const ob = getServerOnboardingConfig(invite.server_id);
       db.exec('BEGIN;');
       try {
-        db.prepare('INSERT INTO server_members (server_id, user_id, joined_at) VALUES (?, ?, ?)')
-          .run(invite.server_id, user.id, Date.now());
+        db.prepare('INSERT INTO server_members (server_id, user_id, joined_at, onboarding_completed) VALUES (?, ?, ?, ?)')
+          .run(invite.server_id, user.id, Date.now(), ob.enabled ? 0 : 1);
         db.prepare('UPDATE server_invites SET uses = uses + 1 WHERE code = ?').run(invite.code);
         db.exec('COMMIT;');
       } catch (err) {
@@ -2633,6 +2638,197 @@ export function createServersRouter(gateway: GatewayController): Router {
     const server = getServerFull(serverId);
     gateway.broadcastServerUpdate(serverId);
     res.json({ server });
+  });
+
+  // Server Onboarding (Rules & self-assign roles)
+  router.put('/:serverId/onboarding', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для настройки онбординга' });
+      return;
+    }
+    const validRoleIds = new Set(
+      (db.prepare('SELECT id FROM roles WHERE server_id = ?').all(serverId) as Array<{ id: string }>).map((r) => r.id)
+    );
+    const parsed = parseOnboardingConfig(JSON.stringify(req.body ?? {}));
+    parsed.selectableRoleIds = parsed.selectableRoleIds.filter((id) => validRoleIds.has(id));
+    db.prepare('UPDATE servers SET onboarding_json = ? WHERE id = ?').run(JSON.stringify(parsed), serverId);
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', 'Онбординг', parsed.enabled ? 'Включён' : 'Выключен');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server, onboarding: parsed });
+  });
+
+  router.post('/:serverId/onboarding/complete', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const userId = req.user!.id;
+    if (!isServerMember(serverId, userId)) {
+      res.status(403).json({ error: 'Вы не состоите на этом сервере' });
+      return;
+    }
+    const ob = getServerOnboardingConfig(serverId);
+    const allowed = new Set(ob.selectableRoleIds);
+    const requested: string[] = Array.isArray(req.body?.roleIds)
+      ? req.body.roleIds.filter((id: any) => typeof id === 'string' && allowed.has(id))
+      : [];
+
+    db.exec('BEGIN;');
+    try {
+      db.prepare('UPDATE server_members SET onboarding_completed = 1 WHERE server_id = ? AND user_id = ?').run(
+        serverId,
+        userId
+      );
+      for (const roleId of requested) {
+        db.prepare('INSERT OR IGNORE INTO member_roles (server_id, user_id, role_id) VALUES (?, ?, ?)').run(
+          serverId,
+          userId,
+          roleId
+        );
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      res.status(500).json({ error: 'Не удалось завершить онбординг' });
+      return;
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  // Server Bots (Bot API accounts, tokens & custom slash commands)
+  router.get('/:serverId/bots', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для просмотра ботов' });
+      return;
+    }
+    res.json({ bots: getServerBots(serverId, true) });
+  });
+
+  router.post('/:serverId/bots', (req, res) => {
+    const serverId = String(req.params.serverId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для создания бота' });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 32) : '';
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Имя бота должно содержать не менее 2 символов' });
+      return;
+    }
+    const commands = parseBotCommands(JSON.stringify(Array.isArray(req.body?.commands) ? req.body.commands : []));
+    const botId = crypto.randomUUID();
+    const botUserId = `bot-${crypto.randomUUID()}`;
+    const username = `bot_${botId.slice(0, 8)}`;
+    const token = `dvbot_${crypto.randomBytes(24).toString('hex')}`;
+    const now = Date.now();
+
+    db.exec('BEGIN;');
+    try {
+      db.prepare(
+        `INSERT INTO users (id, username, display_name, email, password_hash, banner_color, bio, pronouns, status, custom_status, is_admin, is_bot, created_at)
+         VALUES (?, ?, ?, NULL, ?, '#5865f2', 'Бот сервера Дисковод', '', 'online', '', 0, 1, ?)`
+      ).run(botUserId, username, name, `!bot:${crypto.randomBytes(16).toString('hex')}`, now);
+      db.prepare(
+        'INSERT INTO server_members (server_id, user_id, joined_at, onboarding_completed) VALUES (?, ?, ?, 1)'
+      ).run(serverId, botUserId, now);
+      db.prepare(
+        'INSERT INTO server_bots (id, server_id, bot_user_id, token, commands_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(botId, serverId, botUserId, token, JSON.stringify(commands), req.user!.id, now);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      console.error('[Bots] Create error:', err);
+      res.status(500).json({ error: 'Не удалось создать бота' });
+      return;
+    }
+
+    const botUserRow = db.prepare('SELECT * FROM users WHERE id = ?').get(botUserId) as any;
+    if (botUserRow) {
+      gateway.broadcastUserUpdate(botUserRow);
+    }
+    addAuditLog(serverId, req.user!.id, 'SERVER_UPDATE', `Бот: ${name}`, 'Создан бот сервера');
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.status(201).json({
+      bot: {
+        id: botId,
+        serverId,
+        userId: botUserId,
+        name,
+        avatarUrl: null,
+        token,
+        commands,
+        createdAt: now
+      },
+      server
+    });
+  });
+
+  router.patch('/:serverId/bots/:botId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const botId = String(req.params.botId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для изменения бота' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT id, bot_user_id FROM server_bots WHERE id = ? AND server_id = ?')
+      .get(botId, serverId) as { id: string; bot_user_id: string } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Бот не найден' });
+      return;
+    }
+
+    if (typeof req.body?.name === 'string') {
+      const cleanName = req.body.name.trim().slice(0, 32);
+      if (cleanName.length >= 2) {
+        db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(cleanName, existing.bot_user_id);
+        const uRow = db.prepare('SELECT * FROM users WHERE id = ?').get(existing.bot_user_id) as any;
+        if (uRow) gateway.broadcastUserUpdate(uRow);
+      }
+    }
+    if (Array.isArray(req.body?.commands)) {
+      const commands = parseBotCommands(JSON.stringify(req.body.commands));
+      db.prepare('UPDATE server_bots SET commands_json = ? WHERE id = ?').run(JSON.stringify(commands), botId);
+    }
+
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    const bot = getServerBots(serverId, true).find((b) => b.id === botId) || null;
+    res.json({ bot, server });
+  });
+
+  router.delete('/:serverId/bots/:botId', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const botId = String(req.params.botId);
+    if (!hasPermission(serverId, req.user!.id, 'MANAGE_SERVER')) {
+      res.status(403).json({ error: 'Недостаточно прав для удаления бота' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT id, bot_user_id FROM server_bots WHERE id = ? AND server_id = ?')
+      .get(botId, serverId) as { id: string; bot_user_id: string } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Бот не найден' });
+      return;
+    }
+    db.exec('BEGIN;');
+    try {
+      db.prepare('DELETE FROM server_bots WHERE id = ?').run(botId);
+      db.prepare('DELETE FROM server_members WHERE server_id = ? AND user_id = ?').run(serverId, existing.bot_user_id);
+      db.prepare('DELETE FROM users WHERE id = ? AND is_bot = 1').run(existing.bot_user_id);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      res.status(500).json({ error: 'Не удалось удалить бота' });
+      return;
+    }
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ ok: true, server });
   });
 
   return router;

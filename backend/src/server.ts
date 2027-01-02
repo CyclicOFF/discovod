@@ -6,6 +6,7 @@ import { getAllMessagesGrouped } from './db/index.js';
 import { requireAuth } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createBotsRouter } from './routes/bots.js';
 import { channelsRouter } from './routes/channels.js';
 import { createDmsRouter } from './routes/dms.js';
 import { gifsRouter } from './routes/gifs.js';
@@ -62,6 +63,7 @@ app.use('/api/channels', channelsRouter);
 app.use('/api/voice', voiceRouter);
 app.use('/api/push', pushRouter);
 app.use('/api/webhooks', createWebhooksRouter(gateway));
+app.use('/api/bots', createBotsRouter(gateway));
 
 app.get('/api/messages', requireAuth, (_req, res) => {
   const messages = getAllMessagesGrouped();

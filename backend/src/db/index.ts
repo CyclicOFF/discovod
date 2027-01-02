@@ -4,6 +4,7 @@ import { DB_PATH } from '../config.js';
 import type {
   AuditLogEntry,
   BookmarkedMessage,
+  BotSlashCommand,
   DmChannel,
   FavoriteGif,
   Message,
@@ -18,12 +19,15 @@ import type {
   ForumPost,
   ServerBanPublic,
   ServerAutoModConfig,
+  ServerBotPublic,
+  ServerBotWithToken,
   ServerCategory,
   ServerChannel,
   ServerEmoji,
   ServerScheduledEvent,
   ServerFull,
   ServerMember,
+  ServerOnboardingConfig,
   ServerRole,
   ServerSound,
   ServerSticker,
@@ -118,6 +122,9 @@ if (!userColSet.has('profile_effect')) {
 }
 if (!userColSet.has('connections_json')) {
   db.exec("ALTER TABLE users ADD COLUMN connections_json TEXT NOT NULL DEFAULT '[]';");
+}
+if (!userColSet.has('is_bot')) {
+  db.exec('ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0;');
 }
 
 // Active user sessions table
@@ -327,11 +334,32 @@ if (!srvColSet.has('banner_url')) {
 if (!srvColSet.has('automod_config')) {
   db.exec("ALTER TABLE servers ADD COLUMN automod_config TEXT NOT NULL DEFAULT '{}';");
 }
+if (!srvColSet.has('onboarding_json')) {
+  db.exec("ALTER TABLE servers ADD COLUMN onboarding_json TEXT NOT NULL DEFAULT '{}';");
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS server_bots (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    bot_user_id TEXT NOT NULL,
+    token TEXT UNIQUE NOT NULL,
+    commands_json TEXT NOT NULL DEFAULT '[]',
+    created_by TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+    FOREIGN KEY (bot_user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_server_bots_server ON server_bots(server_id);
+`);
 
 const smColumns = db.prepare('PRAGMA table_info(server_members)').all() as Array<{ name: string }>;
 const smColSet = new Set(smColumns.map((c) => c.name));
 if (!smColSet.has('timeout_until')) {
   db.exec('ALTER TABLE server_members ADD COLUMN timeout_until INTEGER;');
+}
+if (!smColSet.has('onboarding_completed')) {
+  db.exec('ALTER TABLE server_members ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 1;');
 }
 if (!smColSet.has('nickname')) {
   db.exec('ALTER TABLE server_members ADD COLUMN nickname TEXT;');
@@ -706,6 +734,91 @@ export function getServerAutoModConfig(serverId: string): ServerAutoModConfig {
   return parseAutoModConfig(row?.automod_config);
 }
 
+export function parseOnboardingConfig(raw?: string | null): ServerOnboardingConfig {
+  if (!raw) return { enabled: false, welcomeMessage: '', rules: [], selectableRoleIds: [] };
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: Boolean(parsed?.enabled),
+      welcomeMessage: typeof parsed?.welcomeMessage === 'string' ? parsed.welcomeMessage.slice(0, 500) : '',
+      rules: Array.isArray(parsed?.rules)
+        ? parsed.rules
+            .filter((r: any) => typeof r === 'string' && r.trim().length > 0)
+            .map((r: string) => r.trim().slice(0, 200))
+            .slice(0, 12)
+        : [],
+      selectableRoleIds: Array.isArray(parsed?.selectableRoleIds)
+        ? Array.from(new Set(parsed.selectableRoleIds.filter((id: any) => typeof id === 'string' && id.trim())))
+        : []
+    };
+  } catch {
+    return { enabled: false, welcomeMessage: '', rules: [], selectableRoleIds: [] };
+  }
+}
+
+export function getServerOnboardingConfig(serverId: string): ServerOnboardingConfig {
+  const row = db.prepare('SELECT onboarding_json FROM servers WHERE id = ?').get(serverId) as
+    | { onboarding_json?: string | null }
+    | undefined;
+  return parseOnboardingConfig(row?.onboarding_json);
+}
+
+export function parseBotCommands(raw?: string | null): BotSlashCommand[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((c: any) => c && typeof c.name === 'string' && c.name.trim())
+      .map((c: any) => ({
+        name: c.name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24),
+        description: typeof c.description === 'string' ? c.description.trim().slice(0, 120) : '',
+        replyTemplate: typeof c.replyTemplate === 'string' ? c.replyTemplate.trim().slice(0, 500) : ''
+      }))
+      .filter((c) => c.name.length >= 1)
+      .slice(0, 20);
+  } catch {
+    return [];
+  }
+}
+
+export function getServerBots(serverId: string, includeToken: true): ServerBotWithToken[];
+export function getServerBots(serverId: string, includeToken?: false): ServerBotPublic[];
+export function getServerBots(serverId: string, includeToken = false): Array<ServerBotPublic | ServerBotWithToken> {
+  const rows = db
+    .prepare(
+      `SELECT b.id, b.server_id, b.bot_user_id, b.token, b.commands_json, b.created_at,
+              u.display_name, u.avatar_url
+       FROM server_bots b
+       JOIN users u ON u.id = b.bot_user_id
+       WHERE b.server_id = ?
+       ORDER BY b.created_at ASC`
+    )
+    .all(serverId) as Array<{
+    id: string;
+    server_id: string;
+    bot_user_id: string;
+    token: string;
+    commands_json: string;
+    created_at: number;
+    display_name: string;
+    avatar_url: string | null;
+  }>;
+
+  return rows.map((r) => {
+    const base: ServerBotPublic = {
+      id: r.id,
+      serverId: r.server_id,
+      userId: r.bot_user_id,
+      name: r.display_name,
+      avatarUrl: r.avatar_url || null,
+      commands: parseBotCommands(r.commands_json),
+      createdAt: Number(r.created_at)
+    };
+    return includeToken ? { ...base, token: r.token } : base;
+  });
+}
+
 export function getServerFull(serverId: string): ServerFull | null {
   const s = db.prepare('SELECT * FROM servers WHERE id = ?').get(serverId) as
     | {
@@ -714,6 +827,7 @@ export function getServerFull(serverId: string): ServerFull | null {
         icon_url: string | null;
         banner_url?: string | null;
         automod_config?: string | null;
+        onboarding_json?: string | null;
         owner_id: string;
         created_at: number;
       }
@@ -790,10 +904,11 @@ export function getServerFull(serverId: string): ServerFull | null {
     permissions: parsePermissions(r.permissions)
   }));
 
-  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until, nickname, avatar_url, banner_url, bio FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
+  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until, onboarding_completed, nickname, avatar_url, banner_url, bio FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
     user_id: string;
     joined_at: number;
     timeout_until: number | null;
+    onboarding_completed?: number | null;
     nickname: string | null;
     avatar_url: string | null;
     banner_url: string | null;
@@ -817,6 +932,7 @@ export function getServerFull(serverId: string): ServerFull | null {
     joinedAt: Number(m.joined_at),
     roleIds: roleMap.get(m.user_id) || [],
     timeoutUntil: m.timeout_until && Number(m.timeout_until) > Date.now() ? Number(m.timeout_until) : null,
+    onboardingCompleted: m.onboarding_completed !== 0,
     nickname: m.nickname || null,
     avatarUrl: m.avatar_url || null,
     bannerUrl: m.banner_url || null,
@@ -886,6 +1002,8 @@ export function getServerFull(serverId: string): ServerFull | null {
     bannerUrl: s.banner_url || null,
     ownerId: s.owner_id,
     autoMod: parseAutoModConfig(s.automod_config),
+    onboarding: parseOnboardingConfig(s.onboarding_json),
+    bots: getServerBots(s.id, false),
     events: getServerEvents(s.id),
     createdAt: Number(s.created_at),
     categories,

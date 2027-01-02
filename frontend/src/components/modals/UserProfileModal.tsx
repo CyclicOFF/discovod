@@ -283,6 +283,11 @@ export function UserProfileModal() {
           </div>
           <div className="mt-2">
             <ProfileBadges user={user} servers={servers} />
+            {user.isBot && (
+              <span className="bg-[#5865f2] text-white text-[9px] font-bold px-1.5 py-[1px] rounded uppercase tracking-wide flex-shrink-0 leading-tight">
+                БОТ
+              </span>
+            )}
           </div>
           {user.customStatus && (
             <div className="mt-2.5 inline-block text-sm text-gray-200 bg-black/30 px-3 py-1.5 rounded-md border border-white/[0.08]">

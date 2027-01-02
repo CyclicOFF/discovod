@@ -1,0 +1,15 @@
+# Опциональная конфигурация LiveKit SFU для Дисковода.
+# Перед запуском замените devkey/secret на свои длинные случайные ключи
+# и задайте LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET в .env.
+# Запуск: docker compose --profile sfu up -d
+
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: true
+keys:
+  devkey: change-me-to-a-long-random-secret-key-at-least-32-chars
+logging:
+  level: info

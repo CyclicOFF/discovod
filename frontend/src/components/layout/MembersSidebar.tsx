@@ -66,6 +66,11 @@ function MemberRow({
             secondaryColor={user.nameColorSecondary}
             fallbackColor={isOffline ? '#949ba4' : color}
           />
+          {user.isBot && (
+            <span className="bg-[#5865f2] text-white text-[9px] font-bold px-1 py-[1px] rounded uppercase tracking-wide flex-shrink-0 leading-tight">
+              БОТ
+            </span>
+          )}
           {isTimedOut && (
             <span title="Тайм-аут">
               <Clock className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />

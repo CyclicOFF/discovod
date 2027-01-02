@@ -591,7 +591,19 @@ export function ChatArea() {
     inputRef.current?.focus();
   };
 
-  const SLASH_COMMANDS = [
+  const botSlashCommands = !isDm && activeServer?.bots
+    ? activeServer.bots.flatMap((bot) =>
+        bot.commands.map((c) => ({
+          name: c.name,
+          usage: `/${c.name}`,
+          desc: c.description || `Команда бота ${bot.name}`,
+          botId: bot.id,
+          botName: bot.name
+        }))
+      )
+    : [];
+
+  const SLASH_COMMANDS: Array<{ name: string; usage: string; desc: string; botId?: string; botName?: string }> = [
     { name: 'shrug', usage: '/shrug [текст]', desc: 'Добавить ¯\\_(ツ)_/¯' },
     { name: 'tableflip', usage: '/tableflip [текст]', desc: 'Добавить (╯°□°)╯︵ ┻━┻' },
     { name: 'unflip', usage: '/unflip [текст]', desc: 'Добавить ┬─┬ノ( º _ ºノ)' },
@@ -602,7 +614,8 @@ export function ChatArea() {
     { name: 'poll', usage: '/poll', desc: 'Открыть создание опроса' },
     { name: 'remind', usage: '/remind <мин> <текст>', desc: 'Напоминание через N минут' },
     ...(isDm ? [] : [{ name: 'nick', usage: '/nick [ник]', desc: 'Сменить ник на сервере' }]),
-    ...(!isDm && canModerate ? [{ name: 'clear', usage: '/clear <кол-во>', desc: 'Удалить последние N сообщений' }] : [])
+    ...(!isDm && canModerate ? [{ name: 'clear', usage: '/clear <кол-во>', desc: 'Удалить последние N сообщений' }] : []),
+    ...botSlashCommands
   ];
 
   const slashCandidates = slashQuery === null
@@ -866,6 +879,17 @@ export function ChatArea() {
             store.showSystemToast(err?.message || 'Ошибка очистки канала', 'error');
           }
           return;
+        } else if (!isDm && activeServer?.bots?.length) {
+          const matchedBot = activeServer.bots.find((b) =>
+            b.commands.some((c) => c.name === cmd)
+          );
+          if (matchedBot) {
+            setInputValue('');
+            setChannelDraft(activeChannelId, '');
+            setSlashQuery(null);
+            socketClient.sendBotCommand(activeChannelId, matchedBot.id, cmd, arg);
+            return;
+          }
         } else if (cmd === 'remind') {
           const rm = arg.match(/^(\d+)\s+([\s\S]+)$/);
           if (rm) {
@@ -2326,12 +2350,19 @@ export function ChatArea() {
               </div>
               {slashCandidates.map((cmd) => (
                 <button
-                  key={cmd.name}
+                  key={`${cmd.botId || 'sys'}:${cmd.name}`}
                   type="button"
                   onClick={() => insertSlashCommand(cmd.name)}
                   className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer transition-colors"
                 >
-                  <span className="font-mono font-semibold text-[#99a5ff] flex-shrink-0">{cmd.usage}</span>
+                  <span className="flex items-center gap-1.5 flex-shrink-0">
+                    <span className="font-mono font-semibold text-[#99a5ff]">{cmd.usage}</span>
+                    {cmd.botId && (
+                      <span className="bg-[#5865f2] text-white text-[9px] font-bold px-1 py-[1px] rounded uppercase">
+                        БОТ
+                      </span>
+                    )}
+                  </span>
                   <span className="text-xs text-discord-gray-400 truncate">{cmd.desc}</span>
                 </button>
               ))}

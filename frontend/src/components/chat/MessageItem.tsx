@@ -716,6 +716,11 @@ export function MessageItem({
                     onClick={openPopout}
                     className="font-medium hover:underline cursor-pointer"
                   />
+                  {liveUser?.isBot && (
+                    <span className="bg-[#5865f2] text-white text-[9px] font-bold px-1 py-[1px] rounded uppercase tracking-wide flex-shrink-0 leading-tight">
+                      БОТ
+                    </span>
+                  )}
                   <span className="text-[12px] text-[var(--text-muted)] font-medium">
                     {formatMessageTimestamp(message.createdAt, message.timestamp)}
                   </span>

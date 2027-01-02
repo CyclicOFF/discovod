@@ -11,6 +11,9 @@ services:
       BACKUP_DIR: /data/backups
       TURN_URLS: ${TURN_URLS:-turn:discovod.cyclicoff.ru:3478?transport=udp,turn:discovod.cyclicoff.ru:3478?transport=tcp}
       TURN_SECRET: ${TURN_SECRET:-discovod-turn-secret}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
       # Задай свой длинный секретный ключ перед выкладкой:
       # JWT_SECRET: "change-me-to-a-long-random-string"
     volumes:
@@ -42,3 +45,14 @@ services:
       - --no-tlsv1
       - --no-tlsv1_1
       - --log-file=stdout
+
+  # Опциональный SFU медиа-сервер для больших голосовых комнат (50+ участников).
+  # Запуск: docker compose --profile sfu up -d
+  livekit:
+    profiles: ["sfu"]
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    network_mode: host
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro

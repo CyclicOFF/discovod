@@ -689,6 +689,15 @@ class SocketClient {
       }));
     }
   }
+
+  sendBotCommand(channelId: string, botId: string, commandName: string, args?: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        action: 'BOT_COMMAND',
+        payload: { channelId, botId, commandName, args }
+      }));
+    }
+  }
 }
 
 const DEFAULT_WS_URL =

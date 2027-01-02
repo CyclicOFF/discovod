@@ -1798,4 +1798,62 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(received.type, 'listening');
     assert.equal(received.name, 'Daft Punk - Instant Crush');
   });
+
+  test('v1.8.10: Bot API & Server Onboarding work end-to-end', async () => {
+    // 1. Create a bot with a custom slash command
+    const botRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/bots`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        name: 'HelperBot',
+        commands: [{ name: 'hello', description: 'Поздороваться', replyTemplate: 'Привет, {user}!' }]
+      })
+    });
+    assert.equal(botRes.status, 201);
+    const botBody = await botRes.json();
+    assert.ok(botBody.bot.token.startsWith('dvbot_'));
+    const botToken = botBody.bot.token;
+
+    // 2. Bot authenticates with GET /api/bots/me
+    const meRes = await fetch(`${baseUrl}/api/bots/me`, {
+      headers: { Authorization: `Bot ${botToken}` }
+    });
+    assert.equal(meRes.status, 200);
+    const meBody = await meRes.json();
+    assert.equal(meBody.bot.name, 'HelperBot');
+
+    // 3. Bot sends a message to a server channel
+    const firstTextCh = botBody.server.channels.find((c) => c.type === 'text');
+    const postRes = await fetch(`${baseUrl}/api/bots/channels/${firstTextCh.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bot ${botToken}` },
+      body: JSON.stringify({ content: 'Бот на связи!' })
+    });
+    assert.equal(postRes.status, 201);
+    const postBody = await postRes.json();
+    assert.equal(postBody.message.content, 'Бот на связи!');
+
+    // 4. Configure server onboarding
+    const obRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/onboarding`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        enabled: true,
+        welcomeMessage: 'Добро пожаловать!',
+        rules: ['Без спама'],
+        selectableRoleIds: []
+      })
+    });
+    assert.equal(obRes.status, 200);
+    const obBody = await obRes.json();
+    assert.equal(obBody.onboarding.enabled, true);
+
+    // 5. Complete onboarding
+    const compRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/onboarding/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ roleIds: [] })
+    });
+    assert.equal(compRes.status, 200);
+  });
 });

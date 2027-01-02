@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Ban, Check, ClipboardList, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserCheck, UserMinus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, Bot, Check, ClipboardList, Copy, Music, Play, Plus, Shield, Trash2, Upload, UserCheck, UserMinus, X } from 'lucide-react';
 import { api, BACKEND_ORIGIN, resolveAssetUrl } from '../../lib/api';
-import type { AuditLogEntry, ChannelWebhook, Permission, ServerBan, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
+import type { AuditLogEntry, ChannelWebhook, Permission, ServerBan, ServerBotWithToken, ServerInvite, ServerRole, UserPublic } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 
@@ -19,7 +19,7 @@ const PERMISSION_META: Array<{ key: Permission; label: string; desc: string }> =
   { key: 'CREATE_INVITE', label: 'Создавать приглашения', desc: 'Генерировать инвайт-коды на этот сервер.' }
 ];
 
-type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'automod' | 'invites' | 'webhooks' | 'emojis' | 'stickers' | 'soundboard';
+type TabId = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'automod' | 'onboarding' | 'bots' | 'invites' | 'webhooks' | 'emojis' | 'stickers' | 'soundboard';
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   SERVER_UPDATE: 'Изменение сервера',
@@ -117,7 +117,35 @@ export function ServerSettingsModal() {
   const [amAction, setAmAction] = useState<'block' | 'timeout'>('block');
   const [savingAutoMod, setSavingAutoMod] = useState(false);
 
+  // Onboarding state
+  const [obEnabled, setObEnabled] = useState(false);
+  const [obWelcome, setObWelcome] = useState('');
+  const [obRulesText, setObRulesText] = useState('');
+  const [obRoleIds, setObRoleIds] = useState<string[]>([]);
+  const [savingOb, setSavingOb] = useState(false);
+
+  // Bots state
+  const [bots, setBots] = useState<ServerBotWithToken[]>([]);
+  const [loadingBots, setLoadingBots] = useState(false);
+  const [newBotName, setNewBotName] = useState('');
+  const [newBotCmd, setNewBotCmd] = useState('');
+  const [newBotReply, setNewBotReply] = useState('');
+  const [copiedBotId, setCopiedBotId] = useState<string | null>(null);
+
   const server = serverSettings ? servers.find((s) => s.id === serverSettings.serverId) : undefined;
+
+  const loadBots = useCallback(async () => {
+    if (!server) return;
+    setLoadingBots(true);
+    try {
+      const res = await api.getServerBots(server.id);
+      setBots(res.bots);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingBots(false);
+    }
+  }, [server]);
 
   useEffect(() => {
     if (!server) return;
@@ -127,6 +155,11 @@ export function ServerSettingsModal() {
     setAmBlockLinks(Boolean(am?.blockLinks));
     setAmMaxMentions(Number(am?.maxMentions || 0));
     setAmAction(am?.action === 'timeout' ? 'timeout' : 'block');
+    const ob = server.onboarding;
+    setObEnabled(Boolean(ob?.enabled));
+    setObWelcome(ob?.welcomeMessage || '');
+    setObRulesText((ob?.rules || []).join('\n'));
+    setObRoleIds(ob?.selectableRoleIds || []);
   }, [server?.id, serverSettings]);
 
   useEffect(() => {
@@ -223,8 +256,10 @@ export function ServerSettingsModal() {
         const firstText = server.channels.find((c) => c.type === 'text');
         if (firstText) setNewWebhookChannelId(firstText.id);
       }
+    } else if (serverSettings && activeTab === 'bots' && server) {
+      loadBots();
     }
-  }, [serverSettings, activeTab, server, loadInvites, loadBans, loadAuditLogs, loadWebhooks, auditFilter, newWebhookChannelId]);
+  }, [serverSettings, activeTab, server, loadInvites, loadBans, loadAuditLogs, loadWebhooks, loadBots, auditFilter, newWebhookChannelId]);
 
   useEffect(() => {
     if (!serverSettings) return;
@@ -258,6 +293,8 @@ export function ServerSettingsModal() {
     { id: 'bans', label: 'Блокировки', visible: canBan },
     { id: 'audit', label: 'Журнал аудита', visible: canManageServer },
     { id: 'automod', label: 'AutoMod', visible: canManageServer },
+    { id: 'onboarding', label: 'Онбординг', visible: canManageServer },
+    { id: 'bots', label: 'Боты (Bot API)', visible: canManageServer },
     { id: 'webhooks', label: 'Интеграции (Вебхуки)', visible: canManageServer },
     { id: 'invites', label: 'Приглашения', visible: canInvite }
   ];
@@ -1725,6 +1762,264 @@ export function ServerSettingsModal() {
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'onboarding' && (
+            <div className="max-w-xl flex flex-col gap-5">
+              <div>
+                <h2 className="text-xl font-bold text-white">Онбординг и правила</h2>
+                <p className="text-sm text-discord-gray-400 mt-1">
+                  Новые участники при вступлении увидят экран правил и смогут выбрать разрешённые роли.
+                </p>
+              </div>
+              <label className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-[#16171c] border border-white/[0.06] cursor-pointer">
+                <span className="text-sm font-semibold text-white">Включить экран правил при вступлении</span>
+                <input
+                  type="checkbox"
+                  checked={obEnabled}
+                  onChange={(e) => setObEnabled(e.target.checked)}
+                  className="w-5 h-5 accent-emerald-500 cursor-pointer"
+                />
+              </label>
+              <div>
+                <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                  Приветственное сообщение
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={obWelcome}
+                  onChange={(e) => setObWelcome(e.target.value)}
+                  placeholder="Рады видеть тебя на сервере! Прочитай правила ниже."
+                  className="w-full px-3 py-2 rounded-lg bg-[#16171c] border border-white/[0.08] text-sm text-gray-100 outline-none focus:border-discord-blue resize-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                  Правила (по одному на строку)
+                </label>
+                <textarea
+                  rows={4}
+                  value={obRulesText}
+                  onChange={(e) => setObRulesText(e.target.value)}
+                  placeholder={'Уважайте друг друга\nБез спама и флуда\nПишите по теме каналов'}
+                  className="w-full px-3 py-2 rounded-lg bg-[#16171c] border border-white/[0.08] text-sm text-gray-100 outline-none focus:border-discord-blue resize-y"
+                />
+              </div>
+              <div>
+                <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                  Роли для самовыбора
+                </div>
+                {server.roles.length === 0 ? (
+                  <p className="text-xs text-discord-gray-400">На сервере пока нет ролей.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {server.roles.map((role) => {
+                      const active = obRoleIds.includes(role.id);
+                      return (
+                        <button
+                          key={role.id}
+                          type="button"
+                          onClick={() =>
+                            setObRoleIds((prev) =>
+                              prev.includes(role.id) ? prev.filter((x) => x !== role.id) : [...prev, role.id]
+                            )
+                          }
+                          className={cn(
+                            'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer',
+                            active
+                              ? 'bg-discord-blue/25 border-discord-blue text-white'
+                              : 'bg-[#16171c] border-white/[0.08] text-gray-300'
+                          )}
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: role.color || '#99aab5' }} />
+                          {role.name}
+                          {active && <Check className="w-3.5 h-3.5 text-emerald-300" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div>
+                <button
+                  type="button"
+                  disabled={savingOb}
+                  onClick={async () => {
+                    setSavingOb(true);
+                    setFeedback(null);
+                    try {
+                      const rules = obRulesText.split('\n').map((l) => l.trim()).filter(Boolean);
+                      const res = await api.updateServerOnboarding(server.id, {
+                        enabled: obEnabled,
+                        welcomeMessage: obWelcome.trim(),
+                        rules,
+                        selectableRoleIds: obRoleIds
+                      });
+                      upsertServer(res.server);
+                      setFeedback({ type: 'ok', text: 'Настройки онбординга сохранены' });
+                    } catch (err: any) {
+                      setFeedback({ type: 'err', text: err?.message || 'Ошибка сохранения' });
+                    } finally {
+                      setSavingOb(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-lg bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {savingOb ? 'Сохранение...' : 'Сохранить онбординг'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'bots' && (
+            <div className="max-w-2xl flex flex-col gap-5">
+              <div>
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <Bot className="w-5 h-5 text-[#99a5ff]" />
+                  Боты сервера (Bot API)
+                </h2>
+                <p className="text-sm text-discord-gray-400 mt-1">
+                  Создавайте бот-аккаунты с токеном доступа для REST API и кастомными /командами прямо в чате.
+                </p>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (newBotName.trim().length < 2) return;
+                  setFeedback(null);
+                  try {
+                    const commands = newBotCmd.trim()
+                      ? [{
+                          name: newBotCmd.trim().toLowerCase().replace(/[^a-z0-9_-]/g, ''),
+                          description: `Команда бота ${newBotName.trim()}`,
+                          replyTemplate: newBotReply.trim() || `Привет, {user}! {args}`
+                        }]
+                      : [];
+                    const res = await api.createServerBot(server.id, {
+                      name: newBotName.trim(),
+                      commands
+                    });
+                    upsertServer(res.server);
+                    setBots((prev) => [...prev, res.bot]);
+                    setNewBotName('');
+                    setNewBotCmd('');
+                    setNewBotReply('');
+                    setFeedback({ type: 'ok', text: `Бот «${res.bot.name}» создан` });
+                  } catch (err: any) {
+                    setFeedback({ type: 'err', text: err?.message || 'Ошибка создания бота' });
+                  }
+                }}
+                className="p-4 rounded-xl bg-[#16171c] border border-white/[0.06] flex flex-col gap-3"
+              >
+                <div className="text-xs font-bold uppercase text-discord-gray-400">Создать нового бота</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={32}
+                    value={newBotName}
+                    onChange={(e) => setNewBotName(e.target.value)}
+                    placeholder="Имя бота (напр. HelperBot)"
+                    className="h-9 px-3 rounded-lg bg-[#111216] border border-white/[0.08] text-sm text-white outline-none focus:border-discord-blue"
+                  />
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={newBotCmd}
+                    onChange={(e) => setNewBotCmd(e.target.value)}
+                    placeholder="/команда (необяз., напр. hello)"
+                    className="h-9 px-3 rounded-lg bg-[#111216] border border-white/[0.08] text-sm text-white outline-none focus:border-discord-blue"
+                  />
+                </div>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={newBotReply}
+                  onChange={(e) => setNewBotReply(e.target.value)}
+                  placeholder="Шаблон ответа (доступны {user} и {args})"
+                  className="h-9 px-3 rounded-lg bg-[#111216] border border-white/[0.08] text-sm text-white outline-none focus:border-discord-blue"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 rounded-lg bg-[#5865f2] hover:bg-[#4752c4] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Создать бота
+                  </button>
+                </div>
+              </form>
+
+              {loadingBots ? (
+                <div className="text-sm text-discord-gray-400">Загрузка ботов...</div>
+              ) : bots.length === 0 ? (
+                <div className="text-sm text-discord-gray-400 py-4 text-center">Ботов пока нет.</div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {bots.map((bot) => (
+                    <div key={bot.id} className="p-4 rounded-xl bg-[#16171c] border border-white/[0.06] flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-bold text-white truncate">{bot.name}</span>
+                          <span className="bg-[#5865f2] text-white text-[9px] font-bold px-1.5 py-[1px] rounded uppercase">
+                            БОТ
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`Удалить бота «${bot.name}»?`)) return;
+                            try {
+                              const res = await api.deleteServerBot(server.id, bot.id);
+                              upsertServer(res.server);
+                              setBots((prev) => prev.filter((b) => b.id !== bot.id));
+                            } catch (err: any) {
+                              setFeedback({ type: 'err', text: err?.message || 'Ошибка удаления' });
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/15 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2 bg-[#111216] border border-white/[0.06] rounded-lg px-2.5 py-1.5">
+                        <code className="text-[11px] text-emerald-300 truncate flex-1">
+                          Authorization: Bot {bot.token}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(bot.token).catch(() => {});
+                            setCopiedBotId(bot.id);
+                            setTimeout(() => setCopiedBotId(null), 1500);
+                          }}
+                          className="text-xs text-discord-gray-300 hover:text-white cursor-pointer flex-shrink-0"
+                        >
+                          {copiedBotId === bot.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+
+                      {bot.commands.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {bot.commands.map((c) => (
+                            <span key={c.name} className="px-2 py-0.5 rounded bg-[#23242a] text-xs font-mono text-[#99a5ff]">
+                              /{c.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="text-[11px] text-discord-gray-400 font-mono bg-[#111216] px-2.5 py-1.5 rounded-lg overflow-x-auto">
+                        curl -X POST {BACKEND_ORIGIN || window.location.origin}/api/bots/channels/&lt;CHANNEL_ID&gt;/messages -H "Authorization: Bot {bot.token.slice(0, 12)}..." -H "Content-Type: application/json" -d '{`{"content":"Привет!"}`}'
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -117,6 +117,7 @@ export function toPublicUser(row: UserRow): UserPublic {
     customStatus: expired ? '' : row.custom_status,
     customStatusExpiresAt: expired ? null : expiresAt,
     isAdmin: Boolean(row.is_admin),
+    isBot: Boolean(row.is_bot),
     createdAt: Number(row.created_at),
     has2fa: Boolean(row.totp_enabled),
     profileThemePrimary: row.profile_theme_primary || null,

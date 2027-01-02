@@ -639,6 +639,11 @@ export function UserProfilePopout() {
             </>
           )}
           <ProfileBadges user={resolvedMember} servers={servers} />
+          {resolvedMember.isBot && (
+            <span className="bg-[#5865f2] text-white text-[9px] font-bold px-1.5 py-[1px] rounded uppercase tracking-wide flex-shrink-0 leading-tight">
+              БОТ
+            </span>
+          )}
         </div>
 
         {/* Mutual servers row (other users) */}

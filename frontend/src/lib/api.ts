@@ -35,6 +35,7 @@ export interface UserPublic {
   status: UserStatus;
   customStatus: string;
   isAdmin: boolean;
+  isBot?: boolean;
   createdAt: number;
   totpEnabled?: boolean;
   backupCodesRemaining?: number;
@@ -167,6 +168,7 @@ export interface ServerMember {
   joinedAt: number;
   roleIds: string[];
   timeoutUntil?: number | null;
+  onboardingCompleted?: boolean;
   nickname?: string | null;
   avatarUrl?: string | null;
   bannerUrl?: string | null;
@@ -317,6 +319,33 @@ export interface ServerAutoModConfig {
   action: 'block' | 'timeout';
 }
 
+export interface BotSlashCommand {
+  name: string;
+  description: string;
+  replyTemplate: string;
+}
+
+export interface ServerBotPublic {
+  id: string;
+  serverId: string;
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  commands: BotSlashCommand[];
+  createdAt: number;
+}
+
+export interface ServerBotWithToken extends ServerBotPublic {
+  token: string;
+}
+
+export interface ServerOnboardingConfig {
+  enabled: boolean;
+  welcomeMessage: string;
+  rules: string[];
+  selectableRoleIds: string[];
+}
+
 export interface ServerFull {
   id: string;
   name: string;
@@ -324,6 +353,8 @@ export interface ServerFull {
   bannerUrl?: string | null;
   ownerId: string;
   autoMod?: ServerAutoModConfig;
+  onboarding?: ServerOnboardingConfig;
+  bots?: ServerBotPublic[];
   events?: ServerEvent[];
   createdAt: number;
   categories: ServerCategory[];
@@ -1007,6 +1038,45 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(config)
     });
+  },
+
+  updateServerOnboarding(serverId: string, config: ServerOnboardingConfig) {
+    return request<{ server: ServerFull; onboarding: ServerOnboardingConfig }>(
+      `/servers/${encodeURIComponent(serverId)}/onboarding`,
+      { method: 'PUT', body: JSON.stringify(config) }
+    );
+  },
+
+  completeServerOnboarding(serverId: string, roleIds: string[]) {
+    return request<{ server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/onboarding/complete`,
+      { method: 'POST', body: JSON.stringify({ roleIds }) }
+    );
+  },
+
+  getServerBots(serverId: string) {
+    return request<{ bots: ServerBotWithToken[] }>(`/servers/${encodeURIComponent(serverId)}/bots`);
+  },
+
+  createServerBot(serverId: string, payload: { name: string; commands?: BotSlashCommand[] }) {
+    return request<{ bot: ServerBotWithToken; server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/bots`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  },
+
+  updateServerBot(serverId: string, botId: string, payload: { name?: string; commands?: BotSlashCommand[] }) {
+    return request<{ bot: ServerBotWithToken | null; server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/bots/${encodeURIComponent(botId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    );
+  },
+
+  deleteServerBot(serverId: string, botId: string) {
+    return request<{ ok: boolean; server: ServerFull }>(
+      `/servers/${encodeURIComponent(serverId)}/bots/${encodeURIComponent(botId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   createServerEvent(

@@ -8,6 +8,7 @@ import { UserSettingsModal } from './components/modals/UserSettingsModal';
 import { UserProfileModal } from './components/modals/UserProfileModal';
 import { UserProfilePopout } from './components/modals/UserProfilePopout';
 import { CreateServerModal } from './components/modals/CreateServerModal';
+import { ServerOnboardingModal } from './components/modals/ServerOnboardingModal';
 import { ServerSettingsModal } from './components/modals/ServerSettingsModal';
 import { QuickSwitcherModal } from './components/modals/QuickSwitcherModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
@@ -609,6 +610,7 @@ function App() {
       <UserProfilePopout />
       <UserProfileModal />
       <CreateServerModal />
+      <ServerOnboardingModal />
       <ServerSettingsModal />
       <QuickSwitcherModal />
       <ShortcutsModal />

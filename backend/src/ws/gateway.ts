@@ -18,6 +18,7 @@ import {
   isBlockedEitherWay,
   isMemberTimedOut,
   markChannelRead,
+  parseBotCommands,
   removeMessage,
   saveMessage,
   setMessagePinned,
@@ -1214,6 +1215,64 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
         broadcast({
           type: 'WATCH_TOGETHER_SYNC',
           payload: { channelId, state: updated }
+        });
+        break;
+      }
+
+      case 'BOT_COMMAND': {
+        const { channelId, botId, commandName, args } = action.payload ?? {};
+        if (!channelId || !botId || !commandName) return;
+        const botRow = db
+          .prepare(
+            `SELECT b.id, b.server_id, b.bot_user_id, b.commands_json, u.display_name, u.avatar_url
+             FROM server_bots b
+             JOIN users u ON u.id = b.bot_user_id
+             WHERE b.id = ?`
+          )
+          .get(botId) as
+          | {
+              id: string;
+              server_id: string;
+              bot_user_id: string;
+              commands_json: string;
+              display_name: string;
+              avatar_url: string | null;
+            }
+          | undefined;
+        if (!botRow) return;
+        const ch = db
+          .prepare('SELECT id FROM channels WHERE id = ? AND server_id = ?')
+          .get(channelId, botRow.server_id);
+        if (!ch) return;
+        const cmds = parseBotCommands(botRow.commands_json);
+        const cmd = cmds.find((c) => c.name === String(commandName).toLowerCase());
+        if (!cmd) return;
+        const cleanArgs = typeof args === 'string' ? args.trim().slice(0, 300) : '';
+        const text = (cmd.replyTemplate || `Команда /${cmd.name} выполнена!`)
+          .replace(/\{user\}/g, client.displayName)
+          .replace(/\{args\}/g, cleanArgs);
+        const nowDate = new Date();
+        const nowTs = nowDate.getTime();
+        const timeString = `Сегодня, в ${nowDate.getHours().toString().padStart(2, '0')}:${nowDate.getMinutes().toString().padStart(2, '0')}`;
+        const msg: Message = {
+          id: `bot-${nowTs}-${crypto.randomUUID().slice(0, 8)}`,
+          channelId,
+          authorId: botRow.bot_user_id,
+          author: {
+            id: botRow.bot_user_id,
+            name: botRow.display_name,
+            avatarUrl: botRow.avatar_url || undefined,
+            color: '#818cf8'
+          },
+          content: text,
+          timestamp: timeString,
+          createdAt: nowTs,
+          isGroupStart: true
+        };
+        saveMessage(msg);
+        broadcast({
+          type: 'MESSAGE_CREATE',
+          payload: { channelId, message: msg }
         });
         break;
       }

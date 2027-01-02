@@ -43,5 +43,10 @@ voiceRouter.get('/ice-servers', (req, res) => {
     }
   }
 
-  res.json({ iceServers });
+  const livekitUrl = (process.env.LIVEKIT_URL || '').trim();
+  res.json({
+    iceServers,
+    sfuEnabled: Boolean(livekitUrl),
+    livekitUrl: livekitUrl || null
+  });
 });
