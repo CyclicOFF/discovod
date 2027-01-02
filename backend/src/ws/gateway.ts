@@ -1430,8 +1430,11 @@ export function attachWebSocketGateway(server: http.Server): GatewayController {
             payload: { userId: client.userId, activity: null }
           });
         } else {
+          const actType: 'playing' | 'listening' =
+            raw.type === 'listening' ? 'listening' : 'playing';
           const nextActivity: UserActivity = {
             name: raw.name.trim().slice(0, 64),
+            type: actType,
             startedAt:
               typeof raw.startedAt === 'number' && Number.isFinite(raw.startedAt)
                 ? raw.startedAt

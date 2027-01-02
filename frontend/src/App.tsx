@@ -33,6 +33,28 @@ import { computeUnreadBadgeCount } from './lib/unreadBadge';
 import { useAppStore } from './store/useAppStore';
 import { useRef } from 'react';
 
+function matchesKeybind(e: KeyboardEvent, combo: string): boolean {
+  if (!combo) return false;
+  const parts = combo.split('+').map((p) => p.trim().toLowerCase());
+  const needCtrl = parts.includes('ctrl') || parts.includes('control');
+  const needShift = parts.includes('shift');
+  const needAlt = parts.includes('alt');
+  const needMeta = parts.includes('meta') || parts.includes('cmd');
+  const keyPart = parts.find((p) => !['ctrl', 'control', 'shift', 'alt', 'meta', 'cmd'].includes(p));
+  if (!keyPart) return false;
+  if (Boolean(e.ctrlKey || (needCtrl && e.metaKey)) !== needCtrl && !(needCtrl && e.metaKey)) return false;
+  if (e.ctrlKey !== needCtrl && !(needCtrl && e.metaKey)) return false;
+  if (e.shiftKey !== needShift) return false;
+  if (e.altKey !== needAlt) return false;
+  if (!needCtrl && e.metaKey !== needMeta) return false;
+  const code = e.code.toLowerCase();
+  const key = e.key.toLowerCase();
+  if (keyPart.length === 1) {
+    return key === keyPart || code === `key${keyPart}` || code === `digit${keyPart}`;
+  }
+  return key === keyPart || code === keyPart;
+}
+
 function App() {
   const {
     token,
@@ -63,7 +85,10 @@ function App() {
     activeReminderToast,
     setActiveReminderToast,
     systemToast,
-    clearSystemToast
+    clearSystemToast,
+    streamerMode,
+    setStreamerMode,
+    keybinds
   } = useAppStore();
 
   // Check due message reminders every 5 seconds
@@ -319,22 +344,32 @@ function App() {
   useEffect(() => {
     if (!currentUser) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      const hasMod = e.ctrlKey || e.altKey || e.metaKey;
+      if (inInput && !hasMod) return;
+
+      if (matchesKeybind(e, keybinds.quickSwitcher)) {
         e.preventDefault();
         setQuickSwitcherOpen(!isQuickSwitcherOpen);
-      } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') {
+      } else if (matchesKeybind(e, keybinds.toggleMute)) {
         e.preventDefault();
         toggleMute();
         setTimeout(() => voiceManager.syncMuteDeafen(), 0);
-      } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+      } else if (matchesKeybind(e, keybinds.toggleDeafen)) {
         e.preventDefault();
         toggleDeafen();
         setTimeout(() => voiceManager.syncMuteDeafen(), 0);
+      } else if (matchesKeybind(e, keybinds.toggleStreamerMode)) {
+        e.preventDefault();
+        setStreamerMode(!streamerMode);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentUser, toggleMute, toggleDeafen, isQuickSwitcherOpen, setQuickSwitcherOpen]);
+  }, [currentUser, toggleMute, toggleDeafen, isQuickSwitcherOpen, setQuickSwitcherOpen, keybinds, streamerMode, setStreamerMode]);
 
   useEffect(() => {
     if (token && currentUser?.id) {
@@ -459,6 +494,18 @@ function App() {
       className="relative app-root-shell flex flex-col w-full overflow-clip text-gray-100 font-sans"
     >
       <DesktopTitlebar />
+      {streamerMode && (
+        <div className="bg-[#5865f2] text-white px-4 py-1 text-[11px] font-medium flex items-center justify-center gap-3 flex-shrink-0 border-b border-white/15 z-50">
+          <span>Режим стримера включён — личные данные, приглашения и уведомления скрыты</span>
+          <button
+            type="button"
+            onClick={() => setStreamerMode(false)}
+            className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white font-semibold cursor-pointer"
+          >
+            Выключить
+          </button>
+        </div>
+      )}
       <IosInstallBanner />
       {desktopUpdate && (
         <div className="bg-emerald-600/95 text-white px-4 py-1.5 text-xs font-medium flex items-center justify-center gap-3 flex-shrink-0 border-b border-white/10">

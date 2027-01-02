@@ -521,6 +521,7 @@ export interface WebRtcSignalPayload {
 
 export interface UserActivity {
   name: string;
+  type?: 'playing' | 'listening';
   startedAt: number;
 }
 

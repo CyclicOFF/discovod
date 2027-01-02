@@ -1765,4 +1765,37 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(started.playing, true);
     assert.equal(stopped, true);
   });
+
+  test('v1.8.9: listening activity type syncs over WS', async () => {
+    const received = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(adminToken)}`);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('Timed out waiting for ACTIVITY_UPDATE'));
+      }, 5000);
+      ws.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      ws.on('message', (raw) => {
+        const ev = JSON.parse(raw.toString());
+        if (ev.type === 'INIT_STATE') {
+          ws.send(
+            JSON.stringify({
+              action: 'SET_ACTIVITY',
+              payload: {
+                activity: { name: 'Daft Punk - Instant Crush', type: 'listening', startedAt: Date.now() }
+              }
+            })
+          );
+        } else if (ev.type === 'ACTIVITY_UPDATE' && ev.payload.activity?.name === 'Daft Punk - Instant Crush') {
+          clearTimeout(timer);
+          ws.close();
+          resolve(ev.payload.activity);
+        }
+      });
+    });
+    assert.equal(received.type, 'listening');
+    assert.equal(received.name, 'Daft Punk - Instant Crush');
+  });
 });

@@ -140,6 +140,7 @@ function VoiceParticipantTile({
     voiceReactions
   } = useAppStore();
   const [volMenuOpen, setVolMenuOpen] = useState(false);
+  const [landscapeOverlay, setLandscapeOverlay] = useState(false);
   const activeReaction = voiceReactions[p.userId];
   const peerVolume = userVolumes[p.userId] ?? 100;
   const isLocallyMuted = Boolean(localMutedUserIds[p.userId]);
@@ -322,6 +323,16 @@ function VoiceParticipantTile({
             title="Во весь экран"
             onClick={(e) => {
               e.stopPropagation();
+              const isTouch = window.matchMedia?.('(max-width: 767px)').matches;
+              if (isTouch) {
+                setLandscapeOverlay(true);
+                try {
+                  (screen.orientation as any)?.lock?.('landscape')?.catch?.(() => {});
+                } catch {
+                  // ignore
+                }
+                return;
+              }
               const container = e.currentTarget.parentElement?.parentElement;
               if (!container) return;
               if (document.fullscreenElement) {
@@ -336,6 +347,33 @@ function VoiceParticipantTile({
           </button>
         )}
       </div>
+
+      {landscapeOverlay && activeStream && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[400] bg-black flex items-center justify-center"
+        >
+          <StreamVideo stream={activeStream} muted={isSelf} className="w-full h-full object-contain" />
+          <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/65 text-white text-xs font-semibold">
+            {name}
+          </div>
+          <button
+            type="button"
+            aria-label="Закрыть полный экран"
+            onClick={() => {
+              setLandscapeOverlay(false);
+              try {
+                (screen.orientation as any)?.unlock?.();
+              } catch {
+                // ignore
+              }
+            }}
+            className="absolute top-3 right-3 w-10 h-10 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center border border-white/15 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+      )}
 
       {!isSelf && volMenuOpen && (
         <div

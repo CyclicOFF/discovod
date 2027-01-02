@@ -28,7 +28,56 @@ const DESKTOP_PREFS_KEY = 'discovod_desktop_prefs';
 
 export interface UserActivity {
   name: string;
+  type?: 'playing' | 'listening';
   startedAt: number;
+}
+
+export interface KeybindConfig {
+  toggleMute: string;
+  toggleDeafen: string;
+  quickSwitcher: string;
+  toggleStreamerMode: string;
+}
+
+export const DEFAULT_KEYBINDS: KeybindConfig = {
+  toggleMute: 'Ctrl+Shift+M',
+  toggleDeafen: 'Ctrl+Shift+D',
+  quickSwitcher: 'Ctrl+K',
+  toggleStreamerMode: 'Ctrl+Shift+S'
+};
+
+const KEYBINDS_KEY = 'discovod_keybinds';
+const STREAMER_MODE_KEY = 'discovod_streamer_mode';
+const STREAMER_AUTO_KEY = 'discovod_streamer_auto';
+const SIDEBAR_WIDTH_KEY = 'discovod_channels_sidebar_w';
+
+function loadKeybinds(): KeybindConfig {
+  try {
+    const raw = localStorage.getItem(KEYBINDS_KEY);
+    if (!raw) return { ...DEFAULT_KEYBINDS };
+    const parsed = JSON.parse(raw);
+    return {
+      toggleMute: typeof parsed.toggleMute === 'string' ? parsed.toggleMute : DEFAULT_KEYBINDS.toggleMute,
+      toggleDeafen: typeof parsed.toggleDeafen === 'string' ? parsed.toggleDeafen : DEFAULT_KEYBINDS.toggleDeafen,
+      quickSwitcher: typeof parsed.quickSwitcher === 'string' ? parsed.quickSwitcher : DEFAULT_KEYBINDS.quickSwitcher,
+      toggleStreamerMode:
+        typeof parsed.toggleStreamerMode === 'string'
+          ? parsed.toggleStreamerMode
+          : DEFAULT_KEYBINDS.toggleStreamerMode
+    };
+  } catch {
+    return { ...DEFAULT_KEYBINDS };
+  }
+}
+
+function loadSidebarWidth(): number {
+  try {
+    const n = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(n) && n >= 220 && n <= 380) return Math.round(n);
+  } catch {
+    // ignore
+  }
+  return 240;
 }
 
 export interface ServerFolder {
@@ -596,6 +645,18 @@ interface AppState {
 
   desktopPrefs: DesktopPrefs;
   setDesktopPrefs: (partial: Partial<DesktopPrefs>) => void;
+
+  streamerMode: boolean;
+  streamerAutoDetect: boolean;
+  setStreamerMode: (enabled: boolean) => void;
+  setStreamerAutoDetect: (enabled: boolean) => void;
+
+  keybinds: KeybindConfig;
+  setKeybind: (action: keyof KeybindConfig, combo: string) => void;
+  resetKeybinds: () => void;
+
+  channelsSidebarWidth: number;
+  setChannelsSidebarWidth: (width: number) => void;
 
   isMuted: boolean;
   isDeafened: boolean;
@@ -1204,6 +1265,69 @@ export const useAppStore = create<AppState>((set) => ({
       saveDesktopPrefs(next);
       return { desktopPrefs: next };
     }),
+
+  streamerMode: (() => {
+    try {
+      return localStorage.getItem(STREAMER_MODE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })(),
+  streamerAutoDetect: (() => {
+    try {
+      return localStorage.getItem(STREAMER_AUTO_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  })(),
+  setStreamerMode: (enabled) => {
+    try {
+      localStorage.setItem(STREAMER_MODE_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ streamerMode: enabled });
+  },
+  setStreamerAutoDetect: (enabled) => {
+    try {
+      localStorage.setItem(STREAMER_AUTO_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    set({ streamerAutoDetect: enabled });
+  },
+
+  keybinds: loadKeybinds(),
+  setKeybind: (action, combo) =>
+    set((state) => {
+      const next = { ...state.keybinds, [action]: combo };
+      try {
+        localStorage.setItem(KEYBINDS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return { keybinds: next };
+    }),
+  resetKeybinds: () => {
+    const next = { ...DEFAULT_KEYBINDS };
+    try {
+      localStorage.setItem(KEYBINDS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    set({ keybinds: next });
+  },
+
+  channelsSidebarWidth: loadSidebarWidth(),
+  setChannelsSidebarWidth: (width) => {
+    const clamped = Math.max(220, Math.min(380, Math.round(width)));
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+    set({ channelsSidebarWidth: clamped });
+  },
 
   isMuted: false,
   isDeafened: false,

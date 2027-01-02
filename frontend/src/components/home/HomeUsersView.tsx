@@ -8,6 +8,7 @@ import {
   Gamepad2,
   MessageCircle,
   MoreVertical,
+  Music,
   PhoneCall,
   Search,
   User as UserIcon,
@@ -471,9 +472,23 @@ export function HomeUsersView() {
                             <span>В голосовом чате</span>
                           </div>
                         ) : isOnline && userActivities[user.id]?.name ? (
-                          <div className="text-xs text-indigo-300 flex items-center gap-1 truncate">
-                            <Gamepad2 className="w-3.5 h-3.5 flex-shrink-0" />
-                            <span className="truncate">Играет в {userActivities[user.id].name}</span>
+                          <div
+                            className={cn(
+                              'text-xs flex items-center gap-1 truncate',
+                              userActivities[user.id]?.type === 'listening'
+                                ? 'text-emerald-300'
+                                : 'text-indigo-300'
+                            )}
+                          >
+                            {userActivities[user.id]?.type === 'listening' ? (
+                              <Music className="w-3.5 h-3.5 flex-shrink-0" />
+                            ) : (
+                              <Gamepad2 className="w-3.5 h-3.5 flex-shrink-0" />
+                            )}
+                            <span className="truncate">
+                              {userActivities[user.id]?.type === 'listening' ? 'Слушает ' : 'Играет в '}
+                              {userActivities[user.id].name}
+                            </span>
                           </div>
                         ) : (
                           <div className="text-xs text-discord-gray-400 truncate">

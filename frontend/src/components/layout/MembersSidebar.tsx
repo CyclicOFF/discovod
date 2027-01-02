@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Ban, Check, Clock, Gamepad2, User as UserIcon, UserMinus } from 'lucide-react';
+import { ArrowLeft, Ban, Check, Clock, Gamepad2, Music, User as UserIcon, UserMinus } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerRole, UserPublic } from '../../lib/api';
@@ -20,11 +20,13 @@ interface MemberEntry {
 function MemberRow({
   entry,
   activityName,
+  activityType,
   onClick,
   onContextMenu
 }: {
   entry: MemberEntry;
   activityName?: string;
+  activityType?: 'playing' | 'listening';
   onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
   onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
 }) {
@@ -71,9 +73,21 @@ function MemberRow({
           )}
         </div>
         {!isOffline && activityName ? (
-          <div className="text-[11px] text-indigo-300 flex items-center gap-1 truncate leading-tight mt-0.5">
-            <Gamepad2 className="w-3 h-3 flex-shrink-0" />
-            <span className="truncate">Играет в {activityName}</span>
+          <div
+            className={cn(
+              'text-[11px] flex items-center gap-1 truncate leading-tight mt-0.5',
+              activityType === 'listening' ? 'text-emerald-300' : 'text-indigo-300'
+            )}
+          >
+            {activityType === 'listening' ? (
+              <Music className="w-3 h-3 flex-shrink-0" />
+            ) : (
+              <Gamepad2 className="w-3 h-3 flex-shrink-0" />
+            )}
+            <span className="truncate">
+              {activityType === 'listening' ? 'Слушает ' : 'Играет в '}
+              {activityName}
+            </span>
           </div>
         ) : user.customStatus ? (
           <div className="text-[11px] text-discord-gray-300 truncate leading-tight mt-0.5">
@@ -290,6 +304,7 @@ export function MembersSidebar() {
                 key={entry.user.id}
                 entry={entry}
                 activityName={userActivities[entry.user.id]?.name}
+                activityType={userActivities[entry.user.id]?.type}
                 onClick={(e) => {
                   e.stopPropagation();
                   setContextMenu(null);

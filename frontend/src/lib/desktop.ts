@@ -151,8 +151,9 @@ export function initDesktopBridge(
   let currentPttAccelerator: string | null = null;
   let updateTimer: ReturnType<typeof setTimeout> | null = null;
   let gamePollTimer: ReturnType<typeof setInterval> | null = null;
-  let lastGameName: string | null = null;
-  let lastGameStartedAt = 0;
+  let lastActivityKey: string | null = null;
+  let lastActivityStartedAt = 0;
+  let autoEnabledStreamer = false;
 
   const setup = async () => {
     try {
@@ -162,25 +163,57 @@ export function initDesktopBridge(
         await invoke('set_close_to_tray', { enabled: prefs.closeToTray }).catch(() => {});
       }
 
-      const pollGame = async () => {
+      const pollActivityAndStreamer = async () => {
         if (disposed) return;
-        const { desktopPrefs, currentUser } = useAppStore.getState();
+        const { desktopPrefs, currentUser, streamerMode, streamerAutoDetect, setStreamerMode } =
+          useAppStore.getState();
+
+        if (streamerAutoDetect) {
+          try {
+            const streamingApp = await invoke<string | null>('detect_streaming_software');
+            if (disposed) return;
+            if (streamingApp && !streamerMode) {
+              autoEnabledStreamer = true;
+              setStreamerMode(true);
+            } else if (!streamingApp && autoEnabledStreamer && streamerMode) {
+              autoEnabledStreamer = false;
+              setStreamerMode(false);
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         if (!currentUser || !desktopPrefs.shareGameActivity) {
-          if (lastGameName !== null) {
-            lastGameName = null;
+          if (lastActivityKey !== null) {
+            lastActivityKey = null;
             socketClient.setActivity(null);
           }
           return;
         }
         try {
           const pairs = (desktopPrefs.customGames || []).map((g) => [g.exe, g.name] as [string, string]);
-          const detected = await invoke<string | null>('detect_running_game', { customGames: pairs });
+          const detectedGame = await invoke<string | null>('detect_running_game', { customGames: pairs });
           if (disposed) return;
-          if (detected !== lastGameName) {
-            lastGameName = detected;
-            lastGameStartedAt = detected ? Date.now() : 0;
+
+          let nextName: string | null = detectedGame;
+          let nextType: 'playing' | 'listening' = 'playing';
+
+          if (!nextName) {
+            const detectedMusic = await invoke<string | null>('detect_listening_music').catch(() => null);
+            if (disposed) return;
+            if (detectedMusic) {
+              nextName = detectedMusic;
+              nextType = 'listening';
+            }
+          }
+
+          const nextKey = nextName ? `${nextType}:${nextName}` : null;
+          if (nextKey !== lastActivityKey) {
+            lastActivityKey = nextKey;
+            lastActivityStartedAt = nextName ? Date.now() : 0;
             socketClient.setActivity(
-              detected ? { name: detected, startedAt: lastGameStartedAt } : null
+              nextName ? { name: nextName, type: nextType, startedAt: lastActivityStartedAt } : null
             );
           }
         } catch {
@@ -188,8 +221,8 @@ export function initDesktopBridge(
         }
       };
 
-      await pollGame();
-      gamePollTimer = setInterval(pollGame, 15000);
+      await pollActivityAndStreamer();
+      gamePollTimer = setInterval(pollActivityAndStreamer, 15000);
     } catch {
       // ignore
     }
@@ -293,8 +326,8 @@ export function initDesktopBridge(
         }
         if (state.desktopPrefs.shareGameActivity !== lastShareGame) {
           lastShareGame = state.desktopPrefs.shareGameActivity;
-          if (!lastShareGame && lastGameName !== null) {
-            lastGameName = null;
+          if (!lastShareGame && lastActivityKey !== null) {
+            lastActivityKey = null;
             socketClient.setActivity(null);
           }
         }

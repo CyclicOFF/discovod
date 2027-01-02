@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, BellOff, Check, Settings, UserPlus } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bell,
+  BellOff,
+  Check,
+  ChevronRight,
+  Hash,
+  MessagesSquare,
+  Radio,
+  Settings,
+  UserPlus,
+  Volume2
+} from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import type { ServerFull } from '../../lib/api';
 import { cn } from '../../lib/utils';
-import { hasServerPermission, useAppStore } from '../../store/useAppStore';
+import { hasServerPermission, isChannelMutedNow, useAppStore } from '../../store/useAppStore';
 
 interface MobileServerSheetProps {
   server: ServerFull | null;
@@ -28,11 +40,20 @@ export function MobileServerSheet({
     toggleMuteServer,
     setServerSettings,
     markChannelAsRead,
-    removeServer
+    removeServer,
+    setActiveChannel,
+    setMobileNavOpen,
+    mutedChannels,
+    channelMutedUntil,
+    channelNotifLevel,
+    toggleMuteChannel,
+    muteChannelFor,
+    voiceStates
   } = useAppStore();
 
   const [dragY, setDragY] = useState(0);
   const [closing, setClosing] = useState(false);
+  const [subView, setSubView] = useState<'main' | 'browse' | 'notifications'>('main');
   const [inviteCopied, setInviteCopied] = useState(false);
   const [markedRead, setMarkedRead] = useState(false);
   const touchStartYRef = useRef<number | null>(null);
@@ -42,6 +63,7 @@ export function MobileServerSheet({
     if (!server) return;
     setDragY(0);
     setClosing(false);
+    setSubView('main');
     setInviteCopied(false);
     setMarkedRead(false);
     const onKey = (e: KeyboardEvent) => {
@@ -170,6 +192,165 @@ export function MobileServerSheet({
         <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mt-2.5 mb-2 flex-shrink-0" />
 
         <div data-sheet-scroll className="overflow-y-auto px-4 pb-8 pb-safe flex flex-col gap-3.5">
+          {subView === 'browse' ? (
+            <div className="flex flex-col gap-3 pt-1">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSubView('main')}
+                  className="p-1.5 -ml-1.5 rounded-full text-gray-200 hover:text-white active:bg-white/10 cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="min-w-0">
+                  <h2 className="text-lg font-extrabold text-white leading-tight">Просмотр каналов</h2>
+                  <p className="text-xs text-discord-gray-400 truncate">{server.name} • {server.channels.length} каналов</p>
+                </div>
+              </div>
+
+              {[
+                { id: null as string | null, name: 'Без категории' },
+                ...server.categories.slice().sort((a, b) => a.position - b.position)
+              ].map((cat) => {
+                const list = server.channels
+                  .filter((c) => (c.categoryId || null) === cat.id)
+                  .sort((a, b) => a.position - b.position);
+                if (list.length === 0) return null;
+                return (
+                  <div key={cat.id || 'uncat'} className="flex flex-col gap-1">
+                    <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-discord-gray-400">
+                      {cat.name}
+                    </div>
+                    <div className="rounded-2xl bg-[#25262d] overflow-hidden divide-y divide-white/[0.06]">
+                      {list.map((ch) => {
+                        const vcCount = (voiceStates[ch.id] || []).length;
+                        const mutedCh = isChannelMutedNow(ch.id, { mutedChannels, channelMutedUntil, channelNotifLevel });
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveChannel(ch.id);
+                              setMobileNavOpen(false);
+                              onClose();
+                            }}
+                            className="w-full px-3.5 py-3 flex items-center gap-2.5 text-left active:bg-white/[0.06] cursor-pointer"
+                          >
+                            {ch.type === 'forum' ? (
+                              <MessagesSquare className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                            ) : ch.isStage ? (
+                              <Radio className="w-4 h-4 text-green-400 flex-shrink-0" />
+                            ) : ch.type === 'voice' ? (
+                              <Volume2 className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                            ) : (
+                              <Hash className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-medium text-gray-100 truncate">{ch.name}</div>
+                              {ch.topic && (
+                                <div className="text-[11px] text-discord-gray-400 truncate">{ch.topic}</div>
+                              )}
+                            </div>
+                            {vcCount > 0 && (
+                              <span className="text-[11px] font-semibold text-emerald-400 flex-shrink-0">
+                                {vcCount} в голосе
+                              </span>
+                            )}
+                            {mutedCh && <BellOff className="w-3.5 h-3.5 text-discord-gray-400 flex-shrink-0" />}
+                            <ChevronRight className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : subView === 'notifications' ? (
+            <div className="flex flex-col gap-3.5 pt-1">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSubView('main')}
+                  className="p-1.5 -ml-1.5 rounded-full text-gray-200 hover:text-white active:bg-white/10 cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="min-w-0">
+                  <h2 className="text-lg font-extrabold text-white leading-tight">Уведомления</h2>
+                  <p className="text-xs text-discord-gray-400 truncate">{server.name}</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#25262d] overflow-hidden divide-y divide-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => toggleMuteServer(server.id)}
+                  className="w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-white/[0.06] cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    {isMuted ? (
+                      <BellOff className="w-4.5 h-4.5 text-red-400" />
+                    ) : (
+                      <Bell className="w-4.5 h-4.5 text-emerald-400" />
+                    )}
+                    <span className="text-[15px] font-medium text-gray-100">
+                      {isMuted ? 'Сервер без звука' : 'Уведомления сервера включены'}
+                    </span>
+                  </div>
+                  <span
+                    className={cn(
+                      'text-xs font-semibold px-2.5 py-1 rounded-full',
+                      isMuted ? 'bg-red-500/20 text-red-300' : 'bg-emerald-500/20 text-emerald-300'
+                    )}
+                  >
+                    {isMuted ? 'Вкл.' : 'Выкл.'}
+                  </span>
+                </button>
+              </div>
+
+              <div>
+                <div className="px-1 text-[11px] font-bold uppercase tracking-wider text-discord-gray-400 mb-1.5">
+                  Каналы (нажмите, чтобы заглушить)
+                </div>
+                <div className="rounded-2xl bg-[#25262d] overflow-hidden divide-y divide-white/[0.06]">
+                  {server.channels
+                    .slice()
+                    .sort((a, b) => a.position - b.position)
+                    .map((ch) => {
+                      const chMuted = isChannelMutedNow(ch.id, { mutedChannels, channelMutedUntil, channelNotifLevel });
+                      return (
+                        <div key={ch.id} className="px-3.5 py-2.5 flex items-center gap-2.5">
+                          <span className="text-sm text-gray-100 truncate flex-1">#{ch.name}</span>
+                          {!chMuted && (
+                            <button
+                              type="button"
+                              onClick={() => muteChannelFor(ch.id, 60 * 60 * 1000)}
+                              className="text-[11px] px-2 py-1 rounded-lg bg-[#1c1d22] text-discord-gray-300 active:bg-white/10 cursor-pointer flex-shrink-0"
+                            >
+                              На 1 ч
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleMuteChannel(ch.id)}
+                            className={cn(
+                              'p-1.5 rounded-lg cursor-pointer flex-shrink-0',
+                              chMuted
+                                ? 'bg-red-500/20 text-red-300'
+                                : 'bg-[#1c1d22] text-emerald-300'
+                            )}
+                          >
+                            {chMuted ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+          ) : (
+          <>
           {/* Server Identity Header */}
           <div className="pt-1 pb-1">
             <div className="w-14 h-14 rounded-[18px] bg-discord-blue overflow-hidden flex items-center justify-center text-2xl font-bold text-white shadow-md mb-3">
@@ -209,7 +390,7 @@ export function MobileServerSheet({
 
             <button
               type="button"
-              onClick={() => toggleMuteServer(server.id)}
+              onClick={() => setSubView('notifications')}
               className="flex flex-col items-center gap-1.5 cursor-pointer group"
             >
               <div className="w-12 h-12 rounded-2xl bg-[#2b2d34] group-active:scale-95 transition-transform flex items-center justify-center text-gray-100">
@@ -237,7 +418,7 @@ export function MobileServerSheet({
             )}
           </div>
 
-          {/* Card 1: Mark as read */}
+          {/* Card 1: Mark as read & Browse channels */}
           <div className="rounded-2xl bg-[#25262d] overflow-hidden divide-y divide-white/[0.06]">
             <button
               type="button"
@@ -246,6 +427,14 @@ export function MobileServerSheet({
             >
               <span>{markedRead ? 'Помечено как прочитанное' : 'Пометить как прочитанное'}</span>
               {markedRead && <Check className="w-4 h-4 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('browse')}
+              className="w-full px-4 py-3.5 text-left text-[15px] font-medium text-gray-100 active:bg-white/[0.06] cursor-pointer flex items-center justify-between"
+            >
+              <span>Просмотр каналов</span>
+              <ChevronRight className="w-4 h-4 text-discord-gray-400" />
             </button>
           </div>
 
@@ -297,6 +486,8 @@ export function MobileServerSheet({
               </button>
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>,

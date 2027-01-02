@@ -8,6 +8,7 @@ import {
   Copy,
   Gamepad2,
   MoreHorizontal,
+  Music,
   Pencil,
   Plus,
   Smile,
@@ -678,17 +679,22 @@ export function UserProfilePopout() {
           </div>
         )}
 
-        {resolvedMember.id && userActivities[resolvedMember.id] && status !== 'offline' && status !== 'invisible' && (
-          <div className="mt-2.5 bg-black/30 border border-white/[0.08] rounded-lg p-2.5 flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 flex-shrink-0">
-              <Gamepad2 className="w-4 h-4" />
+        {resolvedMember.id && userActivities[resolvedMember.id] && status !== 'offline' && status !== 'invisible' && (() => {
+          const isListening = userActivities[resolvedMember.id].type === 'listening';
+          return (
+            <div className="mt-2.5 bg-black/30 border border-white/[0.08] rounded-lg p-2.5 flex items-center gap-2.5">
+              <div className={cn('w-8 h-8 rounded-lg border flex items-center justify-center flex-shrink-0', isListening ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-300' : 'bg-indigo-500/20 border-indigo-400/30 text-indigo-300')}>
+                {isListening ? <Music className="w-4 h-4" /> : <Gamepad2 className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <div className={cn('text-[10px] font-bold uppercase tracking-wider', isListening ? 'text-emerald-300' : 'text-indigo-300')}>
+                  {isListening ? 'Слушает' : 'Играет в'}
+                </div>
+                <div className="text-xs font-semibold text-white truncate">{userActivities[resolvedMember.id].name}</div>
+              </div>
             </div>
-            <div className="min-w-0">
-              <div className="text-[10px] font-bold uppercase text-indigo-300 tracking-wider">Играет в</div>
-              <div className="text-xs font-semibold text-white truncate">{userActivities[resolvedMember.id].name}</div>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {isSelf ? (
           <div className="mt-3 flex flex-col gap-2.5">

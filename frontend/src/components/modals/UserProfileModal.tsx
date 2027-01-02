@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Calendar, Check, Gamepad2, MessageSquare, Pencil, Server, UserMinus, UserPlus, X } from 'lucide-react';
+import { Ban, Calendar, Check, Gamepad2, MessageSquare, Music, Pencil, Server, UserMinus, UserPlus, X } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
@@ -322,17 +322,22 @@ export function UserProfileModal() {
         <div className="p-6 overflow-y-auto flex-1 bg-black/25">
           {tab === 'about' ? (
             <div className="flex flex-col gap-4">
-              {userActivities[user.id] && user.status !== 'offline' && user.status !== 'invisible' && (
-                <div className="bg-[#111216] border border-indigo-500/30 rounded-lg p-3 flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 flex-shrink-0">
-                    <Gamepad2 className="w-5 h-5" />
+              {userActivities[user.id] && user.status !== 'offline' && user.status !== 'invisible' && (() => {
+                const isListening = userActivities[user.id].type === 'listening';
+                return (
+                  <div className={cn('bg-[#111216] border rounded-lg p-3 flex items-center gap-3', isListening ? 'border-emerald-500/30' : 'border-indigo-500/30')}>
+                    <div className={cn('w-10 h-10 rounded-lg border flex items-center justify-center flex-shrink-0', isListening ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-300' : 'bg-indigo-500/20 border-indigo-400/30 text-indigo-300')}>
+                      {isListening ? <Music className="w-5 h-5" /> : <Gamepad2 className="w-5 h-5" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className={cn('text-[11px] font-bold uppercase tracking-wider', isListening ? 'text-emerald-300' : 'text-indigo-300')}>
+                        {isListening ? 'Слушает' : 'Играет в'}
+                      </div>
+                      <div className="text-sm font-semibold text-white truncate">{userActivities[user.id].name}</div>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-bold uppercase text-indigo-300 tracking-wider">Играет в</div>
-                    <div className="text-sm font-semibold text-white truncate">{userActivities[user.id].name}</div>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {user.bio && (
                 <div>

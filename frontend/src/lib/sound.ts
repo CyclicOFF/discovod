@@ -1,3 +1,4 @@
+import { useAppStore } from '../store/useAppStore';
 import { isTauri, sendNativeDesktopNotification } from './desktop';
 
 let audioCtx: AudioContext | null = null;
@@ -47,6 +48,7 @@ function playTone(freqStart: number, freqEnd: number, duration = 0.12, type: Osc
 }
 
 export function playNotificationSound() {
+  if (useAppStore.getState().streamerMode) return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
@@ -110,6 +112,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 
 export function showDesktopNotification(title: string, body: string, onClick?: () => void) {
   if (typeof window === 'undefined') return;
+  if (useAppStore.getState().streamerMode) return;
   if (!document.hidden) return;
 
   if (isTauri()) {

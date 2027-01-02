@@ -267,6 +267,7 @@ export function ChatArea() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
 
   // Pins popover
   const [pinsOpen, setPinsOpen] = useState(false);
@@ -2421,6 +2422,10 @@ export function ChatArea() {
           {/* Pending attachments preview */}
           {pendingFiles.length > 0 && (
             <div className="mb-2 bg-[var(--bg-secondary)] rounded-[8px] p-3 flex flex-col gap-2 border border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between text-[11px] text-discord-gray-400 px-0.5">
+                <span className="font-semibold text-gray-200">Выбрано файлов: {pendingFiles.length}</span>
+                <span className="truncate ml-2">Нажмите 👁 чтобы скрыть под спойлер</span>
+              </div>
               <div className="flex gap-3 overflow-x-auto">
                 {pendingFiles.map((item, idx) => (
                   <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[var(--bg-tertiary)] rounded-md p-2 flex flex-col items-center">
@@ -2516,6 +2521,17 @@ export function ChatArea() {
                 e.target.value = '';
               }}
             />
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) addPendingFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
             <button
               type="button"
               disabled={!canAttachInChannel || !canSendInChannel}
@@ -2524,6 +2540,16 @@ export function ChatArea() {
               className="w-6 h-6 bg-discord-gray-400 text-discord-gray-700 rounded-full flex items-center justify-center hover:text-white hover:bg-discord-blue transition-colors flex-shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              disabled={!canAttachInChannel || !canSendInChannel}
+              onClick={() => galleryInputRef.current?.click()}
+              title="Выбрать фото или видео"
+              aria-label="Галерея"
+              className="md:hidden w-6 h-6 text-discord-gray-300 hover:text-white flex items-center justify-center flex-shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ImageIcon className="w-5 h-5" />
             </button>
             {isRecording ? (
               <div className="flex-1 flex items-center justify-between gap-2.5 min-w-0 relative">

@@ -78,8 +78,16 @@ export function UserSettingsModal() {
     theme,
     setAppearance,
     desktopPrefs,
-    setDesktopPrefs
+    setDesktopPrefs,
+    streamerMode,
+    streamerAutoDetect,
+    setStreamerMode,
+    setStreamerAutoDetect,
+    keybinds,
+    setKeybind,
+    resetKeybinds
   } = useAppStore();
+  const [recordingKeybind, setRecordingKeybind] = useState<keyof typeof keybinds | null>(null);
   const [activeTab, setActiveTab] = useState('account');
   const [customThemeColor1, setCustomThemeColor1] = useState(currentUser?.clientThemeColor1 || '#3b1d6e');
   const [customThemeColor2, setCustomThemeColor2] = useState(currentUser?.clientThemeColor2 || '#6b1d4f');
@@ -657,6 +665,7 @@ export function UserSettingsModal() {
     { header: 'Настройки приложения', id: 'h1' },
     { id: 'appearance', label: 'Внешний вид' },
     { id: 'voice', label: 'Голос и видео' },
+    { id: 'keybinds', label: 'Клавиши и стример' },
     { divider: true, id: 'd2' },
     { id: 'logout', label: 'Выйти', color: 'text-red-400' }
   ];
@@ -799,7 +808,9 @@ export function UserSettingsModal() {
                     <div className="flex justify-between items-center">
                       <div>
                         <div className="text-xs font-bold text-discord-gray-400 uppercase">Электронная почта</div>
-                        <div className="text-gray-200 text-sm mt-1">{email}</div>
+                        <div className="text-gray-200 text-sm mt-1">
+                          {streamerMode ? 'Скрыто в режиме стримера' : email}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2433,6 +2444,123 @@ export function UserSettingsModal() {
           )}
 
           {activeTab === 'voice' && <VoiceSettingsTab />}
+
+          {activeTab === 'keybinds' && (
+            <div className="animate-in fade-in slide-in-from-right-4 duration-300 flex flex-col gap-6">
+              <div>
+                <h2 className="text-xl font-bold text-white">Режим стримера</h2>
+                <p className="text-sm text-discord-gray-400 mt-1">
+                  Скрывает электронную почту, коды приглашений и отключает звуки/уведомления во время трансляции.
+                </p>
+                <div className="mt-4 bg-[#1e1f22] rounded-xl border border-white/[0.06] divide-y divide-white/[0.06]">
+                  <label className="flex items-center justify-between gap-4 px-4 py-3.5 cursor-pointer">
+                    <div>
+                      <div className="text-sm font-semibold text-white">Включить режим стримера</div>
+                      <div className="text-xs text-discord-gray-400 mt-0.5">
+                        Скрывает конфиденциальные данные и глушит оповещения
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={streamerMode}
+                      onChange={(e) => setStreamerMode(e.target.checked)}
+                      className="w-5 h-5 accent-[#5865f2] cursor-pointer flex-shrink-0"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-4 px-4 py-3.5 cursor-pointer">
+                    <div>
+                      <div className="text-sm font-semibold text-white">Автоматически при запуске OBS / Streamlabs</div>
+                      <div className="text-xs text-discord-gray-400 mt-0.5">
+                        Работает в ПК-приложении Дисковод (сканирует obs64.exe, Streamlabs, XSplit)
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={streamerAutoDetect}
+                      onChange={(e) => setStreamerAutoDetect(e.target.checked)}
+                      className="w-5 h-5 accent-[#5865f2] cursor-pointer flex-shrink-0"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="border-t border-white/[0.07] pt-6">
+                <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+                  <div>
+                    <h2 className="text-xl font-bold text-white">Горячие клавиши</h2>
+                    <p className="text-sm text-discord-gray-400 mt-1">
+                      Нажмите на комбинацию и введите новое сочетание клавиш.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetKeybinds();
+                      setRecordingKeybind(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#2b2d31] hover:bg-[#383a40] text-xs font-semibold text-gray-200 border border-white/[0.06] cursor-pointer"
+                  >
+                    Сбросить по умолчанию
+                  </button>
+                </div>
+
+                <div className="bg-[#1e1f22] rounded-xl border border-white/[0.06] divide-y divide-white/[0.06]">
+                  {(
+                    [
+                      { key: 'toggleMute', label: 'Включить / выключить микрофон' },
+                      { key: 'toggleDeafen', label: 'Включить / выключить звук' },
+                      { key: 'quickSwitcher', label: 'Быстрый переход по каналам' },
+                      { key: 'toggleStreamerMode', label: 'Переключить режим стримера' }
+                    ] as const
+                  ).map((item) => {
+                    const isRec = recordingKeybind === item.key;
+                    return (
+                      <div key={item.key} className="flex items-center justify-between gap-4 px-4 py-3.5">
+                        <span className="text-sm font-medium text-gray-100">{item.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => setRecordingKeybind(isRec ? null : item.key)}
+                          onKeyDown={(e) => {
+                            if (!isRec) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (e.key === 'Escape') {
+                              setRecordingKeybind(null);
+                              return;
+                            }
+                            if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+                            const parts: string[] = [];
+                            if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+                            if (e.shiftKey) parts.push('Shift');
+                            if (e.altKey) parts.push('Alt');
+                            const label =
+                              e.code.startsWith('Key')
+                                ? e.code.slice(3).toUpperCase()
+                                : e.code.startsWith('Digit')
+                                  ? e.code.slice(5)
+                                  : e.key.length === 1
+                                    ? e.key.toUpperCase()
+                                    : e.key;
+                            parts.push(label);
+                            setKeybind(item.key, parts.join('+'));
+                            setRecordingKeybind(null);
+                          }}
+                          className={cn(
+                            'px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer min-w-[130px] text-center',
+                            isRec
+                              ? 'bg-red-500/20 border-red-400 text-red-200 animate-pulse'
+                              : 'bg-[#111216] border-white/[0.1] text-gray-100 hover:border-discord-blue'
+                          )}
+                        >
+                          {isRec ? 'Нажмите клавиши...' : keybinds[item.key]}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           {activeTab === 'devices' && (
             <div className="animate-in fade-in slide-in-from-right-4 duration-300">

@@ -87,6 +87,124 @@ fn detect_running_game(custom_games: Option<Vec<(String, String)>>) -> Option<St
     None
 }
 
+#[tauri::command]
+fn detect_streaming_software() -> Option<String> {
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    for process in sys.processes().values() {
+        let lower = process.name().to_string_lossy().to_ascii_lowercase();
+        if lower == "obs64.exe" || lower == "obs32.exe" {
+            return Some("OBS Studio".to_string());
+        }
+        if lower == "streamlabs desktop.exe" || lower == "streamlabs obs.exe" {
+            return Some("Streamlabs".to_string());
+        }
+        if lower == "xsplit.core.exe" {
+            return Some("XSplit".to_string());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn visible_window_titles() -> Vec<(u32, String)> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) != 0 {
+            let len = GetWindowTextLengthW(hwnd);
+            if len > 0 {
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 {
+                    let mut buf = vec![0u16; (len + 1) as usize];
+                    let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+                    if copied > 0 {
+                        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+                        let list = &mut *(lparam as *mut Vec<(u32, String)>);
+                        list.push((pid, title));
+                    }
+                }
+            }
+        }
+        1
+    }
+
+    let mut titles: Vec<(u32, String)> = Vec::new();
+    unsafe {
+        EnumWindows(Some(enum_proc), &mut titles as *mut Vec<(u32, String)> as LPARAM);
+    }
+    titles
+}
+
+#[tauri::command]
+fn detect_listening_music() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut sys = System::new();
+        sys.refresh_processes(ProcessesToUpdate::All, true);
+        let players = [
+            "spotify.exe",
+            "yandexmusic.exe",
+            "yandex music.exe",
+            "aimp.exe",
+            "foobar2000.exe",
+            "musicbee.exe",
+            "applemusic.exe",
+        ];
+        let ignored_titles = [
+            "spotify",
+            "spotify free",
+            "spotify premium",
+            "яндекс музыка",
+            "yandex music",
+            "aimp",
+            "foobar2000",
+            "musicbee",
+            "apple music",
+            "angle",
+            "drag",
+        ];
+        let titles = visible_window_titles();
+        for (pid, raw_title) in titles {
+            let title = raw_title.trim();
+            if title.is_empty() {
+                continue;
+            }
+            let lower_title = title.to_ascii_lowercase();
+            if ignored_titles.contains(&lower_title.as_str()) {
+                continue;
+            }
+            if !title.contains(" - ") && !title.contains(" — ") {
+                continue;
+            }
+            if let Some(proc_info) = sys.process(sysinfo::Pid::from_u32(pid)) {
+                let proc_name = proc_info.name().to_string_lossy().to_ascii_lowercase();
+                if players.contains(&proc_name.as_str()) {
+                    let cleaned = title
+                        .trim_end_matches(" - AIMP")
+                        .trim_end_matches(" - foobar2000")
+                        .trim_end_matches(" - MusicBee")
+                        .trim_end_matches(" — Яндекс Музыка")
+                        .trim_end_matches(" - Яндекс Музыка")
+                        .trim();
+                    if !cleaned.is_empty() {
+                        return Some(cleaned.chars().take(64).collect());
+                    }
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn visible_window_pids() -> std::collections::HashSet<u32> {
     use std::collections::HashSet;
@@ -206,6 +324,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             detect_running_game,
+            detect_streaming_software,
+            detect_listening_music,
             list_running_processes,
             set_close_to_tray,
             set_unread_badge,

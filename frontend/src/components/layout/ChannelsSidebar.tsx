@@ -16,6 +16,7 @@ import {
   MessagesSquare,
   Mic,
   MicOff,
+  Music,
   Pencil,
   PhoneCall,
   PhoneOff,
@@ -80,8 +81,27 @@ export function ChannelsSidebar() {
     muteChannelFor,
     markChannelAsRead,
     mutedServers,
-    toggleMuteServer
+    toggleMuteServer,
+    channelsSidebarWidth,
+    setChannelsSidebarWidth
   } = useAppStore();
+
+  const startResizeSidebar = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = channelsSidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      setChannelsSidebarWidth(startW + (ev.clientX - startX));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const [voiceCtx, setVoiceCtx] = useState<{ x: number; y: number; userId: string } | null>(null);
   const [channelCtx, setChannelCtx] = useState<{ x: number; y: number; channel: ServerChannel } | null>(null);
@@ -365,9 +385,21 @@ export function ChannelsSidebar() {
                         <span className="truncate">В голосовом чате</span>
                       </div>
                     ) : isOtherOnline && otherActivity ? (
-                      <div className="text-[11px] text-indigo-300 flex items-center gap-1 truncate leading-tight">
-                        <Gamepad2 className="w-3 h-3 flex-shrink-0" />
-                        <span className="truncate">Играет в {otherActivity.name}</span>
+                      <div
+                        className={cn(
+                          'text-[11px] flex items-center gap-1 truncate leading-tight',
+                          otherActivity.type === 'listening' ? 'text-emerald-300' : 'text-indigo-300'
+                        )}
+                      >
+                        {otherActivity.type === 'listening' ? (
+                          <Music className="w-3 h-3 flex-shrink-0" />
+                        ) : (
+                          <Gamepad2 className="w-3 h-3 flex-shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {otherActivity.type === 'listening' ? 'Слушает ' : 'Играет в '}
+                          {otherActivity.name}
+                        </span>
                       </div>
                     ) : other?.customStatus ? (
                       <div className="text-[11px] text-discord-gray-400 truncate leading-tight">
@@ -967,7 +999,15 @@ export function ChannelsSidebar() {
   };
 
   return (
-    <div className="w-[240px] bg-[var(--bg-secondary)] flex flex-col flex-shrink-0 relative">
+    <div
+      style={{ '--channels-sidebar-w': `${channelsSidebarWidth}px` } as React.CSSProperties}
+      className="w-[240px] md:w-[var(--channels-sidebar-w)] bg-[var(--bg-secondary)] flex flex-col flex-shrink-0 relative"
+    >
+      <div
+        onMouseDown={startResizeSidebar}
+        title="Потяните, чтобы изменить ширину списка каналов"
+        className="hidden md:block absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-discord-blue/50 active:bg-discord-blue transition-colors z-30"
+      />
       {/* Server Header */}
       <div className="relative" ref={menuRef}>
         {(() => {
