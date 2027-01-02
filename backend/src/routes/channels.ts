@@ -115,7 +115,12 @@ channelsRouter.get('/:channelId/pins', (req, res) => {
 
 channelsRouter.post('/:channelId/read', (req, res) => {
   const channelId = String(req.params.channelId);
-  const lastReadAt = markChannelRead(req.user!.id, channelId, Date.now());
+  const rawTs = req.body?.lastReadAt;
+  const ts =
+    typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs >= 0
+      ? Math.floor(rawTs)
+      : Date.now();
+  const lastReadAt = markChannelRead(req.user!.id, channelId, ts);
   res.json({ lastReadAt });
 });
 

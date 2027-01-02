@@ -89,8 +89,14 @@ function App() {
     clearSystemToast,
     streamerMode,
     setStreamerMode,
-    keybinds
+    keybinds,
+    uiScale,
+    setUiScale
   } = useAppStore();
+
+  useEffect(() => {
+    document.documentElement.style.fontSize = `${(uiScale / 100) * 16}px`;
+  }, [uiScale]);
 
   // Check due message reminders every 5 seconds
   useEffect(() => {
@@ -366,11 +372,20 @@ function App() {
       } else if (matchesKeybind(e, keybinds.toggleStreamerMode)) {
         e.preventDefault();
         setStreamerMode(!streamerMode);
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        setUiScale(uiScale + 5);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '-') {
+        e.preventDefault();
+        setUiScale(uiScale - 5);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+        e.preventDefault();
+        setUiScale(100);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentUser, toggleMute, toggleDeafen, isQuickSwitcherOpen, setQuickSwitcherOpen, keybinds, streamerMode, setStreamerMode]);
+  }, [currentUser, toggleMute, toggleDeafen, isQuickSwitcherOpen, setQuickSwitcherOpen, keybinds, streamerMode, setStreamerMode, uiScale, setUiScale]);
 
   useEffect(() => {
     if (token && currentUser?.id) {

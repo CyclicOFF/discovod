@@ -956,9 +956,10 @@ export const api = {
     return request<{ messages: any[] }>(`/channels/${encodeURIComponent(channelId)}/pins`);
   },
 
-  markChannelRead(channelId: string) {
+  markChannelRead(channelId: string, lastReadAt?: number) {
     return request<{ lastReadAt: number }>(`/channels/${encodeURIComponent(channelId)}/read`, {
-      method: 'POST'
+      method: 'POST',
+      body: lastReadAt !== undefined ? JSON.stringify({ lastReadAt }) : undefined
     });
   },
 

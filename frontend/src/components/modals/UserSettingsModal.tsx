@@ -85,7 +85,9 @@ export function UserSettingsModal() {
     setStreamerAutoDetect,
     keybinds,
     setKeybind,
-    resetKeybinds
+    resetKeybinds,
+    uiScale,
+    setUiScale
   } = useAppStore();
   const [recordingKeybind, setRecordingKeybind] = useState<keyof typeof keybinds | null>(null);
   const [activeTab, setActiveTab] = useState('account');
@@ -2154,6 +2156,27 @@ export function UserSettingsModal() {
                       )}
                     >
                       {sz}px
+                    </button>
+                  ))}
+                </div>
+
+                <div className="text-xs font-bold uppercase text-discord-gray-400 mb-2">
+                  Масштаб интерфейса — {uiScale}% <span className="font-normal normal-case text-discord-gray-400/80">(Ctrl + / − / 0)</span>
+                </div>
+                <div className="flex flex-wrap gap-2 mb-6">
+                  {[90, 95, 100, 105, 110, 115, 120].map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setUiScale(sc)}
+                      className={cn(
+                        'px-3 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer',
+                        uiScale === sc
+                          ? 'bg-discord-blue text-white'
+                          : 'bg-[#1e1f22] text-gray-300 hover:bg-discord-gray-700'
+                      )}
+                    >
+                      {sc}%
                     </button>
                   ))}
                 </div>

@@ -6,6 +6,9 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  Download,
+  GitBranch,
+  Mail,
   ChevronRight,
   Clock,
   Copy,
@@ -243,7 +246,9 @@ export function ChatArea() {
     toggleBookmark,
     readStates,
     markChannelAsRead,
+    markChannelUnreadFrom,
     unreadDividerAt,
+    clearUnreadDivider,
     slowmodeUntil,
     setSlowmodeCooldown,
     setActiveServer,
@@ -339,6 +344,9 @@ export function ChatArea() {
 
   // Threads drawer
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threadsBrowserOpen, setThreadsBrowserOpen] = useState(false);
+  const [threadsSearch, setThreadsSearch] = useState('');
+  const [threadMentionQuery, setThreadMentionQuery] = useState<string | null>(null);
   const [threadInput, setThreadInput] = useState('');
 
   // Focused DM call video/screen share
@@ -1840,6 +1848,31 @@ export function ChatArea() {
               <Search className="w-5 h-5" />
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                setThreadsBrowserOpen((v) => !v);
+                setHeaderMoreOpen(false);
+              }}
+              title="Активные ветки канала"
+              className={cn(
+                'relative hidden sm:flex items-center hover:text-gray-200 cursor-pointer transition-colors active:scale-95 p-1 rounded hover:bg-white/[0.06]',
+                threadsBrowserOpen && 'text-white bg-white/[0.06]'
+              )}
+            >
+              <GitBranch className="w-4.5 h-4.5" />
+              {(() => {
+                const count = messages.filter(
+                  (m) => m.type !== 'divider' && (messagesByChannel[`thread:${m.id}`] || []).length > 0
+                ).length;
+                return count > 0 ? (
+                  <span className="ml-1 text-[10px] font-bold px-1 rounded bg-discord-blue/30 text-[#c9d1ff] tabular-nums">
+                    {count}
+                  </span>
+                ) : null;
+              })()}
+            </button>
+
             <form onSubmit={handleSearchSubmit} className="relative hidden sm:block">
               <>
                 <input
@@ -1946,6 +1979,62 @@ export function ChatArea() {
                       <Trash2 className="w-4 h-4" />
                       <span>Очистить сообщения (Purge)</span>
                     </button>
+                  )}
+
+                  {activeChannelId && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          const rows = messages.filter((m) => m.type !== 'divider');
+                          const lines = rows.map((m) => {
+                            const dt = m.createdAt ? new Date(m.createdAt).toLocaleString('ru-RU') : m.timestamp;
+                            const att = (m.attachments || []).map((a) => ` [${a.name}: ${a.url}]`).join('');
+                            return `[${dt}] ${m.author?.name || 'Пользователь'}: ${m.content}${att}`;
+                          });
+                          const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `discovod-${channelName}-${new Date().toISOString().slice(0, 10)}.txt`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 text-discord-gray-400" />
+                        <span>Экспорт истории (.txt)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          const rows = messages
+                            .filter((m) => m.type !== 'divider')
+                            .map((m) => ({
+                              id: m.id,
+                              author: m.author?.name || 'Пользователь',
+                              content: m.content,
+                              createdAt: m.createdAt,
+                              attachments: m.attachments || []
+                            }));
+                          const blob = new Blob([JSON.stringify({ channel: channelName, messages: rows }, null, 2)], {
+                            type: 'application/json;charset=utf-8'
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `discovod-${channelName}-${new Date().toISOString().slice(0, 10)}.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-gray-200 hover:bg-white/[0.07] text-left cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 text-discord-gray-400" />
+                        <span>Экспорт истории (.json)</span>
+                      </button>
+                    </>
                   )}
 
                   {isDm && (
@@ -2239,24 +2328,50 @@ export function ChatArea() {
               : undefined;
             const firstUnreadId = firstUnread?.id;
 
-            return messages.map((msg, idx) => {
-              if (msg.type === 'divider') {
-                return <DateDivider key={msg.id} date={msg.date!} />;
-              }
-              const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
-              const showUnreadHere = msg.id === firstUnreadId;
-              const computedGroupStart = shouldStartMessageGroup(msg, prevMsg, showUnreadHere);
-              const threadMsgs = messagesByChannel[`thread:${msg.id}`] || [];
-              return (
-                <React.Fragment key={msg.id}>
-                  {showUnreadHere && (
-                    <div className="flex items-center gap-2 px-4 my-2 select-none">
-                      <div className="flex-1 h-[1px] bg-[#f23f43]" />
-                      <span className="px-1.5 py-0.5 rounded bg-[#f23f43] text-[10px] font-bold uppercase text-white leading-none tracking-wider">
-                        НОВОЕ
-                      </span>
-                    </div>
-                  )}
+            return (
+              <>
+                {firstUnreadId && activeChannelId && (
+                  <div className="sticky top-0 z-20 mx-3 mb-2 px-3 py-1.5 rounded-lg bg-[#5865f2] text-white text-xs font-medium flex items-center justify-between gap-3 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.getElementById('unread-divider');
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className="hover:underline cursor-pointer truncate"
+                    >
+                      Есть непрочитанные сообщения — перейти к новым
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearUnreadDivider(activeChannelId);
+                        markChannelAsRead(activeChannelId);
+                      }}
+                      className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-[11px] font-semibold cursor-pointer flex-shrink-0"
+                    >
+                      Прочитано
+                    </button>
+                  </div>
+                )}
+                {messages.map((msg, idx) => {
+                  if (msg.type === 'divider') {
+                    return <DateDivider key={msg.id} date={msg.date!} />;
+                  }
+                  const prevMsg = idx > 0 ? messages[idx - 1] : undefined;
+                  const showUnreadHere = msg.id === firstUnreadId;
+                  const computedGroupStart = shouldStartMessageGroup(msg, prevMsg, showUnreadHere);
+                  const threadMsgs = messagesByChannel[`thread:${msg.id}`] || [];
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {showUnreadHere && (
+                        <div id="unread-divider" className="flex items-center gap-2 px-4 my-2 select-none">
+                          <div className="flex-1 h-[1px] bg-[#f23f43]" />
+                          <span className="px-1.5 py-0.5 rounded bg-[#f23f43] text-[10px] font-bold uppercase text-white leading-none tracking-wider">
+                            НОВОЕ
+                          </span>
+                        </div>
+                      )}
                   <MessageItem
                     message={msg}
                     repliedMessage={msg.replyToId ? messagesById.get(msg.replyToId) : undefined}
@@ -2291,7 +2406,9 @@ export function ChatArea() {
                   />
                 </React.Fragment>
               );
-            });
+            })}
+              </>
+            );
           })()}
 
           <div ref={messagesEndRef} className="h-4 flex-shrink-0"></div>
@@ -3298,11 +3415,46 @@ export function ChatArea() {
               )}
             </div>
 
-            <form onSubmit={handleSendThreadMessage} className="p-3 border-t border-white/[0.06] flex items-center gap-2 flex-shrink-0">
+            <form onSubmit={handleSendThreadMessage} className="p-3 border-t border-white/[0.06] flex items-center gap-2 flex-shrink-0 relative">
+              {threadMentionQuery !== null && (() => {
+                const q = threadMentionQuery.toLowerCase();
+                const candidates = users
+                  .filter(
+                    (u) =>
+                      !q ||
+                      u.username.toLowerCase().includes(q) ||
+                      u.displayName.toLowerCase().includes(q)
+                  )
+                  .slice(0, 6);
+                if (candidates.length === 0) return null;
+                return (
+                  <div className="absolute bottom-14 left-3 right-3 bg-[#1e1f22] border border-white/[0.1] rounded-xl shadow-2xl p-1 flex flex-col gap-0.5 z-30">
+                    {candidates.map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => {
+                          setThreadInput((prev) => prev.replace(/@([a-zA-Z0-9а-яА-ЯёЁ._-]*)$/, `@${u.username} `));
+                          setThreadMentionQuery(null);
+                        }}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.08] text-left cursor-pointer"
+                      >
+                        <span className="text-xs font-semibold text-white truncate">{u.displayName}</span>
+                        <span className="text-[11px] text-discord-gray-400 truncate">@{u.username}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
               <input
                 type="text"
                 value={threadInput}
-                onChange={(e) => setThreadInput(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setThreadInput(val);
+                  const m = val.match(/@([a-zA-Z0-9а-яА-ЯёЁ._-]*)$/);
+                  setThreadMentionQuery(m ? m[1] : null);
+                }}
                 placeholder="Ответить в ветке..."
                 className="flex-1 h-9 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-gray-100 placeholder-discord-gray-400 outline-none focus:ring-2 focus:ring-discord-blue/60"
               />
@@ -3314,6 +3466,86 @@ export function ChatArea() {
                 <Send className="w-4 h-4" />
               </button>
             </form>
+          </div>
+        );
+      })()}
+
+      {/* Threads Browser Modal */}
+      {threadsBrowserOpen && (() => {
+        const q = threadsSearch.trim().toLowerCase();
+        const threads = messages
+          .filter((m) => m.type !== 'divider')
+          .map((m) => {
+            const list = messagesByChannel[`thread:${m.id}`] || [];
+            const lastTs = list.length > 0 ? list[list.length - 1].createdAt || 0 : 0;
+            return { root: m, count: list.length, lastTs };
+          })
+          .filter((t) => t.count > 0)
+          .filter((t) => !q || (t.root.content || '').toLowerCase().includes(q) || (t.root.author?.name || '').toLowerCase().includes(q))
+          .sort((a, b) => b.lastTs - a.lastTs);
+
+        return (
+          <div
+            onClick={() => setThreadsBrowserOpen(false)}
+            className="fixed inset-0 z-[275] flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4 animate-backdrop-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[480px] max-h-[75vh] bg-[#1e1f24] border border-white/[0.08] rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-modal-in"
+            >
+              <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-white text-sm">
+                  <GitBranch className="w-4 h-4 text-discord-blue" />
+                  <span>Активные ветки — #{channelName}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setThreadsBrowserOpen(false)}
+                  className="text-discord-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-3 border-b border-white/[0.06]">
+                <input
+                  type="text"
+                  value={threadsSearch}
+                  onChange={(e) => setThreadsSearch(e.target.value)}
+                  placeholder="Поиск по веткам..."
+                  className="w-full h-9 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-xs text-white outline-none focus:border-discord-blue"
+                />
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
+                {threads.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-discord-gray-400">
+                    В этом канале пока нет активных веток.
+                  </div>
+                ) : (
+                  threads.map((t) => (
+                    <button
+                      key={t.root.id}
+                      type="button"
+                      onClick={() => {
+                        setThreadsBrowserOpen(false);
+                        setSearchOpen(false);
+                        setActiveThreadId(t.root.id);
+                      }}
+                      className="text-left p-3 rounded-xl bg-[#25262d] hover:bg-[#2f313a] border border-white/[0.06] transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-xs font-bold text-white truncate">{t.root.author?.name || 'Участник'}</span>
+                        <span className="text-[11px] font-semibold text-[#99a5ff] flex-shrink-0">
+                          {t.count} отв.
+                        </span>
+                      </div>
+                      <div className="text-xs text-discord-gray-300 line-clamp-2">
+                        {t.root.content || 'Вложение / Опрос'}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         );
       })()}
@@ -3457,6 +3689,18 @@ export function ChatArea() {
             <span className="font-medium">Открыть ветку</span>
             <MessageSquare className="w-4 h-4" />
           </div>
+          {activeChannelId && ctxMessage.createdAt && (
+            <div
+              className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
+              onClick={() => {
+                markChannelUnreadFrom(activeChannelId, ctxMessage.createdAt!);
+                setContextMenu(null);
+              }}
+            >
+              <span className="font-medium">Пометить как непрочитанное</span>
+              <Mail className="w-4 h-4" />
+            </div>
+          )}
           <div
             className="flex items-center justify-between px-2 py-1.5 rounded text-sm text-discord-gray-300 hover:bg-discord-blue hover:text-white cursor-pointer transition-colors"
             onClick={() => {

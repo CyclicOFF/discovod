@@ -1856,4 +1856,17 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     });
     assert.equal(compRes.status, 200);
   });
+
+  test('v1.9.1: POST /api/channels/:id/read accepts custom lastReadAt for mark-as-unread', async () => {
+    const firstTextCh = createdServer.channels.find((c) => c.type === 'text');
+    const customTs = 1700000000000;
+    const res = await fetch(`${baseUrl}/api/channels/${firstTextCh.id}/read`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ lastReadAt: customTs })
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.lastReadAt, customTs);
+  });
 });

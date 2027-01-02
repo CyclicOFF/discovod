@@ -688,9 +688,13 @@ interface AppState {
 
   readStates: Record<string, number>;
   setReadStates: (readStates: Record<string, number>) => void;
-  markChannelAsRead: (channelId: string) => void;
+  markChannelAsRead: (channelId: string, atTimestamp?: number) => void;
+  markChannelUnreadFrom: (channelId: string, createdAt: number) => void;
   unreadDividerAt: Record<string, number>;
   clearUnreadDivider: (channelId: string) => void;
+
+  uiScale: number;
+  setUiScale: (scale: number) => void;
 
   favoriteGifs: FavoriteGif[];
   setFavoriteGifs: (gifs: FavoriteGif[]) => void;
@@ -1580,10 +1584,10 @@ export const useAppStore = create<AppState>((set) => ({
 
   readStates: {},
   setReadStates: (readStates) => set({ readStates }),
-  markChannelAsRead: (channelId) =>
+  markChannelAsRead: (channelId, atTimestamp) =>
     set((state) => {
-      const ts = Date.now();
-      api.markChannelRead(channelId).catch(() => {});
+      const ts = atTimestamp ?? Date.now();
+      api.markChannelRead(channelId, atTimestamp).catch(() => {});
       return {
         readStates: {
           ...state.readStates,
@@ -1591,6 +1595,40 @@ export const useAppStore = create<AppState>((set) => ({
         }
       };
     }),
+  markChannelUnreadFrom: (channelId, createdAt) =>
+    set((state) => {
+      const ts = Math.max(0, Math.floor(createdAt) - 1);
+      api.markChannelRead(channelId, ts).catch(() => {});
+      return {
+        readStates: {
+          ...state.readStates,
+          [channelId]: ts
+        },
+        unreadDividerAt: {
+          ...state.unreadDividerAt,
+          [channelId]: ts
+        }
+      };
+    }),
+
+  uiScale: (() => {
+    try {
+      const n = Number(localStorage.getItem('discovod_ui_scale'));
+      if (Number.isFinite(n) && n >= 90 && n <= 120) return n;
+    } catch {
+      // ignore
+    }
+    return 100;
+  })(),
+  setUiScale: (scale) => {
+    const clamped = Math.max(90, Math.min(120, Math.round(scale / 5) * 5));
+    try {
+      localStorage.setItem('discovod_ui_scale', String(clamped));
+    } catch {
+      // ignore
+    }
+    set({ uiScale: clamped });
+  },
 
   unreadDividerAt: {},
   clearUnreadDivider: (channelId) =>
