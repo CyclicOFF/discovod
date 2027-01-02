@@ -109,12 +109,14 @@ channelsRouter.post('/:channelId/attachments', handleAttachmentsUpload, (req, re
     } catch {
       // ignore
     }
+    const isSpoiler = originalName.startsWith('SPOILER_');
     return {
       id: crypto.randomUUID(),
       url: `/uploads/attachments/${f.filename}`,
       name: originalName.slice(0, 120),
       size: f.size,
-      mimeType: f.mimetype || 'application/octet-stream'
+      mimeType: f.mimetype || 'application/octet-stream',
+      ...(isSpoiler ? { spoiler: true } : {})
     };
   });
 

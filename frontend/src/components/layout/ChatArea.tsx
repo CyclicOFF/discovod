@@ -43,6 +43,7 @@ import {
   Users,
   Video,
   VideoOff,
+  Volume2,
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
@@ -260,7 +261,7 @@ export function ChatArea() {
   const [stickerOpen, setStickerOpen] = useState(false);
 
   // Pending file attachments
-  const [pendingFiles, setPendingFiles] = useState<Array<{ file: File; previewUrl?: string }>>([]);
+  const [pendingFiles, setPendingFiles] = useState<Array<{ file: File; previewUrl?: string; spoiler?: boolean }>>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -296,8 +297,9 @@ export function ChatArea() {
   // Pagination
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Mentions & emoji autocomplete
+  // Mentions & emoji & channel autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [channelQuery, setChannelQuery] = useState<string | null>(null);
   const [emojiQuery, setEmojiQuery] = useState<string | null>(null);
 
   // Voice message recording (hybrid hold-to-record + lock + live waveform)
@@ -450,6 +452,7 @@ export function ChatArea() {
       setEditingMessageId(null);
       setPinsOpen(false);
       setMentionQuery(null);
+      setChannelQuery(null);
       setActiveThreadId(null);
       setThreadInput('');
       setIsScrolledUp(false);
@@ -542,9 +545,17 @@ export function ChatArea() {
       setChannelDraft(activeChannelId, val);
     }
 
-    // Check mention token at end of input
-    const m = val.match(/@([a-zA-Z0-9_.-]*)$/);
+    // Check mention token at end of input (supports Cyrillic for role names)
+    const m = val.match(/@([a-zA-Z0-9а-яА-ЯёЁ_.-]*)$/);
     setMentionQuery(m ? m[1].toLowerCase() : null);
+
+    // Check #channel mention token at end of input (servers only)
+    if (!isDm && activeServer) {
+      const chMatch = val.match(/(?:^|\s)#([a-zA-Z0-9а-яА-ЯёЁ_-]*)$/);
+      setChannelQuery(chMatch ? chMatch[1].toLowerCase() : null);
+    } else {
+      setChannelQuery(null);
+    }
 
     // Check :emoji: token at end of input
     const emMatch = val.match(/(?:^|\s):([a-zA-Z0-9_]{2,32})$/);
@@ -559,8 +570,14 @@ export function ChatArea() {
   };
 
   const insertMention = (username: string) => {
-    setInputValue((prev) => prev.replace(/@([a-zA-Z0-9_.-]*)$/, `@${username} `));
+    setInputValue((prev) => prev.replace(/@([a-zA-Z0-9а-яА-ЯёЁ_.-]*)$/, `@${username} `));
     setMentionQuery(null);
+    inputRef.current?.focus();
+  };
+
+  const insertChannelMention = (name: string) => {
+    setInputValue((prev) => prev.replace(/#([a-zA-Z0-9а-яА-ЯёЁ_-]*)$/, `#${name} `));
+    setChannelQuery(null);
     inputRef.current?.focus();
   };
 
@@ -569,6 +586,21 @@ export function ChatArea() {
     setEmojiQuery(null);
     inputRef.current?.focus();
   };
+
+  const channelCandidates = (() => {
+    if (channelQuery === null || isDm || !activeServer) return [];
+    const catById = new Map((activeServer.categories || []).map((c) => [c.id, c.name]));
+    return activeServer.channels
+      .filter((ch) => ch.name.toLowerCase().includes(channelQuery))
+      .slice(0, 6)
+      .map((ch) => ({
+        id: ch.id,
+        name: ch.name,
+        type: ch.type,
+        isPrivate: ch.isPrivate,
+        categoryName: ch.categoryId ? catById.get(ch.categoryId) || '' : ''
+      }));
+  })();
 
   const mentionCandidates = (() => {
     if (mentionQuery === null) return [];
@@ -582,10 +614,24 @@ export function ChatArea() {
       username: string;
       displayName: string;
       avatarUrl?: string | null;
+      roleColor?: string;
+      isRole?: boolean;
       isSpecial?: boolean;
     }> = [
       { key: 'everyone', username: 'everyone', displayName: 'Уведомить всех', isSpecial: true }
     ];
+    if (activeServer && !isDm) {
+      for (const r of activeServer.roles || []) {
+        if (!r.name || r.name.toLowerCase() === 'everyone' || r.name.toLowerCase() === '@everyone') continue;
+        list.push({
+          key: `role:${r.id}`,
+          username: r.name,
+          displayName: 'Роль',
+          roleColor: r.color || '#5865f2',
+          isRole: true
+        });
+      }
+    }
     const seen = new Set<string>();
     const userPool = currentUser ? [...users, currentUser] : users;
     for (const u of userPool) {
@@ -604,7 +650,7 @@ export function ChatArea() {
           c.username.toLowerCase().includes(mentionQuery) ||
           c.displayName.toLowerCase().includes(mentionQuery)
       )
-      .slice(0, 6);
+      .slice(0, 8);
   })();
 
   const searchFromMatch = searchQuery.match(/(?:^|\s)(?:от|from):\s*@?([^\s]*)$/i);
@@ -729,7 +775,11 @@ export function ChatArea() {
       try {
         const res = await api.uploadAttachments(
           activeChannelId,
-          pendingFiles.map((p) => p.file),
+          pendingFiles.map((p) =>
+            p.spoiler && !p.file.name.startsWith('SPOILER_')
+              ? new File([p.file], `SPOILER_${p.file.name}`, { type: p.file.type })
+              : p.file
+          ),
           (pct) => setUploadProgress(pct)
         );
         uploadedAttachments = res.attachments;
@@ -760,6 +810,7 @@ export function ChatArea() {
     }
     setReplyTo(null);
     setMentionQuery(null);
+    setChannelQuery(null);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -771,6 +822,11 @@ export function ChatArea() {
     if (mentionQuery !== null && mentionCandidates.length > 0 && e.key === 'Tab') {
       e.preventDefault();
       insertMention(mentionCandidates[0].username);
+      return;
+    }
+    if (channelQuery !== null && channelCandidates.length > 0 && e.key === 'Tab') {
+      e.preventDefault();
+      insertChannelMention(channelCandidates[0].name);
       return;
     }
     if (e.key === 'ArrowUp' && !inputValue.trim() && currentUser) {
@@ -2080,11 +2136,42 @@ export function ChatArea() {
             </div>
           )}
 
+          {/* #Channel autocomplete */}
+          {channelQuery !== null && channelCandidates.length > 0 && (
+            <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md animate-popout-in">
+              <div className="px-2 py-0.5 text-[10px] font-bold uppercase text-discord-gray-400">
+                Каналы
+              </div>
+              {channelCandidates.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => insertChannelMention(ch.name)}
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-gray-200 hover:bg-[#3f4147] text-left cursor-pointer transition-colors"
+                >
+                  {ch.type === 'voice' ? (
+                    <Volume2 className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                  ) : ch.isPrivate ? (
+                    <Lock className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                  ) : (
+                    <Hash className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />
+                  )}
+                  <span className="font-medium text-white truncate">{ch.name}</span>
+                  {ch.categoryName && (
+                    <span className="text-[11px] text-discord-gray-400 uppercase tracking-wide truncate ml-auto pl-2">
+                      {ch.categoryName}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Mention autocomplete */}
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div className="mb-1.5 bg-[#2b2d31] border border-[#1e1f22] rounded-lg shadow-xl p-1.5 flex flex-col gap-0.5 max-w-md">
               <div className="px-2 py-0.5 text-[10px] font-bold uppercase text-discord-gray-400">
-                Участники
+                Участники и роли
               </div>
               {mentionCandidates.map((c) => (
                 <button
@@ -2097,6 +2184,16 @@ export function ChatArea() {
                     <div className="w-7 h-7 rounded-full bg-discord-blue/25 text-discord-blue flex items-center justify-center text-sm font-bold flex-shrink-0">
                       @
                     </div>
+                  ) : c.isRole ? (
+                    <div
+                      style={{ backgroundColor: `${c.roleColor || '#5865f2'}33` }}
+                      className="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0"
+                    >
+                      <span
+                        style={{ backgroundColor: c.roleColor || '#5865f2' }}
+                        className="w-3 h-3 rounded-full"
+                      />
+                    </div>
                   ) : (
                     <div className="w-7 h-7 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
                       {c.avatarUrl ? (
@@ -2106,11 +2203,14 @@ export function ChatArea() {
                       )}
                     </div>
                   )}
-                  <span className="font-semibold text-white truncate">
-                    {c.isSpecial ? '@everyone' : c.displayName}
+                  <span
+                    style={c.isRole && c.roleColor ? { color: c.roleColor } : undefined}
+                    className="font-semibold text-white truncate"
+                  >
+                    {c.isSpecial ? '@everyone' : c.isRole ? `@${c.username}` : c.displayName}
                   </span>
                   <span className="text-xs text-discord-gray-400 truncate ml-auto pl-2">
-                    {c.isSpecial ? c.displayName : `@${c.username}`}
+                    {c.isSpecial || c.isRole ? c.displayName : `@${c.username}`}
                   </span>
                 </button>
               ))}
@@ -2125,18 +2225,47 @@ export function ChatArea() {
                   <div key={`${item.file.name}-${idx}`} className="relative w-28 flex-shrink-0 bg-[var(--bg-tertiary)] rounded-md p-2 flex flex-col items-center">
                     <button
                       type="button"
+                      onClick={() =>
+                        setPendingFiles((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, spoiler: !p.spoiler } : p))
+                        )
+                      }
+                      title={item.spoiler ? 'Убрать спойлер' : 'Пометить как спойлер'}
+                      className={cn(
+                        'absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full flex items-center justify-center cursor-pointer z-10 transition-colors',
+                        item.spoiler
+                          ? 'bg-amber-500 text-black'
+                          : 'bg-[#1e1f22] text-gray-200 hover:bg-[#35373c] border border-white/15'
+                      )}
+                    >
+                      {item.spoiler ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => removePendingFile(idx)}
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer"
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer z-10"
                     >
                       <X className="w-3 h-3" />
                     </button>
-                    {item.previewUrl ? (
-                      <img src={item.previewUrl} alt={item.file.name} className="w-full h-16 object-cover rounded mb-1" />
-                    ) : (
-                      <div className="w-full h-16 flex items-center justify-center mb-1">
-                        <FileText className="w-8 h-8 text-discord-blue" />
-                      </div>
-                    )}
+                    <div className="relative w-full h-16 mb-1 overflow-hidden rounded flex items-center justify-center">
+                      {item.previewUrl ? (
+                        <img
+                          src={item.previewUrl}
+                          alt={item.file.name}
+                          className={cn(
+                            'w-full h-full object-cover rounded transition-all',
+                            item.spoiler && 'blur-md brightness-50 scale-110'
+                          )}
+                        />
+                      ) : (
+                        <FileText className={cn('w-8 h-8 text-discord-blue', item.spoiler && 'opacity-40')} />
+                      )}
+                      {item.spoiler && (
+                        <span className="absolute px-1.5 py-0.5 rounded bg-black/85 text-[9px] font-bold uppercase tracking-wider text-white">
+                          СПОЙЛЕР
+                        </span>
+                      )}
+                    </div>
                     <div className="text-[11px] text-gray-300 truncate w-full text-center">{item.file.name}</div>
                   </div>
                 ))}

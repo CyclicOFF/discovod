@@ -79,6 +79,7 @@ export function MessageItem({
 }: MessageProps) {
   const { setUserPopout, users, servers, activeServerId, activeChannelId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif, relationships, openLightbox } = useAppStore();
   const [showBlocked, setShowBlocked] = useState(false);
+  const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
@@ -797,36 +798,58 @@ export function MessageItem({
       {message.attachments && message.attachments.length > 0 && (() => {
         const imageAtts = message.attachments.filter((a) => a.mimeType?.startsWith('image/'));
         const otherAtts = message.attachments.filter((a) => !a.mimeType?.startsWith('image/'));
+        const isAttSpoiler = (att: (typeof message.attachments)[number]) =>
+          Boolean(att.spoiler || att.name?.startsWith('SPOILER_'));
+        const cleanAttName = (name: string) => name.replace(/^SPOILER_/, '');
         const renderImageAtt = (att: (typeof imageAtts)[number], isGrid: boolean) => {
           const url = resolveAssetUrl(att.url) || att.url;
           const isGif = att.mimeType === 'image/gif' || url.toLowerCase().includes('.gif');
           const isFavGif = isGif && favoriteGifs.some((f) => f.url === att.url || f.url === url);
+          const hiddenSpoiler = isAttSpoiler(att) && !revealedSpoilers[att.id];
+          const displayName = cleanAttName(att.name);
           return (
             <div
               key={att.id}
+              onClick={
+                hiddenSpoiler
+                  ? (e) => {
+                      e.stopPropagation();
+                      setRevealedSpoilers((prev) => ({ ...prev, [att.id]: true }));
+                    }
+                  : undefined
+              }
               className={cn(
                 'relative group/gif overflow-hidden',
-                isGrid ? 'w-full h-[180px] bg-[#1e1f22]' : 'inline-block max-w-[420px] self-start'
+                isGrid ? 'w-full h-[180px] bg-[#1e1f22]' : 'inline-block max-w-[420px] self-start rounded-md',
+                hiddenSpoiler && 'cursor-pointer'
               )}
             >
               <img
                 src={url}
-                alt={att.name}
-                onClick={() => openChannelImage(url, att.name)}
+                alt={displayName}
+                onClick={hiddenSpoiler ? undefined : () => openChannelImage(url, displayName)}
                 className={cn(
-                  'cursor-zoom-in bg-[#1e1f22]',
+                  'bg-[#1e1f22] transition-all duration-200',
+                  hiddenSpoiler ? 'blur-2xl scale-110 brightness-50 pointer-events-none select-none' : 'cursor-zoom-in',
                   isGrid
-                    ? 'w-full h-full object-cover hover:opacity-95 transition-opacity'
+                    ? 'w-full h-full object-cover hover:opacity-95'
                     : 'max-w-full max-h-[320px] rounded-md object-contain border border-[#1e1f22]'
                 )}
               />
-              {isGif && (
+              {hiddenSpoiler && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                  <span className="px-3 py-1.5 rounded-full bg-[#111214]/90 border border-white/15 text-[11px] font-bold uppercase tracking-widest text-white shadow-lg">
+                    СПОЙЛЕР
+                  </span>
+                </div>
+              )}
+              {isGif && !hiddenSpoiler && (
                 <button
                   type="button"
                   title={isFavGif ? 'Убрать GIF из избранного' : 'Сохранить GIF в избранное'}
                   onClick={(e) => {
                     e.stopPropagation();
-                    toggleFavoriteGif({ url: att.url, previewUrl: att.url, title: att.name || 'GIF' });
+                    toggleFavoriteGif({ url: att.url, previewUrl: att.url, title: displayName || 'GIF' });
                   }}
                   className={cn(
                     'absolute top-2 right-2 p-1.5 rounded-md bg-black/70 hover:bg-black/90 transition-opacity cursor-pointer',
@@ -850,31 +873,80 @@ export function MessageItem({
             )}
             {otherAtts.map((att) => {
               const url = resolveAssetUrl(att.url) || att.url;
+              const hiddenSpoiler = isAttSpoiler(att) && !revealedSpoilers[att.id];
+              const displayName = cleanAttName(att.name);
               if (att.mimeType?.startsWith('video/')) {
                 return (
-                  <video
+                  <div
                     key={att.id}
-                    src={url}
-                    controls
-                    className="max-w-[480px] max-h-[320px] rounded-md bg-black border border-[#1e1f22]"
-                  />
+                    onClick={
+                      hiddenSpoiler
+                        ? (e) => {
+                            e.stopPropagation();
+                            setRevealedSpoilers((prev) => ({ ...prev, [att.id]: true }));
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      'relative inline-block max-w-[480px] rounded-md overflow-hidden bg-black border border-[#1e1f22]',
+                      hiddenSpoiler && 'cursor-pointer'
+                    )}
+                  >
+                    <video
+                      src={url}
+                      controls={!hiddenSpoiler}
+                      className={cn(
+                        'max-w-[480px] max-h-[320px] block transition-all duration-200',
+                        hiddenSpoiler && 'blur-2xl scale-110 brightness-50 pointer-events-none'
+                      )}
+                    />
+                    {hiddenSpoiler && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                        <span className="px-3 py-1.5 rounded-full bg-[#111214]/90 border border-white/15 text-[11px] font-bold uppercase tracking-widest text-white shadow-lg">
+                          СПОЙЛЕР
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 );
               }
               if (att.mimeType?.startsWith('audio/')) {
-                return <VoiceMessagePlayer key={att.id} url={url} name={att.name} />;
+                return <VoiceMessagePlayer key={att.id} url={url} name={displayName} />;
+              }
+              if (hiddenSpoiler) {
+                return (
+                  <button
+                    key={att.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRevealedSpoilers((prev) => ({ ...prev, [att.id]: true }));
+                    }}
+                    className="relative flex items-center gap-3 max-w-[380px] bg-[#1e1f22] hover:bg-[#2b2d31] border border-[#1e1f22] rounded-md p-3 transition-colors cursor-pointer text-left overflow-hidden"
+                  >
+                    <FileText className="w-7 h-7 text-discord-gray-400 flex-shrink-0 blur-[2px]" />
+                    <div className="min-w-0 flex-1 blur-[4px] select-none">
+                      <div className="text-sm font-medium text-gray-300 truncate">{displayName}</div>
+                      <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-[#111214]/95 border border-white/15 text-[10px] font-bold uppercase tracking-widest text-white flex-shrink-0">
+                      СПОЙЛЕР
+                    </span>
+                  </button>
+                );
               }
               return (
                 <a
                   key={att.id}
                   href={url}
-                  download={att.name}
+                  download={displayName}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-3 max-w-[380px] bg-[#2b2d31] hover:bg-[#313338] border border-[#1e1f22] rounded-md p-3 transition-colors"
                 >
                   <FileText className="w-7 h-7 text-discord-blue flex-shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-[#00a8fc] truncate">{att.name}</div>
+                    <div className="text-sm font-medium text-[#00a8fc] truncate">{displayName}</div>
                     <div className="text-[11px] text-discord-gray-400">{formatBytes(att.size)}</div>
                   </div>
                   <Download className="w-4 h-4 text-discord-gray-400 flex-shrink-0" />

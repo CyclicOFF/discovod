@@ -190,6 +190,7 @@ export interface MessageAttachment {
   name: string;
   size: number;
   mimeType: string;
+  spoiler?: boolean;
 }
 
 export interface MessageEmbed {
