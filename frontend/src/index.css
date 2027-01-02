@@ -397,3 +397,61 @@ html[data-keyboard-open="true"] .chat-input-bar {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Profile Decorations & Effects (v1.8.7) */
+@keyframes decor-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes effect-fall {
+  0% { transform: translate3d(0, -10%, 0) rotate(0deg); opacity: 0; }
+  12% { opacity: 0.9; }
+  85% { opacity: 0.7; }
+  100% { transform: translate3d(18px, 460px, 0) rotate(160deg); opacity: 0; }
+}
+@keyframes effect-aurora {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.decor-neon-ring {
+  border: 3px solid #a855f7;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.8), inset 0 0 8px rgba(56, 189, 248, 0.6);
+  animation: decor-spin 8s linear infinite;
+}
+.decor-sakura-ring {
+  border: 3px dashed #f472b6;
+  box-shadow: 0 0 10px rgba(244, 114, 182, 0.65);
+  animation: decor-spin 16s linear infinite;
+}
+.decor-cyber-ring {
+  border: 3px solid #22d3ee;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.85), 0 0 4px rgba(244, 63, 94, 0.8);
+}
+.decor-gold-ring {
+  border: 3px solid #facc15;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.75);
+}
+.decor-fire-ring {
+  border: 3px solid #f97316;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.85);
+}
+.decor-cosmic-ring {
+  border: 3px dotted #818cf8;
+  box-shadow: 0 0 14px rgba(129, 140, 248, 0.85);
+  animation: decor-spin 12s linear infinite;
+}
+.decor-emerald-ring {
+  border: 3px solid #10b981;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.75);
+}
+.effect-fall {
+  animation-name: effect-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.effect-aurora {
+  background: linear-gradient(120deg, rgba(16, 185, 129, 0.25), rgba(99, 102, 241, 0.25), rgba(236, 72, 153, 0.22));
+  background-size: 250% 250%;
+  animation: effect-aurora 9s ease-in-out infinite;
+}

@@ -5,6 +5,7 @@ import { api, resolveAssetUrl } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { useAppStore } from '../../store/useAppStore';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
+import { AvatarDecorationOverlay, ConnectionsList, ProfileEffectOverlay } from '../common/ProfileDecorations';
 import { MarkdownContent } from '../chat/MarkdownContent';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { StatusBadge } from '../common/StatusBadge';
@@ -68,15 +69,16 @@ export function UserProfileModal() {
 
   if (!profileModalUserId || !user) return null;
 
-  const displayName = user.displayName || user.username;
-  const avatarSrc = resolveAssetUrl(user.avatarUrl);
-  const bannerSrc = resolveAssetUrl(user.bannerUrl);
+  const activeServer = activeServerId && activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
+  const serverMember = activeServer?.members.find((m) => m.userId === user.id);
+  const displayName = serverMember?.nickname || user.displayName || user.username;
+  const avatarSrc = resolveAssetUrl(serverMember?.avatarUrl || user.avatarUrl);
+  const bannerSrc = resolveAssetUrl(serverMember?.bannerUrl || user.bannerUrl);
+  const effectiveBio = serverMember?.bio || user.bio;
   const bannerColor = user.bannerColor || '#5865F2';
   const theme = buildProfileThemeStyle(user.profileThemePrimary, user.profileThemeAccent);
 
   const mutualServers = servers.filter((s) => s.members.some((m) => m.userId === user.id));
-  const activeServer = activeServerId && activeServerId !== 'home' ? servers.find((s) => s.id === activeServerId) : undefined;
-  const serverMember = activeServer?.members.find((m) => m.userId === user.id);
   const memberRoles = serverMember && activeServer
     ? [...activeServer.roles]
         .filter((r) => serverMember.roleIds.includes(r.id))
@@ -127,10 +129,11 @@ export function UserProfileModal() {
         onClick={(e) => e.stopPropagation()}
         style={theme.hasTheme ? theme.cardStyle : undefined}
         className={cn(
-          'w-full h-full max-h-full md:h-auto md:max-w-[600px] md:max-h-[88vh] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border-2 flex flex-col animate-modal-in pt-safe md:pt-0',
+          'relative w-full h-full max-h-full md:h-auto md:max-w-[600px] md:max-h-[88vh] rounded-none md:rounded-2xl overflow-hidden shadow-[0_24px_72px_rgba(0,0,0,0.8)] border-0 md:border-2 flex flex-col animate-modal-in pt-safe md:pt-0',
           !theme.hasTheme && 'bg-[var(--bg-floating)] border-[var(--border-subtle)]'
         )}
       >
+        <ProfileEffectOverlay effect={user.profileEffect} />
         {/* Tall Banner */}
         <div className="h-[140px] relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
           {bannerSrc && <img src={bannerSrc} alt="Banner" className="w-full h-full object-cover" />}
@@ -150,6 +153,7 @@ export function UserProfileModal() {
             ) : (
               displayName.charAt(0).toUpperCase()
             )}
+            <AvatarDecorationOverlay decoration={user.avatarDecoration} />
             <StatusBadge
               status={user.status || 'online'}
               size={28}
@@ -357,6 +361,19 @@ export function UserProfileModal() {
                   </div>
                 )}
               </div>
+
+              {user.connections && user.connections.length > 0 && (
+                <div>
+                  <div className="text-xs font-bold uppercase text-discord-gray-400 mb-1.5">
+                    Связанные аккаунты
+                  </div>
+                  <ConnectionsList connections={user.connections} />
+                </div>
+              )}
+
+              {effectiveBio && (
+                <div className="sr-only">{effectiveBio}</div>
+              )}
 
               {memberRoles.length > 0 && (
                 <div>

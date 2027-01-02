@@ -14,6 +14,13 @@ export function resolveAssetUrl(url?: string | null): string | undefined {
 
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
 export type NameEffect = 'solid' | 'gradient' | 'neon' | 'toon' | 'pop' | 'gummy' | 'prism';
+export type ConnectionPlatform = 'steam' | 'github' | 'telegram' | 'spotify' | 'twitch';
+
+export interface UserConnection {
+  platform: ConnectionPlatform;
+  handle: string;
+  url: string;
+}
 
 export interface UserPublic {
   id: string;
@@ -51,6 +58,9 @@ export interface UserPublic {
     serverIds: string[];
     collapsed?: boolean;
   }>;
+  avatarDecoration?: string | null;
+  profileEffect?: string | null;
+  connections?: UserConnection[];
 }
 
 export type RelationshipStatus = 'friend' | 'pending_in' | 'pending_out' | 'blocked';
@@ -157,6 +167,9 @@ export interface ServerMember {
   roleIds: string[];
   timeoutUntil?: number | null;
   nickname?: string | null;
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
+  bio?: string | null;
 }
 
 export interface ChannelWebhook {
@@ -578,6 +591,9 @@ export const api = {
       clientThemeColor1: string | null;
       clientThemeColor2: string | null;
       clientThemeAngle: number | null;
+      avatarDecoration: string | null;
+      profileEffect: string | null;
+      connections: UserConnection[];
       serverFolders: Array<{
         id: string;
         name: string;
@@ -816,6 +832,34 @@ export const api = {
     return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/me/nickname`, {
       method: 'PUT',
       body: JSON.stringify({ nickname })
+    });
+  },
+
+  updateMyServerProfile(
+    serverId: string,
+    payload: { nickname?: string; bio?: string; avatarUrl?: null; bannerUrl?: null }
+  ) {
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/me/profile`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  uploadMyServerAvatar(serverId: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/me/avatar`, {
+      method: 'POST',
+      body: fd
+    });
+  },
+
+  uploadMyServerBanner(serverId: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ server: ServerFull }>(`/servers/${encodeURIComponent(serverId)}/members/me/banner`, {
+      method: 'POST',
+      body: fd
     });
   },
 

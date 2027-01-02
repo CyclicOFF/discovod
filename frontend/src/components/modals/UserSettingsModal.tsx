@@ -17,7 +17,12 @@ import {
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
-import type { BackupFileInfo, InviteCode, NameEffect, UserSession } from '../../lib/api';
+import type { BackupFileInfo, ConnectionPlatform, InviteCode, NameEffect, UserConnection, UserSession } from '../../lib/api';
+import {
+  AVATAR_DECORATIONS,
+  CONNECTION_PLATFORMS,
+  PROFILE_EFFECTS
+} from '../common/ProfileDecorations';
 import {
   disableWebPush,
   enableWebPush,
@@ -192,6 +197,17 @@ export function UserSettingsModal() {
   const [profileNameEffect, setProfileNameEffect] = useState<NameEffect | ''>('');
   const [profileNameColorPrimary, setProfileNameColorPrimary] = useState('#d6eef8');
   const [profileNameColorSecondary, setProfileNameColorSecondary] = useState('#3d4578');
+  const [profileDecoration, setProfileDecoration] = useState('none');
+  const [profileEffect, setProfileEffect] = useState('none');
+  const [profileConnections, setProfileConnections] = useState<UserConnection[]>([]);
+  const [newConnPlatform, setNewConnPlatform] = useState<ConnectionPlatform>('github');
+  const [newConnHandle, setNewConnHandle] = useState('');
+  const [newConnUrl, setNewConnUrl] = useState('');
+  const [profileScope, setProfileScope] = useState<'main' | 'server'>('main');
+  const [selectedProfileServerId, setSelectedProfileServerId] = useState('');
+  const [srvNick, setSrvNick] = useState('');
+  const [srvBio, setSrvBio] = useState('');
+  const [savingSrvProfile, setSavingSrvProfile] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -213,6 +229,9 @@ export function UserSettingsModal() {
     setProfileNameEffect(currentUser.nameEffect || '');
     setProfileNameColorPrimary(currentUser.nameColorPrimary || '#d6eef8');
     setProfileNameColorSecondary(currentUser.nameColorSecondary || '#3d4578');
+    setProfileDecoration(currentUser.avatarDecoration || 'none');
+    setProfileEffect(currentUser.profileEffect || 'none');
+    setProfileConnections(currentUser.connections || []);
   }, [currentUser]);
 
   useEffect(() => {
@@ -234,6 +253,9 @@ export function UserSettingsModal() {
         profileBannerColor.toLowerCase() !== (currentUser.bannerColor || '#5865F2').toLowerCase() ||
         profileThemePrimary.toLowerCase() !== (currentUser.profileThemePrimary || '').toLowerCase() ||
         profileThemeAccent.toLowerCase() !== (currentUser.profileThemeAccent || '').toLowerCase() ||
+        profileDecoration !== (currentUser.avatarDecoration || 'none') ||
+        profileEffect !== (currentUser.profileEffect || 'none') ||
+        JSON.stringify(profileConnections) !== JSON.stringify(currentUser.connections || []) ||
         profileNameEffect !== (currentUser.nameEffect || '') ||
         (Boolean(profileNameEffect) &&
           (profileNameColorPrimary.toLowerCase() !== (currentUser.nameColorPrimary || '#d6eef8').toLowerCase() ||
@@ -398,7 +420,10 @@ export function UserSettingsModal() {
         profileThemeAccent: profileThemeAccent.trim() || null,
         nameEffect: profileNameEffect || null,
         nameColorPrimary: profileNameEffect ? profileNameColorPrimary : null,
-        nameColorSecondary: profileNameEffect ? profileNameColorSecondary : null
+        nameColorSecondary: profileNameEffect ? profileNameColorSecondary : null,
+        avatarDecoration: profileDecoration === 'none' ? null : profileDecoration,
+        profileEffect: profileEffect === 'none' ? null : profileEffect,
+        connections: profileConnections
       });
       setCurrentUser(user);
       setProfileFeedback({ type: 'ok', text: 'Профиль сохранён!' });
@@ -1306,7 +1331,149 @@ export function UserSettingsModal() {
 
           {activeTab === 'profiles' && (
             <div className="animate-in fade-in slide-in-from-right-4 duration-300">
-              <h2 className="text-xl font-bold text-white mb-6">Профили</h2>
+              <div className="flex items-center justify-between flex-wrap gap-3 mb-5">
+                <h2 className="text-xl font-bold text-white">Профили</h2>
+                <div className="flex gap-1 bg-[#1e1f22] p-1 rounded-lg border border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => setProfileScope('main')}
+                    className={cn(
+                      'px-3 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors',
+                      profileScope === 'main' ? 'bg-discord-blue text-white' : 'text-discord-gray-400 hover:text-white'
+                    )}
+                  >
+                    Основной профиль
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileScope('server');
+                      const list = useAppStore.getState().servers;
+                      const sid = selectedProfileServerId || list[0]?.id || '';
+                      setSelectedProfileServerId(sid);
+                      const srv = list.find((s) => s.id === sid);
+                      const me = srv?.members.find((m) => m.userId === currentUser?.id);
+                      setSrvNick(me?.nickname || '');
+                      setSrvBio(me?.bio || '');
+                    }}
+                    className={cn(
+                      'px-3 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors',
+                      profileScope === 'server' ? 'bg-discord-blue text-white' : 'text-discord-gray-400 hover:text-white'
+                    )}
+                  >
+                    Профиль сервера
+                  </button>
+                </div>
+              </div>
+
+              {profileScope === 'server' && (
+                <div className="max-w-lg mb-8 bg-[#1e1f22] border border-white/[0.06] rounded-xl p-5 flex flex-col gap-4">
+                  {useAppStore.getState().servers.length === 0 ? (
+                    <div className="text-sm text-discord-gray-400">Вы пока не состоите ни на одном сервере.</div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Сервер</label>
+                        <select
+                          value={selectedProfileServerId}
+                          onChange={(e) => {
+                            const sid = e.target.value;
+                            setSelectedProfileServerId(sid);
+                            const srv = useAppStore.getState().servers.find((s) => s.id === sid);
+                            const me = srv?.members.find((m) => m.userId === currentUser?.id);
+                            setSrvNick(me?.nickname || '');
+                            setSrvBio(me?.bio || '');
+                          }}
+                          className="w-full h-10 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-white outline-none"
+                        >
+                          {useAppStore.getState().servers.map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Ник на сервере</label>
+                        <input
+                          type="text"
+                          maxLength={32}
+                          value={srvNick}
+                          onChange={(e) => setSrvNick(e.target.value)}
+                          placeholder={currentUser?.displayName || 'Основной ник'}
+                          className="w-full h-10 px-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold uppercase text-discord-gray-400 mb-1.5">Обо мне (на этом сервере)</label>
+                        <textarea
+                          rows={3}
+                          maxLength={300}
+                          value={srvBio}
+                          onChange={(e) => setSrvBio(e.target.value)}
+                          placeholder="Оставьте пустым, чтобы использовать основное описание"
+                          className="w-full p-3 rounded-lg bg-[#121317] border border-white/[0.06] text-sm text-white outline-none resize-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <label className="px-3 py-1.5 rounded-lg bg-[#2b2d31] hover:bg-[#383a40] text-xs font-semibold text-white cursor-pointer">
+                          Загрузить аватар сервера
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file || !selectedProfileServerId) return;
+                              const res = await api.uploadMyServerAvatar(selectedProfileServerId, file);
+                              useAppStore.getState().upsertServer(res.server);
+                              setProfileFeedback({ type: 'ok', text: 'Аватар на сервере обновлён!' });
+                            }}
+                          />
+                        </label>
+                        <label className="px-3 py-1.5 rounded-lg bg-[#2b2d31] hover:bg-[#383a40] text-xs font-semibold text-white cursor-pointer">
+                          Загрузить баннер сервера
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file || !selectedProfileServerId) return;
+                              const res = await api.uploadMyServerBanner(selectedProfileServerId, file);
+                              useAppStore.getState().upsertServer(res.server);
+                              setProfileFeedback({ type: 'ok', text: 'Баннер на сервере обновлён!' });
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={savingSrvProfile}
+                          onClick={async () => {
+                            if (!selectedProfileServerId) return;
+                            setSavingSrvProfile(true);
+                            try {
+                              const res = await api.updateMyServerProfile(selectedProfileServerId, {
+                                nickname: srvNick.trim(),
+                                bio: srvBio.trim()
+                              });
+                              useAppStore.getState().upsertServer(res.server);
+                              setProfileFeedback({ type: 'ok', text: 'Профиль сервера сохранён!' });
+                            } finally {
+                              setSavingSrvProfile(false);
+                            }
+                          }}
+                          className="px-4 py-2 rounded-lg bg-discord-blue hover:bg-discord-blue-hover text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {savingSrvProfile ? 'Сохранение...' : 'Сохранить профиль сервера'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
 
               {profileFeedback && (
                 <div className={cn(
@@ -1644,6 +1811,94 @@ export function UserSettingsModal() {
                           if (!profileNameEffect) setProfileNameEffect('gradient');
                         }}
                       />
+                    </div>
+                  </div>
+
+                  <div className="mb-6 border-t border-discord-gray-700/50 pt-5">
+                    <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2.5">Украшение аватара</div>
+                    <div className="grid grid-cols-4 gap-2 mb-5">
+                      {AVATAR_DECORATIONS.map((dec) => (
+                        <button
+                          key={dec.id}
+                          type="button"
+                          onClick={() => setProfileDecoration(dec.id)}
+                          className={cn(
+                            'p-2 rounded-lg bg-[#1e1f22] border text-center cursor-pointer transition-all',
+                            profileDecoration === dec.id ? 'border-discord-blue bg-[#262838]' : 'border-white/[0.06] hover:border-white/20'
+                          )}
+                        >
+                          <div className="text-lg leading-none mb-1">{dec.emoji}</div>
+                          <div className="text-[11px] text-gray-200 truncate">{dec.label}</div>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2.5">Эффект профиля</div>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-5">
+                      {PROFILE_EFFECTS.map((ef) => (
+                        <button
+                          key={ef.id}
+                          type="button"
+                          onClick={() => setProfileEffect(ef.id)}
+                          className={cn(
+                            'p-2 rounded-lg bg-[#1e1f22] border text-center cursor-pointer transition-all',
+                            profileEffect === ef.id ? 'border-discord-blue bg-[#262838]' : 'border-white/[0.06] hover:border-white/20'
+                          )}
+                        >
+                          <div className="text-lg leading-none mb-1">{ef.emoji}</div>
+                          <div className="text-[11px] text-gray-200 truncate">{ef.label}</div>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2.5">Связанные аккаунты</div>
+                    <div className="flex flex-col gap-2 mb-3">
+                      {profileConnections.map((conn, idx) => (
+                        <div key={`${conn.platform}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#1e1f22] border border-white/[0.06] text-xs">
+                          <span className="font-semibold text-white">
+                            {CONNECTION_PLATFORMS[conn.platform]?.label}: <span className="text-gray-300 font-normal">{conn.handle}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setProfileConnections((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-discord-gray-400 hover:text-red-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={newConnPlatform}
+                        onChange={(e) => setNewConnPlatform(e.target.value as ConnectionPlatform)}
+                        className="h-9 px-2.5 rounded-lg bg-[#1e1f22] border border-white/[0.06] text-xs text-white outline-none"
+                      >
+                        {(Object.keys(CONNECTION_PLATFORMS) as ConnectionPlatform[]).map((p) => (
+                          <option key={p} value={p}>{CONNECTION_PLATFORMS[p].label}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={newConnHandle}
+                        onChange={(e) => setNewConnHandle(e.target.value)}
+                        placeholder={CONNECTION_PLATFORMS[newConnPlatform].placeholder}
+                        className="flex-1 h-9 px-3 rounded-lg bg-[#1e1f22] border border-white/[0.06] text-xs text-white outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const h = newConnHandle.trim();
+                          if (!h) return;
+                          const url = newConnUrl.trim() || CONNECTION_PLATFORMS[newConnPlatform].defaultUrl(h);
+                          setProfileConnections((prev) => [...prev, { platform: newConnPlatform, handle: h, url }].slice(0, 8));
+                          setNewConnHandle('');
+                          setNewConnUrl('');
+                        }}
+                        className="px-3 h-9 rounded-lg bg-discord-blue hover:bg-discord-blue-hover text-white text-xs font-semibold cursor-pointer flex-shrink-0"
+                      >
+                        Добавить
+                      </button>
                     </div>
                   </div>
 

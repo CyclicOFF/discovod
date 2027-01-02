@@ -2547,5 +2547,87 @@ export function createServersRouter(gateway: GatewayController): Router {
     res.json({ ok: true });
   });
 
+  // Per-server profile (nickname, bio, avatar, banner)
+  router.put('/:serverId/members/me/profile', (req, res) => {
+    const serverId = String(req.params.serverId);
+    const userId = req.user!.id;
+    const member = db
+      .prepare('SELECT user_id FROM server_members WHERE server_id = ? AND user_id = ?')
+      .get(serverId, userId);
+    if (!member) {
+      res.status(403).json({ error: 'Вы не состоите на этом сервере' });
+      return;
+    }
+    const updates: string[] = [];
+    const params: Array<string | null> = [];
+    if (req.body?.nickname !== undefined) {
+      const clean = typeof req.body.nickname === 'string' ? req.body.nickname.trim().slice(0, 32) : '';
+      updates.push('nickname = ?');
+      params.push(clean || null);
+    }
+    if (req.body?.bio !== undefined) {
+      const clean = typeof req.body.bio === 'string' ? req.body.bio.trim().slice(0, 300) : '';
+      updates.push('bio = ?');
+      params.push(clean || null);
+    }
+    if (req.body?.avatarUrl === null) {
+      updates.push('avatar_url = NULL');
+    }
+    if (req.body?.bannerUrl === null) {
+      updates.push('banner_url = NULL');
+    }
+    if (updates.length > 0) {
+      params.push(serverId, userId);
+      db.prepare(`UPDATE server_members SET ${updates.join(', ')} WHERE server_id = ? AND user_id = ?`).run(...params);
+    }
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.post('/:serverId/members/me/avatar', handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    const userId = req.user!.id;
+    if (!isServerMember(serverId, userId)) {
+      res.status(403).json({ error: 'Вы не состоите на этом сервере' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл не передан' });
+      return;
+    }
+    const avatarUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE server_members SET avatar_url = ? WHERE server_id = ? AND user_id = ?').run(
+      avatarUrl,
+      serverId,
+      userId
+    );
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
+  router.post('/:serverId/members/me/banner', handleIconUpload, (req, res) => {
+    const serverId = String(req.params.serverId);
+    const userId = req.user!.id;
+    if (!isServerMember(serverId, userId)) {
+      res.status(403).json({ error: 'Вы не состоите на этом сервере' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Файл не передан' });
+      return;
+    }
+    const bannerUrl = `/uploads/servers/${req.file.filename}`;
+    db.prepare('UPDATE server_members SET banner_url = ? WHERE server_id = ? AND user_id = ?').run(
+      bannerUrl,
+      serverId,
+      userId
+    );
+    const server = getServerFull(serverId);
+    gateway.broadcastServerUpdate(serverId);
+    res.json({ server });
+  });
+
   return router;
 }

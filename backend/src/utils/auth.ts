@@ -138,6 +138,17 @@ export function toPublicUser(row: UserRow): UserPublic {
       } catch {
         return [];
       }
+    })(),
+    avatarDecoration: row.avatar_decoration || null,
+    profileEffect: row.profile_effect || null,
+    connections: (() => {
+      if (!row.connections_json) return [];
+      try {
+        const parsed = JSON.parse(row.connections_json);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
     })()
   };
 }

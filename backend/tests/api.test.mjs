@@ -1680,4 +1680,33 @@ describe('Discovod Backend API & WebSocket Gateway', () => {
     assert.equal(lockBody.post.locked, true);
     assert.equal(lockBody.post.pinned, true);
   });
+
+  test('v1.8.7: decorations, profile effects, connections & per-server profiles persist', async () => {
+    const uRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        avatarDecoration: 'neon_ring',
+        profileEffect: 'starfall',
+        connections: [{ platform: 'github', handle: 'CyclicOFF', url: 'https://github.com/CyclicOFF' }]
+      })
+    });
+    assert.equal(uRes.status, 200);
+    const uBody = await uRes.json();
+    assert.equal(uBody.user.avatarDecoration, 'neon_ring');
+    assert.equal(uBody.user.profileEffect, 'starfall');
+    assert.equal(uBody.user.connections[0].platform, 'github');
+    assert.equal(uBody.user.connections[0].handle, 'CyclicOFF');
+
+    const spRes = await fetch(`${baseUrl}/api/servers/${createdServer.id}/members/me/profile`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ nickname: 'ServerNick', bio: 'Особое био на сервере' })
+    });
+    assert.equal(spRes.status, 200);
+    const spBody = await spRes.json();
+    const me = spBody.server.members.find((m) => m.userId === adminUser.id);
+    assert.equal(me.nickname, 'ServerNick');
+    assert.equal(me.bio, 'Особое био на сервере');
+  });
 });

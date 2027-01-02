@@ -24,6 +24,7 @@ import { hasServerPermission, useAppStore } from '../../store/useAppStore';
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { MarkdownContent } from '../chat/MarkdownContent';
 import { buildProfileThemeStyle, ProfileBadges } from '../common/ProfileBadges';
+import { AvatarDecorationOverlay, ConnectionsList, ProfileEffectOverlay } from '../common/ProfileDecorations';
 import { StyledDisplayName } from '../common/StyledDisplayName';
 import { STATUS_LABELS, StatusBadge } from '../common/StatusBadge';
 
@@ -167,14 +168,20 @@ export function UserProfilePopout() {
   if (!userPopout || !resolvedMember) return null;
   const { rect, position } = userPopout;
 
-  const displayName = resolvedMember.displayName || resolvedMember.name || 'Пользователь';
+  const activeServer = activeServerId && activeServerId !== 'home'
+    ? servers.find((s) => s.id === activeServerId)
+    : undefined;
+  const serverMember = activeServer && resolvedMember.id
+    ? activeServer.members.find((m) => m.userId === resolvedMember.id)
+    : undefined;
+  const displayName = serverMember?.nickname || resolvedMember.displayName || resolvedMember.name || 'Пользователь';
   const username = resolvedMember.username || displayName.toLowerCase();
   const pronouns = resolvedMember.pronouns || '';
-  const bio = resolvedMember.bio || resolvedMember.activity || '';
+  const bio = serverMember?.bio || resolvedMember.bio || resolvedMember.activity || '';
   const customStatus = resolvedMember.customStatus || '';
   const bannerColor = resolvedMember.bannerColor || '#5865F2';
-  const bannerSrc = resolveAssetUrl(resolvedMember.bannerUrl);
-  const avatarSrc = resolveAssetUrl(resolvedMember.avatarUrl);
+  const bannerSrc = resolveAssetUrl(serverMember?.bannerUrl || resolvedMember.bannerUrl);
+  const avatarSrc = resolveAssetUrl(serverMember?.avatarUrl || resolvedMember.avatarUrl);
   const status: UserStatus = resolvedMember.status || 'online';
 
   const theme = buildProfileThemeStyle(
@@ -186,14 +193,6 @@ export function UserProfilePopout() {
   const mutualServers = !isSelf && resolvedMember.id
     ? servers.filter((s) => s.members.some((m) => m.userId === resolvedMember.id))
     : [];
-
-  // Server roles for this member
-  const activeServer = activeServerId && activeServerId !== 'home'
-    ? servers.find((s) => s.id === activeServerId)
-    : undefined;
-  const serverMember = activeServer && resolvedMember.id
-    ? activeServer.members.find((m) => m.userId === resolvedMember.id)
-    : undefined;
   const sortedServerRoles = activeServer
     ? [...activeServer.roles].sort((a, b) => b.position - a.position)
     : [];
@@ -348,6 +347,8 @@ export function UserProfilePopout() {
         if (quickEmojiOpen) setQuickEmojiOpen(false);
       }}
     >
+      {/* Profile Effect Overlay */}
+      <ProfileEffectOverlay effect={resolvedMember.profileEffect} />
       {/* Tall Banner */}
       <div className="h-[105px] relative flex-shrink-0" style={{ backgroundColor: bannerColor }}>
         {bannerSrc && (
@@ -511,6 +512,7 @@ export function UserProfilePopout() {
           ) : (
             displayName.charAt(0).toUpperCase()
           )}
+          <AvatarDecorationOverlay decoration={resolvedMember.avatarDecoration} />
           {resolvedMember.id && (
             <div className="absolute inset-0 rounded-full bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[10px] font-bold uppercase tracking-wider text-white">
               Профиль
@@ -707,6 +709,7 @@ export function UserProfilePopout() {
             </button>
 
             {/* Grouped Discord Menu Card */}
+            <ConnectionsList connections={resolvedMember.connections} />
             <div className="bg-black/25 rounded-[10px] border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden text-sm">
               <div>
                 <button

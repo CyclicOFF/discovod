@@ -110,6 +110,15 @@ if (!userColSet.has('client_theme_angle')) {
 if (!userColSet.has('server_folders_json')) {
   db.exec('ALTER TABLE users ADD COLUMN server_folders_json TEXT;');
 }
+if (!userColSet.has('avatar_decoration')) {
+  db.exec('ALTER TABLE users ADD COLUMN avatar_decoration TEXT;');
+}
+if (!userColSet.has('profile_effect')) {
+  db.exec('ALTER TABLE users ADD COLUMN profile_effect TEXT;');
+}
+if (!userColSet.has('connections_json')) {
+  db.exec("ALTER TABLE users ADD COLUMN connections_json TEXT NOT NULL DEFAULT '[]';");
+}
 
 // Active user sessions table
 db.exec(`
@@ -323,6 +332,15 @@ if (!smColSet.has('timeout_until')) {
 }
 if (!smColSet.has('nickname')) {
   db.exec('ALTER TABLE server_members ADD COLUMN nickname TEXT;');
+}
+if (!smColSet.has('avatar_url')) {
+  db.exec('ALTER TABLE server_members ADD COLUMN avatar_url TEXT;');
+}
+if (!smColSet.has('banner_url')) {
+  db.exec('ALTER TABLE server_members ADD COLUMN banner_url TEXT;');
+}
+if (!smColSet.has('bio')) {
+  db.exec('ALTER TABLE server_members ADD COLUMN bio TEXT;');
 }
 
 db.exec(`
@@ -767,11 +785,14 @@ export function getServerFull(serverId: string): ServerFull | null {
     permissions: parsePermissions(r.permissions)
   }));
 
-  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until, nickname FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
+  const memberRows = db.prepare('SELECT user_id, joined_at, timeout_until, nickname, avatar_url, banner_url, bio FROM server_members WHERE server_id = ? ORDER BY joined_at ASC').all(serverId) as Array<{
     user_id: string;
     joined_at: number;
     timeout_until: number | null;
     nickname: string | null;
+    avatar_url: string | null;
+    banner_url: string | null;
+    bio: string | null;
   }>;
 
   const memberRoleRows = db.prepare('SELECT user_id, role_id FROM member_roles WHERE server_id = ?').all(serverId) as Array<{
@@ -791,7 +812,10 @@ export function getServerFull(serverId: string): ServerFull | null {
     joinedAt: Number(m.joined_at),
     roleIds: roleMap.get(m.user_id) || [],
     timeoutUntil: m.timeout_until && Number(m.timeout_until) > Date.now() ? Number(m.timeout_until) : null,
-    nickname: m.nickname || null
+    nickname: m.nickname || null,
+    avatarUrl: m.avatar_url || null,
+    bannerUrl: m.banner_url || null,
+    bio: m.bio || null
   }));
 
   const emojis = (

@@ -150,7 +150,10 @@ export function createUsersRouter(gateway: GatewayController): Router {
       clientThemeColor1,
       clientThemeColor2,
       clientThemeAngle,
-      serverFolders
+      serverFolders,
+      avatarDecoration,
+      profileEffect,
+      connections
     } = req.body ?? {};
 
     const updates: string[] = [];
@@ -395,6 +398,54 @@ export function createUsersRouter(gateway: GatewayController): Router {
         params.push(JSON.stringify(cleanFolders));
       } else {
         res.status(400).json({ error: 'Некорректный формат папок серверов' });
+        return;
+      }
+    }
+
+    if (avatarDecoration !== undefined) {
+      if (avatarDecoration === null || avatarDecoration === '' || avatarDecoration === 'none') {
+        updates.push('avatar_decoration = NULL');
+      } else if (typeof avatarDecoration === 'string' && /^[a-z0-9_]{1,32}$/i.test(avatarDecoration)) {
+        updates.push('avatar_decoration = ?');
+        params.push(avatarDecoration);
+      } else {
+        res.status(400).json({ error: 'Некорректное украшение аватара' });
+        return;
+      }
+    }
+
+    if (profileEffect !== undefined) {
+      if (profileEffect === null || profileEffect === '' || profileEffect === 'none') {
+        updates.push('profile_effect = NULL');
+      } else if (typeof profileEffect === 'string' && /^[a-z0-9_]{1,32}$/i.test(profileEffect)) {
+        updates.push('profile_effect = ?');
+        params.push(profileEffect);
+      } else {
+        res.status(400).json({ error: 'Некорректный эффект профиля' });
+        return;
+      }
+    }
+
+    if (connections !== undefined) {
+      if (connections === null) {
+        updates.push("connections_json = '[]'");
+      } else if (Array.isArray(connections)) {
+        const VALID_PLATFORMS = new Set(['steam', 'github', 'telegram', 'spotify', 'twitch']);
+        const cleanConns = connections
+          .slice(0, 8)
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+          .map((c) => {
+            const platform = typeof c.platform === 'string' ? c.platform.toLowerCase() : '';
+            const handle = typeof c.handle === 'string' ? c.handle.trim().slice(0, 64) : '';
+            const rawUrl = typeof c.url === 'string' ? c.url.trim().slice(0, 200) : '';
+            const safeUrl = /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : '';
+            return { platform, handle, url: safeUrl };
+          })
+          .filter((c) => VALID_PLATFORMS.has(c.platform) && c.handle.length > 0);
+        updates.push('connections_json = ?');
+        params.push(JSON.stringify(cleanConns));
+      } else {
+        res.status(400).json({ error: 'Некорректный формат связанных аккаунтов' });
         return;
       }
     }

@@ -12,6 +12,13 @@ export type ClientTheme =
   | 'sakura'
   | 'custom';
 export type RelationshipStatus = 'friend' | 'pending_in' | 'pending_out' | 'blocked';
+export type ConnectionPlatform = 'steam' | 'github' | 'telegram' | 'spotify' | 'twitch';
+
+export interface UserConnection {
+  platform: ConnectionPlatform;
+  handle: string;
+  url: string;
+}
 
 export interface RelationshipRecord {
   userId: string;
@@ -68,6 +75,9 @@ export interface UserRow {
   client_theme_color2?: string | null;
   client_theme_angle?: number | null;
   server_folders_json?: string | null;
+  avatar_decoration?: string | null;
+  profile_effect?: string | null;
+  connections_json?: string | null;
 }
 
 export interface UserPublic {
@@ -100,6 +110,9 @@ export interface UserPublic {
   clientThemeColor2?: string | null;
   clientThemeAngle?: number | null;
   serverFolders?: ServerFolderRecord[];
+  avatarDecoration?: string | null;
+  profileEffect?: string | null;
+  connections?: UserConnection[];
 }
 
 export interface UserSessionRow {
@@ -198,6 +211,9 @@ export interface ServerMember {
   roleIds: string[];
   timeoutUntil?: number | null;
   nickname?: string | null;
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
+  bio?: string | null;
 }
 
 export interface ChannelWebhook {
