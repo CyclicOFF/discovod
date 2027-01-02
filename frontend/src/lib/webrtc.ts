@@ -42,6 +42,7 @@ class VoiceManager {
   private processedStream: MediaStream | null = null;
   private micFilterNodes: {
     source: MediaStreamAudioSourceNode;
+    gain: GainNode;
     hp: BiquadFilterNode;
     comp: DynamicsCompressorNode;
     dest: MediaStreamAudioDestinationNode;
@@ -139,10 +140,103 @@ class VoiceManager {
       if (this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
       }
+      const { outputDeviceId } = useAppStore.getState().audioSettings;
+      if (outputDeviceId && outputDeviceId !== 'default') {
+        const ctxAny = this.audioCtx as any;
+        if (typeof ctxAny.setSinkId === 'function') {
+          ctxAny.setSinkId(outputDeviceId).catch(() => {});
+        }
+      }
       return this.audioCtx;
     } catch {
       return null;
     }
+  }
+
+  private buildMicPipeline(stream: MediaStream) {
+    const ctx = this.ensureAudioContext();
+    if (this.micFilterNodes) {
+      try {
+        this.micFilterNodes.source.disconnect();
+        this.micFilterNodes.gain.disconnect();
+        this.micFilterNodes.hp.disconnect();
+        this.micFilterNodes.comp.disconnect();
+      } catch {
+        // ignore
+      }
+      this.micFilterNodes = null;
+    }
+    if (!ctx) {
+      this.processedStream = null;
+      this.localAnalyser = null;
+      return;
+    }
+    const { inputVolume } = useAppStore.getState().audioSettings;
+    const src = ctx.createMediaStreamSource(stream);
+    const gain = ctx.createGain();
+    gain.gain.value = Math.max(0, Math.min(2, (inputVolume ?? 100) / 100));
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 85;
+    hp.Q.value = 0.7;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;
+    comp.knee.value = 24;
+    comp.ratio.value = 6;
+    comp.attack.value = 0.005;
+    comp.release.value = 0.2;
+
+    const dest = ctx.createMediaStreamDestination();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+
+    src.connect(gain);
+    gain.connect(hp);
+    hp.connect(comp);
+    comp.connect(dest);
+    comp.connect(analyser);
+
+    this.micFilterNodes = { source: src, gain, hp, comp, dest };
+    this.processedStream = dest.stream;
+    this.localAnalyser = analyser;
+  }
+
+  private async acquireMicStream(): Promise<MediaStream | null> {
+    const s = useAppStore.getState().audioSettings;
+    const deviceId = s.inputDeviceId;
+    const ec = s.echoCancellation !== false;
+    const ns = s.noiseSuppression !== false;
+    const agc = s.autoGainControl !== false;
+    const attempts: MediaStreamConstraints[] = [];
+    if (deviceId && deviceId !== 'default') {
+      attempts.push({
+        audio: {
+          deviceId: { ideal: deviceId },
+          echoCancellation: ec,
+          noiseSuppression: ns,
+          autoGainControl: agc
+        }
+      });
+    }
+    attempts.push({
+      audio: {
+        echoCancellation: ec,
+        noiseSuppression: ns,
+        autoGainControl: agc
+      }
+    });
+    attempts.push({ audio: true });
+
+    for (const constraints of attempts) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        console.warn('[Voice] getUserMedia attempt failed:', constraints, err);
+      }
+    }
+    return null;
   }
 
   private async ensureIceServers(): Promise<RTCIceServer[]> {
@@ -178,71 +272,10 @@ class VoiceManager {
       this.cleanupMediaAndPeers();
     }
 
-    const deviceId = store.audioSettings.inputDeviceId;
-    const acquireMic = async (): Promise<MediaStream | null> => {
-      const attempts: MediaStreamConstraints[] = [];
-      if (deviceId && deviceId !== 'default') {
-        attempts.push({
-          audio: {
-            deviceId: { ideal: deviceId },
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
-        });
-      }
-      attempts.push({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-      attempts.push({ audio: true });
-
-      for (const constraints of attempts) {
-        try {
-          return await navigator.mediaDevices.getUserMedia(constraints);
-        } catch (err) {
-          console.warn('[Voice] getUserMedia attempt failed:', constraints, err);
-        }
-      }
-      return null;
-    };
-
-    const stream = await acquireMic();
+    const stream = await this.acquireMicStream();
     if (stream) {
       this.localStream = stream;
-      const ctx = this.ensureAudioContext();
-      if (ctx) {
-        const src = ctx.createMediaStreamSource(stream);
-        const hp = ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.value = 85;
-        hp.Q.value = 0.7;
-
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -24;
-        comp.knee.value = 24;
-        comp.ratio.value = 6;
-        comp.attack.value = 0.005;
-        comp.release.value = 0.2;
-
-        const dest = ctx.createMediaStreamDestination();
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-
-        src.connect(hp);
-        hp.connect(comp);
-        comp.connect(dest);
-        comp.connect(analyser);
-
-        this.micFilterNodes = { source: src, hp, comp, dest };
-        this.processedStream = dest.stream;
-        this.localAnalyser = analyser;
-      } else {
-        this.processedStream = null;
-      }
+      this.buildMicPipeline(stream);
     } else {
       console.warn('[Voice] Microphone unavailable, joining in listen-only mode');
       this.localStream = null;
@@ -568,6 +601,48 @@ class VoiceManager {
     }
   }
 
+  updateInputVolume() {
+    const { inputVolume } = useAppStore.getState().audioSettings;
+    if (this.micFilterNodes?.gain) {
+      this.micFilterNodes.gain.gain.value = Math.max(0, Math.min(2, (inputVolume ?? 100) / 100));
+    }
+  }
+
+  async switchInputDevice() {
+    if (!useAppStore.getState().activeVoiceChannelId) return;
+    const newStream = await this.acquireMicStream();
+    if (!newStream) return;
+    const oldStream = this.localStream;
+    this.localStream = newStream;
+    this.buildMicPipeline(newStream);
+    await this.updateNoiseSuppression();
+    if (oldStream) {
+      oldStream.getTracks().forEach((t) => t.stop());
+    }
+  }
+
+  async applyMicConstraints() {
+    const s = useAppStore.getState().audioSettings;
+    const track = this.localStream?.getAudioTracks()[0];
+    if (track?.applyConstraints) {
+      try {
+        await track.applyConstraints({
+          echoCancellation: s.echoCancellation !== false,
+          noiseSuppression: s.noiseSuppression !== false,
+          autoGainControl: s.autoGainControl !== false
+        });
+      } catch {
+        // ignore unsupported constraints
+      }
+    }
+    await this.updateNoiseSuppression();
+  }
+
+  toggleLocalMute(userId: string) {
+    useAppStore.getState().toggleLocalMuteUser(userId);
+    this.applyPeerGain(userId);
+  }
+
   updatePeerVolume(userId: string, volume: number) {
     useAppStore.getState().setUserVolume(userId, volume);
     this.applyPeerGain(userId);
@@ -580,11 +655,28 @@ class VoiceManager {
 
   applyAllOutputSettings() {
     const { audioSettings } = useAppStore.getState();
+    const sinkId = !audioSettings.outputDeviceId || audioSettings.outputDeviceId === 'default'
+      ? ''
+      : audioSettings.outputDeviceId;
+
+    if (this.audioCtx) {
+      const ctxAny = this.audioCtx as any;
+      if (typeof ctxAny.setSinkId === 'function') {
+        ctxAny.setSinkId(sinkId).catch(() => {});
+      }
+    }
+
     for (const [peerId, entry] of this.peers.entries()) {
       this.applyPeerGain(peerId);
       const el = entry.audioEl as any;
-      if (typeof el.setSinkId === 'function' && audioSettings.outputDeviceId && audioSettings.outputDeviceId !== 'default') {
-        el.setSinkId(audioSettings.outputDeviceId).catch(() => {});
+      if (typeof el.setSinkId === 'function') {
+        el.setSinkId(sinkId).catch(() => {});
+      }
+      if (entry.screenAudioEl) {
+        const sEl = entry.screenAudioEl as any;
+        if (typeof sEl.setSinkId === 'function') {
+          sEl.setSinkId(sinkId).catch(() => {});
+        }
       }
     }
   }
@@ -592,11 +684,12 @@ class VoiceManager {
   private applyPeerGain(userId: string) {
     const entry = this.peers.get(userId);
     if (!entry) return;
-    const { isDeafened, userVolumes, streamVolumes, audioSettings } = useAppStore.getState();
+    const { isDeafened, userVolumes, localMutedUserIds, streamVolumes, audioSettings } = useAppStore.getState();
+    const isLocallyMuted = Boolean(localMutedUserIds[userId]);
     const userVol = (userVolumes[userId] ?? 100) / 100;
     const streamVol = (streamVolumes[userId] ?? 100) / 100;
     const masterVol = (audioSettings.outputVolume ?? 100) / 100;
-    const finalGain = isDeafened ? 0 : userVol * masterVol;
+    const finalGain = isDeafened || isLocallyMuted ? 0 : userVol * masterVol;
     const finalStreamGain = isDeafened ? 0 : streamVol * masterVol;
 
     if (entry.gainNode) {

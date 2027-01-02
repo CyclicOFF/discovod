@@ -151,7 +151,10 @@ export function VoiceSettingsTab() {
           <div className="text-xs font-bold text-discord-gray-400 uppercase mb-2">Устройство ввода</div>
           <select
             value={audioSettings.inputDeviceId}
-            onChange={(e) => setAudioSettings({ inputDeviceId: e.target.value })}
+            onChange={(e) => {
+              setAudioSettings({ inputDeviceId: e.target.value });
+              setTimeout(() => voiceManager.switchInputDevice(), 0);
+            }}
             className="w-full h-10 bg-[#1e1f22] text-gray-200 px-3 rounded border border-discord-gray-900/50 outline-none text-sm"
           >
             <option value="default">По умолчанию</option>
@@ -170,7 +173,10 @@ export function VoiceSettingsTab() {
             min={0}
             max={200}
             value={audioSettings.inputVolume}
-            onChange={(e) => setAudioSettings({ inputVolume: Number(e.target.value) })}
+            onChange={(e) => {
+              setAudioSettings({ inputVolume: Number(e.target.value) });
+              setTimeout(() => voiceManager.updateInputVolume(), 0);
+            }}
             className="mt-2 w-full accent-discord-blue cursor-pointer"
           />
         </div>
@@ -263,8 +269,9 @@ export function VoiceSettingsTab() {
         </label>
       </div>
 
-      {/* Noise Suppression */}
-      <div className="mb-8 border-t border-discord-gray-700/50 pt-6">
+      {/* Noise Suppression, Echo Cancellation & AGC */}
+      <div className="mb-8 border-t border-discord-gray-700/50 pt-6 flex flex-col gap-2.5">
+        <div className="text-xs font-bold text-discord-gray-400 uppercase mb-1">Обработка звука</div>
         <label className="flex items-center justify-between gap-4 cursor-pointer p-3.5 rounded-xl bg-[#1e1f22] border border-white/[0.06]">
           <div className="min-w-0">
             <div className="text-sm font-semibold text-white">Шумоподавление (фильтр голоса)</div>
@@ -277,7 +284,41 @@ export function VoiceSettingsTab() {
             checked={audioSettings.noiseSuppression !== false}
             onChange={(e) => {
               setAudioSettings({ noiseSuppression: e.target.checked });
-              setTimeout(() => voiceManager.updateNoiseSuppression(), 0);
+              setTimeout(() => voiceManager.applyMicConstraints(), 0);
+            }}
+            className="w-4 h-4 accent-discord-blue cursor-pointer flex-shrink-0"
+          />
+        </label>
+        <label className="flex items-center justify-between gap-4 cursor-pointer p-3.5 rounded-xl bg-[#1e1f22] border border-white/[0.06]">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white">Эхоподавление (Echo Cancellation)</div>
+            <div className="text-xs text-discord-gray-400 mt-0.5">
+              Убирает эхо и звук собеседников из колонок, попадающий обратно в микрофон
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={audioSettings.echoCancellation !== false}
+            onChange={(e) => {
+              setAudioSettings({ echoCancellation: e.target.checked });
+              setTimeout(() => voiceManager.applyMicConstraints(), 0);
+            }}
+            className="w-4 h-4 accent-discord-blue cursor-pointer flex-shrink-0"
+          />
+        </label>
+        <label className="flex items-center justify-between gap-4 cursor-pointer p-3.5 rounded-xl bg-[#1e1f22] border border-white/[0.06]">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-white">Авторегулировка усиления (AGC)</div>
+            <div className="text-xs text-discord-gray-400 mt-0.5">
+              Автоматически подстраивает чувствительность микрофона под громкость вашей речи
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={audioSettings.autoGainControl !== false}
+            onChange={(e) => {
+              setAudioSettings({ autoGainControl: e.target.checked });
+              setTimeout(() => voiceManager.applyMicConstraints(), 0);
             }}
             className="w-4 h-4 accent-discord-blue cursor-pointer flex-shrink-0"
           />

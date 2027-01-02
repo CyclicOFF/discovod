@@ -167,6 +167,8 @@ export interface AudioSettings {
   pttKey: string;
   soundboardVolume: number;
   noiseSuppression: boolean;
+  echoCancellation: boolean;
+  autoGainControl: boolean;
 }
 
 const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -178,8 +180,47 @@ const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   vadThreshold: 20,
   pttKey: 'Space',
   soundboardVolume: 70,
-  noiseSuppression: true
+  noiseSuppression: true,
+  echoCancellation: true,
+  autoGainControl: true
 };
+
+const USER_VOLUMES_KEY = 'discovod_user_volumes';
+const LOCAL_MUTED_KEY = 'discovod_local_muted_users';
+
+function loadUserVolumes(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(USER_VOLUMES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveUserVolumes(vols: Record<string, number>) {
+  try {
+    localStorage.setItem(USER_VOLUMES_KEY, JSON.stringify(vols));
+  } catch {
+    // ignore
+  }
+}
+
+function loadLocalMutedUsers(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(LOCAL_MUTED_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalMutedUsers(muted: Record<string, boolean>) {
+  try {
+    localStorage.setItem(LOCAL_MUTED_KEY, JSON.stringify(muted));
+  } catch {
+    // ignore
+  }
+}
 
 function loadAudioSettings(): AudioSettings {
   try {
@@ -495,6 +536,8 @@ interface AppState {
   setUserSpeaking: (userId: string, speaking: boolean) => void;
   userVolumes: Record<string, number>;
   setUserVolume: (userId: string, volume: number) => void;
+  localMutedUserIds: Record<string, boolean>;
+  toggleLocalMuteUser: (userId: string) => void;
   streamVolumes: Record<string, number>;
   setStreamVolume: (userId: string, volume: number) => void;
   audioSettings: AudioSettings;
@@ -1348,11 +1391,22 @@ export const useAppStore = create<AppState>((set) => ({
       if (Boolean(state.speakingUserIds[userId]) === speaking) return state;
       return { speakingUserIds: { ...state.speakingUserIds, [userId]: speaking } };
     }),
-  userVolumes: {},
+  userVolumes: loadUserVolumes(),
   setUserVolume: (userId, volume) =>
-    set((state) => ({
-      userVolumes: { ...state.userVolumes, [userId]: Math.max(0, Math.min(200, volume)) }
-    })),
+    set((state) => {
+      const next = { ...state.userVolumes, [userId]: Math.max(0, Math.min(200, volume)) };
+      saveUserVolumes(next);
+      return { userVolumes: next };
+    }),
+  localMutedUserIds: loadLocalMutedUsers(),
+  toggleLocalMuteUser: (userId) =>
+    set((state) => {
+      const next = { ...state.localMutedUserIds };
+      if (next[userId]) delete next[userId];
+      else next[userId] = true;
+      saveLocalMutedUsers(next);
+      return { localMutedUserIds: next };
+    }),
   streamVolumes: {},
   setStreamVolume: (userId, volume) =>
     set((state) => ({

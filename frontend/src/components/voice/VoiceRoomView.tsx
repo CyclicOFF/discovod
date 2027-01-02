@@ -19,6 +19,7 @@ import {
   Video,
   VideoOff,
   Volume2,
+  VolumeX,
   X
 } from 'lucide-react';
 import { api, resolveAssetUrl } from '../../lib/api';
@@ -95,10 +96,15 @@ function VoiceParticipantTile({
     speakingUserIds,
     watchedStreamUserId,
     mediaVersion,
+    userVolumes,
+    localMutedUserIds,
     streamVolumes,
     voiceReactions
   } = useAppStore();
+  const [volMenuOpen, setVolMenuOpen] = useState(false);
   const activeReaction = voiceReactions[p.userId];
+  const peerVolume = userVolumes[p.userId] ?? 100;
+  const isLocallyMuted = Boolean(localMutedUserIds[p.userId]);
 
   const user = users.find((u) => u.id === p.userId) || (currentUser?.id === p.userId ? currentUser : undefined);
   const name = user?.displayName || 'Участник';
@@ -115,6 +121,12 @@ function VoiceParticipantTile({
   return (
     <div
       onClick={onToggleFocus}
+      onContextMenu={(e) => {
+        if (isSelf) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setVolMenuOpen((v) => !v);
+      }}
       onDoubleClick={(e) => {
         if (!activeStream) return;
         e.stopPropagation();
@@ -200,7 +212,27 @@ function VoiceParticipantTile({
         </div>
       )}
 
-      <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+      <div className={cn('absolute bottom-2 right-2 z-20 flex items-center gap-1.5 transition-opacity', volMenuOpen || isLocallyMuted ? 'opacity-100' : 'opacity-100 md:opacity-0 md:group-hover:opacity-100')}>
+        {!isSelf && (
+          <button
+            type="button"
+            title={isLocallyMuted ? 'Включить звук участника' : 'Громкость участника (ПКМ)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              setVolMenuOpen((v) => !v);
+            }}
+            className={cn(
+              'p-1.5 rounded-md bg-black/70 hover:bg-black/90 text-white cursor-pointer transition-colors',
+              isLocallyMuted && 'text-red-400 bg-red-950/75'
+            )}
+          >
+            {isLocallyMuted || peerVolume === 0 ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
         {!isSelf && isWatchingThis && (
           <div
             onClick={(e) => e.stopPropagation()}
@@ -253,8 +285,67 @@ function VoiceParticipantTile({
         )}
       </div>
 
+      {!isSelf && volMenuOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-11 right-2 z-40 w-56 rounded-xl bg-[#18191e]/95 backdrop-blur-md border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.75)] p-3 flex flex-col gap-2.5 animate-popout-in"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-white truncate">{name}</span>
+            <button
+              type="button"
+              onClick={() => setVolMenuOpen(false)}
+              className="text-discord-gray-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div>
+            <div className="flex items-center justify-between text-[11px] mb-1">
+              <span className="text-discord-gray-400 font-semibold uppercase tracking-wide">Громкость</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-white tabular-nums">{isLocallyMuted ? '0%' : `${peerVolume}%`}</span>
+                {peerVolume !== 100 && (
+                  <button
+                    type="button"
+                    onClick={() => voiceManager.updatePeerVolume(p.userId, 100)}
+                    className="text-[10px] text-[#00a8fc] hover:underline cursor-pointer"
+                  >
+                    100%
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={200}
+              value={peerVolume}
+              onChange={(e) => voiceManager.updatePeerVolume(p.userId, Number(e.target.value))}
+              className="w-full accent-discord-blue cursor-pointer"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => voiceManager.toggleLocalMute(p.userId)}
+            className={cn(
+              'w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors',
+              isLocallyMuted
+                ? 'bg-red-500/25 border border-red-500/40 text-red-200 hover:bg-red-500/35'
+                : 'bg-[#2b2d31] hover:bg-[#383a40] text-gray-200 border border-white/[0.06]'
+            )}
+          >
+            {isLocallyMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            <span>{isLocallyMuted ? 'Включить для себя' : 'Заглушить для себя'}</span>
+          </button>
+        </div>
+      )}
+
       <div className="absolute bottom-2 left-2 z-20 px-2 py-0.5 rounded bg-black/65 text-white text-xs font-medium flex items-center gap-1.5 max-w-[70%]">
         <span className="truncate">{name}</span>
+        {!isSelf && isLocallyMuted && (
+          <VolumeX className="w-3 h-3 flex-shrink-0 text-red-400" />
+        )}
         {p.muted && (
           <MicOff
             className={cn('w-3 h-3 flex-shrink-0', (p as any).serverMuted ? 'text-red-500' : 'text-red-400')}
