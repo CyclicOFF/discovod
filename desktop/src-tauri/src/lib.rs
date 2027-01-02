@@ -168,6 +168,12 @@ fn set_unread_badge(count: u32, app: AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let badge = if count > 0 { Some(count as i64) } else { None };
         let _ = window.set_badge_count(badge);
+        let title = if count > 0 {
+            format!("({}) Дисковод", count)
+        } else {
+            "Дисковод".to_string()
+        };
+        let _ = window.set_title(&title);
     }
 }
 

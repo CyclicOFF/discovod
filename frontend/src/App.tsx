@@ -13,6 +13,8 @@ import { QuickSwitcherModal } from './components/modals/QuickSwitcherModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import { IncomingCallOverlay } from './components/voice/IncomingCallOverlay';
 import { VoicePipOverlay } from './components/voice/VoicePipOverlay';
+import { MobileVoiceBar } from './components/voice/MobileVoiceBar';
+import { MediaLightbox } from './components/chat/MediaLightbox';
 import { IosInstallBanner } from './components/mobile/IosInstallBanner';
 import { MobileHomeShell } from './components/mobile/MobileHomeShell';
 import { MobileNotificationsView } from './components/mobile/MobileNotificationsView';
@@ -27,6 +29,7 @@ import {
   type DesktopUpdateInfo,
   type StartupUpdateProgress
 } from './lib/desktop';
+import { computeUnreadBadgeCount } from './lib/unreadBadge';
 import { useAppStore } from './store/useAppStore';
 import { useRef } from 'react';
 
@@ -50,8 +53,33 @@ function App() {
     setActiveChannel,
     setActiveServer,
     servers,
-    soundboardToast
+    soundboardToast,
+    messagesByChannel,
+    readStates,
+    activeChannelId,
+    dms
   } = useAppStore();
+
+  // Sync unread badge to document.title & Web Badging API (iOS PWA / Chrome / Desktop)
+  useEffect(() => {
+    const count = computeUnreadBadgeCount({
+      messagesByChannel,
+      activeChannelId,
+      readStates,
+      dms,
+      currentUser
+    });
+    document.title = count > 0 ? `(${count}) Дисковод` : 'Дисковод';
+    const nav = navigator as Navigator & {
+      setAppBadge?: (contents?: number) => Promise<void>;
+      clearAppBadge?: () => Promise<void>;
+    };
+    if (count > 0) {
+      nav.setAppBadge?.(count).catch(() => {});
+    } else {
+      nav.clearAppBadge?.().catch(() => {});
+    }
+  }, [messagesByChannel, activeChannelId, readStates, dms, currentUser]);
 
   const [viewportBox, setViewportBox] = useState<{ height: number; offsetTop: number } | null>(null);
   const [chatDragX, setChatDragX] = useState<number | null>(null);
@@ -510,6 +538,8 @@ function App() {
       <ShortcutsModal />
       <IncomingCallOverlay />
       <VoicePipOverlay />
+      <MobileVoiceBar />
+      <MediaLightbox />
       {soundboardToast && (
         <div className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-[295] px-4 py-2 rounded-full bg-[#15161a]/95 border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.65)] flex items-center gap-2 text-sm text-gray-100 pointer-events-none animate-popout-in">
           <span className="text-base leading-none">{soundboardToast.emoji}</span>

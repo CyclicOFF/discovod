@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   BarChart2,
   Bell,
@@ -299,13 +300,27 @@ export function ChatArea() {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [emojiQuery, setEmojiQuery] = useState<string | null>(null);
 
-  // Voice message recording
+  // Voice message recording (hybrid hold-to-record + lock + live waveform)
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [isRecordLocked, setIsRecordLocked] = useState(false);
+  const [recordSlideX, setRecordSlideX] = useState(0);
+  const [recordSlideY, setRecordSlideY] = useState(0);
+  const [waveformBars, setWaveformBars] = useState<number[]>(() => Array(18).fill(0.18));
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordCanceledRef = useRef(false);
+  const recordTouchRef = useRef<{ startX: number; startY: number; startAt: number; locked: boolean } | null>(null);
+  const recordAudioCtxRef = useRef<AudioContext | null>(null);
+  const recordRafRef = useRef<number | null>(null);
+  const skipNextMicClickRef = useRef(false);
+
+  // Scroll-to-bottom FAB state
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0);
+  const isScrolledUpRef = useRef(false);
+  const lastSeenMsgIdRef = useRef<string | undefined>(undefined);
 
   // Poll modal
   const [pollOpen, setPollOpen] = useState(false);
@@ -437,15 +452,25 @@ export function ChatArea() {
       setMentionQuery(null);
       setActiveThreadId(null);
       setThreadInput('');
+      setIsScrolledUp(false);
+      isScrolledUpRef.current = false;
+      setUnreadBelowCount(0);
+      lastSeenMsgIdRef.current = undefined;
       setTimeout(() => scrollMessagesToBottom(false), 0);
     }
   }, [activeChannelId]);
 
-  // Auto-scroll when a new message arrives at bottom
+  // Auto-scroll when a new message arrives at bottom (or bump FAB badge if user scrolled up)
   const lastMsgId = messages[messages.length - 1]?.id;
   useEffect(() => {
-    if (!loadingOlder) {
-      scrollMessagesToBottom(true);
+    if (!loadingOlder && lastMsgId) {
+      const prevLast = lastSeenMsgIdRef.current;
+      lastSeenMsgIdRef.current = lastMsgId;
+      if (isScrolledUpRef.current && prevLast && prevLast !== lastMsgId) {
+        setUnreadBelowCount((c) => c + 1);
+      } else {
+        scrollMessagesToBottom(true);
+      }
     }
   }, [lastMsgId, loadingOlder]);
 
@@ -804,11 +829,23 @@ export function ChatArea() {
     socketClient.votePoll(activeChannelId, messageId, optionId);
   };
 
-  const startVoiceRecording = async () => {
+  const cleanupRecordAudio = () => {
+    if (recordRafRef.current !== null) {
+      cancelAnimationFrame(recordRafRef.current);
+      recordRafRef.current = null;
+    }
+    if (recordAudioCtxRef.current) {
+      recordAudioCtxRef.current.close().catch(() => {});
+      recordAudioCtxRef.current = null;
+    }
+    setWaveformBars(Array(18).fill(0.18));
+  };
+
+  const startVoiceRecording = async (startLocked = true) => {
     if (!activeChannelId || isRecording) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
       const mimeType = candidates.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m));
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
 
@@ -816,18 +853,51 @@ export function ChatArea() {
       recordChunksRef.current = [];
       mediaRecorderRef.current = recorder;
 
+      // Live waveform analyser
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          recordAudioCtxRef.current = ctx;
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          src.connect(analyser);
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          const tick = () => {
+            if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return;
+            analyser.getByteFrequencyData(data);
+            const bars: number[] = [];
+            for (let i = 0; i < 18; i++) {
+              const v = data[i % data.length] / 255;
+              bars.push(Math.max(0.15, Math.min(1, v * 1.15)));
+            }
+            setWaveformBars(bars);
+            recordRafRef.current = requestAnimationFrame(tick);
+          };
+          recordRafRef.current = requestAnimationFrame(tick);
+        }
+      } catch {
+        // ignore waveform errors
+      }
+
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
       };
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        cleanupRecordAudio();
         if (recordTimerRef.current) {
           clearInterval(recordTimerRef.current);
           recordTimerRef.current = null;
         }
         setIsRecording(false);
+        setIsRecordLocked(false);
         setRecordSeconds(0);
+        setRecordSlideX(0);
+        setRecordSlideY(0);
+        recordTouchRef.current = null;
 
         if (recordCanceledRef.current || recordChunksRef.current.length === 0) {
           recordChunksRef.current = [];
@@ -835,7 +905,7 @@ export function ChatArea() {
         }
 
         const type = recorder.mimeType || 'audio/webm';
-        const ext = type.includes('ogg') ? 'ogg' : 'webm';
+        const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
         const blob = new Blob(recordChunksRef.current, { type });
         recordChunksRef.current = [];
         const file = new File([blob], `voice-${Date.now()}.${ext}`, { type });
@@ -854,11 +924,15 @@ export function ChatArea() {
 
       recorder.start();
       setIsRecording(true);
+      setIsRecordLocked(startLocked);
       setRecordSeconds(0);
+      setRecordSlideX(0);
+      setRecordSlideY(0);
       recordTimerRef.current = setInterval(() => {
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch (err) {
+      cleanupRecordAudio();
       console.warn('Microphone unavailable for voice message:', err);
     }
   };
@@ -867,6 +941,64 @@ export function ChatArea() {
     recordCanceledRef.current = cancel;
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecordAudio();
+      setIsRecording(false);
+      setIsRecordLocked(false);
+      setRecordSlideX(0);
+      setRecordSlideY(0);
+      recordTouchRef.current = null;
+    }
+  };
+
+  const handleMicTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (!t) return;
+    skipNextMicClickRef.current = true;
+    recordTouchRef.current = { startX: t.clientX, startY: t.clientY, startAt: Date.now(), locked: false };
+    if (!isRecording) {
+      startVoiceRecording(false);
+    }
+  };
+
+  const handleMicTouchMove = (e: React.TouchEvent) => {
+    const tr = recordTouchRef.current;
+    if (!tr || tr.locked || isRecordLocked) return;
+    const t = e.touches[0];
+    if (!t) return;
+    const dx = Math.min(0, t.clientX - tr.startX);
+    const dy = Math.min(0, t.clientY - tr.startY);
+    setRecordSlideX(dx);
+    setRecordSlideY(dy);
+    if (dx < -95) {
+      navigator.vibrate?.(15);
+      tr.locked = true;
+      stopVoiceRecording(true);
+    } else if (dy < -70) {
+      navigator.vibrate?.(12);
+      tr.locked = true;
+      setIsRecordLocked(true);
+      setRecordSlideX(0);
+      setRecordSlideY(0);
+    }
+  };
+
+  const handleMicTouchEnd = () => {
+    const tr = recordTouchRef.current;
+    if (!tr) return;
+    if (tr.locked || isRecordLocked) {
+      recordTouchRef.current = null;
+      return;
+    }
+    const heldMs = Date.now() - tr.startAt;
+    recordTouchRef.current = null;
+    if (heldMs < 300) {
+      // Quick tap switches to locked recording mode
+      setIsRecordLocked(true);
+      setRecordSlideX(0);
+      setRecordSlideY(0);
+    } else if (isRecording) {
+      stopVoiceRecording(false);
     }
   };
 
@@ -1451,62 +1583,58 @@ export function ChatArea() {
                 <Users className="w-5 h-5" />
               </button>
             )}
-            {!isDm && (
-              <button
-                type="button"
-                onClick={() => setSearchOpen((v) => !v)}
-                aria-label="Поиск"
-                className="md:hidden flex items-center hover:text-white cursor-pointer p-1"
-              >
-                <Search className="w-5 h-5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              aria-label="Поиск"
+              className="md:hidden flex items-center hover:text-white cursor-pointer p-1"
+            >
+              <Search className="w-5 h-5" />
+            </button>
 
             <form onSubmit={handleSearchSubmit} className="relative hidden sm:block">
-              {!isDm && (
-                <>
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Поиск"
-                    className="bg-[var(--bg-tertiary)] text-xs text-[var(--text-normal)] pl-2.5 pr-7 py-1 rounded-[4px] w-36 focus:w-52 transition-all outline-none"
-                  />
-                  <button type="submit" className="absolute right-1.5 top-1 text-discord-gray-400 hover:text-white cursor-pointer">
-                    <Search className="w-3.5 h-3.5" />
-                  </button>
-                  {!searchOpen && searchFromCandidates.length > 0 && (
-                    <div className="absolute right-0 top-8 w-64 bg-[#1e1f22] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] p-1.5 z-50 flex flex-col gap-0.5">
-                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400">
-                        Пользователи
-                      </div>
-                      {searchFromCandidates.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onMouseDown={(ev) => {
-                            ev.preventDefault();
-                            selectSearchAuthor(u.username);
-                          }}
-                          className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#35373c] text-left cursor-pointer transition-colors"
-                        >
-                          <div className="w-7 h-7 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
-                            {u.avatarUrl ? (
-                              <img src={resolveAssetUrl(u.avatarUrl)} alt={u.displayName} className="w-full h-full object-cover" />
-                            ) : (
-                              (u.displayName || u.username).charAt(0).toUpperCase()
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-white truncate">{u.displayName}</div>
-                            <div className="text-[11px] text-discord-gray-400 truncate">@{u.username}</div>
-                          </div>
-                        </button>
-                      ))}
+              <>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Поиск"
+                  className="bg-[var(--bg-tertiary)] text-xs text-[var(--text-normal)] pl-2.5 pr-7 py-1 rounded-[4px] w-36 focus:w-52 transition-all outline-none"
+                />
+                <button type="submit" className="absolute right-1.5 top-1 text-discord-gray-400 hover:text-white cursor-pointer">
+                  <Search className="w-3.5 h-3.5" />
+                </button>
+                {!searchOpen && searchFromCandidates.length > 0 && (
+                  <div className="absolute right-0 top-8 w-64 bg-[#1e1f22] border border-white/[0.08] rounded-xl shadow-[0_16px_48px_rgba(0,0,0,0.65)] p-1.5 z-50 flex flex-col gap-0.5">
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-discord-gray-400">
+                      Пользователи
                     </div>
-                  )}
-                </>
-              )}
+                    {searchFromCandidates.map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onMouseDown={(ev) => {
+                          ev.preventDefault();
+                          selectSearchAuthor(u.username);
+                        }}
+                        className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#35373c] text-left cursor-pointer transition-colors"
+                      >
+                        <div className="w-7 h-7 rounded-full bg-discord-blue flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+                          {u.avatarUrl ? (
+                            <img src={resolveAssetUrl(u.avatarUrl)} alt={u.displayName} className="w-full h-full object-cover" />
+                          ) : (
+                            (u.displayName || u.username).charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">{u.displayName}</div>
+                          <div className="text-[11px] text-discord-gray-400 truncate">@{u.username}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
             </form>
 
             <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -1797,7 +1925,21 @@ export function ChatArea() {
         })()}
 
         {/* Messages */}
-        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto flex flex-col pt-4 scrollbar-thin">
+        <div className="flex-1 min-h-0 relative flex flex-col">
+        <div
+          ref={messagesContainerRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+            const up = distFromBottom > 220;
+            if (up !== isScrolledUpRef.current) {
+              isScrolledUpRef.current = up;
+              setIsScrolledUp(up);
+              if (!up) setUnreadBelowCount(0);
+            }
+          }}
+          className="flex-1 overflow-y-auto flex flex-col pt-4 scrollbar-thin"
+        >
           {hasMore && (
             <div className="flex justify-center mb-3">
               <button
@@ -1891,6 +2033,27 @@ export function ChatArea() {
           })()}
 
           <div ref={messagesEndRef} className="h-4 flex-shrink-0"></div>
+        </div>
+        {isScrolledUp && (
+          <button
+            type="button"
+            onClick={() => {
+              setUnreadBelowCount(0);
+              isScrolledUpRef.current = false;
+              setIsScrolledUp(false);
+              scrollMessagesToBottom(true);
+            }}
+            aria-label="Прокрутить вниз"
+            className="absolute bottom-3 right-3 md:right-5 z-20 h-9 px-3 rounded-full bg-[#1e1f22]/95 hover:bg-[#2b2d31] border border-white/[0.12] shadow-[0_8px_24px_rgba(0,0,0,0.55)] text-gray-100 flex items-center gap-1.5 text-xs font-semibold cursor-pointer active:scale-95 transition-all animate-popout-in"
+          >
+            {unreadBelowCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#f23f43] text-white text-[10px] font-bold leading-none tabular-nums">
+                {unreadBelowCount}
+              </span>
+            )}
+            <ArrowDown className="w-4 h-4" />
+          </button>
+        )}
         </div>
 
         {/* Input area */}
@@ -2032,33 +2195,71 @@ export function ChatArea() {
               <Plus className="w-4 h-4" />
             </button>
             {isRecording ? (
-              <div className="flex-1 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-sm text-red-400 font-medium">
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-                  <span>Запись голосового...</span>
-                  <span className="tabular-nums text-gray-200">
+              <div className="flex-1 flex items-center justify-between gap-2.5 min-w-0 relative">
+                {!isRecordLocked && (
+                  <div
+                    style={{ transform: `translate3d(0, ${Math.max(-64, recordSlideY * 0.6)}px, 0)` }}
+                    className="md:hidden absolute right-0 -top-14 flex flex-col items-center gap-1 pointer-events-none"
+                  >
+                    <div
+                      className={cn(
+                        'w-9 h-9 rounded-full border flex items-center justify-center shadow-lg transition-colors',
+                        recordSlideY < -45
+                          ? 'bg-discord-blue border-discord-blue text-white'
+                          : 'bg-[#1e1f22] border-white/15 text-gray-200'
+                      )}
+                    >
+                      <Lock className="w-4 h-4" />
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+                  <span className="tabular-nums text-xs font-semibold text-gray-100 flex-shrink-0">
                     {Math.floor(recordSeconds / 60)}:{(recordSeconds % 60).toString().padStart(2, '0')}
                   </span>
+                  <div className="flex items-center gap-[2px] h-5 flex-1 max-w-[120px] min-w-[48px] overflow-hidden">
+                    {waveformBars.map((lvl, idx) => (
+                      <span
+                        key={idx}
+                        style={{ height: `${Math.round(lvl * 18)}px` }}
+                        className="w-[3px] rounded-full bg-red-400/90 transition-[height] duration-75"
+                      />
+                    ))}
+                  </div>
+                  {!isRecordLocked && (
+                    <span
+                      style={{ transform: `translateX(${Math.max(-48, recordSlideX * 0.4)}px)` }}
+                      className={cn(
+                        'md:hidden text-[11px] font-medium truncate ml-auto transition-colors',
+                        recordSlideX < -60 ? 'text-red-400' : 'text-discord-gray-400'
+                      )}
+                    >
+                      ← Отмена
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => stopVoiceRecording(true)}
-                    title="Отменить запись"
-                    className="p-1.5 rounded-md hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => stopVoiceRecording(false)}
-                    title="Отправить голосовое"
-                    className="px-2.5 py-1 rounded-md bg-discord-blue hover:bg-discord-blue-hover text-white text-xs font-semibold flex items-center gap-1 cursor-pointer active:scale-95"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    Отправить
-                  </button>
-                </div>
+                {isRecordLocked && (
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(true)}
+                      title="Отменить запись"
+                      className="p-1.5 rounded-md hover:bg-red-500/20 text-discord-gray-300 hover:text-red-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(false)}
+                      title="Отправить голосовое"
+                      className="px-2.5 py-1 rounded-md bg-discord-blue hover:bg-discord-blue-hover text-white text-xs font-semibold flex items-center gap-1 cursor-pointer active:scale-95"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Отправить</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -2096,7 +2297,7 @@ export function ChatArea() {
                 </button>
                 <button
                   type="button"
-                  onClick={startVoiceRecording}
+                  onClick={() => startVoiceRecording(true)}
                   className="hidden md:flex text-discord-gray-300 hover:text-white cursor-pointer items-center flex-shrink-0"
                   title="Записать голосовое сообщение"
                 >
@@ -2209,7 +2410,7 @@ export function ChatArea() {
                 </div>
               )}
             </div>
-            {!isRecording && (
+            {!(isRecording && isRecordLocked) && (
               inputValue.trim() || pendingFiles.length > 0 ? (
                 <button
                   type="button"
@@ -2222,9 +2423,22 @@ export function ChatArea() {
               ) : (
                 <button
                   type="button"
-                  onClick={startVoiceRecording}
+                  onTouchStart={handleMicTouchStart}
+                  onTouchMove={handleMicTouchMove}
+                  onTouchEnd={handleMicTouchEnd}
+                  onTouchCancel={handleMicTouchEnd}
+                  onClick={() => {
+                    if (skipNextMicClickRef.current) {
+                      skipNextMicClickRef.current = false;
+                      return;
+                    }
+                    startVoiceRecording(true);
+                  }}
                   aria-label="Записать голосовое"
-                  className="md:hidden text-discord-gray-300 hover:text-white flex items-center justify-center flex-shrink-0 cursor-pointer p-1"
+                  className={cn(
+                    'md:hidden flex items-center justify-center flex-shrink-0 cursor-pointer p-1.5 rounded-full touch-none select-none transition-all',
+                    isRecording ? 'bg-red-500 text-white scale-125 shadow-lg' : 'text-discord-gray-300 hover:text-white'
+                  )}
                 >
                   <Mic className="w-5 h-5" />
                 </button>
@@ -2391,7 +2605,9 @@ export function ChatArea() {
                     className="p-2.5 rounded bg-[#313338] hover:bg-[#383a40] cursor-pointer border border-[#1e1f22]"
                   >
                     <div className="flex items-center justify-between text-[11px] text-discord-gray-400 mb-1">
-                      <span className="font-medium text-gray-300">#{ch?.name || res.channelId}</span>
+                      <span className="font-medium text-gray-300">
+                        {isDm ? `ЛС • ${channelName}` : `#${ch?.name || res.channelId}`}
+                      </span>
                       <span>{formatMessageTimestamp(res.createdAt, res.timestamp)}</span>
                     </div>
                     <div className="text-xs font-semibold text-white mb-0.5">{res.author?.name}</div>

@@ -1,11 +1,30 @@
 import { useEffect, useState } from 'react';
 import { Copy, Minus, Square, X } from 'lucide-react';
 import { isTauri } from '../../lib/desktop';
+import { computeUnreadBadgeCount } from '../../lib/unreadBadge';
 import { useAppStore } from '../../store/useAppStore';
 
 export function DesktopTitlebar() {
-  const { activeServerId, activeChannelId, activeDmId, servers, dms, users, currentUser } = useAppStore();
+  const {
+    activeServerId,
+    activeChannelId,
+    activeDmId,
+    servers,
+    dms,
+    users,
+    currentUser,
+    messagesByChannel,
+    readStates
+  } = useAppStore();
   const [maximized, setMaximized] = useState(false);
+
+  const unreadCount = computeUnreadBadgeCount({
+    messagesByChannel,
+    activeChannelId,
+    readStates,
+    dms,
+    currentUser
+  });
 
   const tauri = isTauri();
 
@@ -88,6 +107,11 @@ export function DesktopTitlebar() {
         <span data-tauri-drag-region className="text-xs font-semibold text-gray-300 truncate pointer-events-none">
           Дисковод
         </span>
+        {unreadCount > 0 && (
+          <span className="px-1.5 py-0.5 rounded-full bg-[#f23f43] text-[10px] font-bold text-white leading-none tabular-nums pointer-events-none">
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>
+        )}
       </div>
 
       <div data-tauri-drag-region className="text-xs text-discord-gray-400 truncate px-4 pointer-events-none">

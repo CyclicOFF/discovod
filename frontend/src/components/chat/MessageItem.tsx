@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, BarChart2, Bookmark, Check, Copy, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, Play, SmilePlus, Star, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowRight, BarChart2, Bookmark, Check, Copy, CornerUpLeft, Download, FileText, Forward, MessageSquare, Pencil, PhoneCall, PhoneMissed, Pin, Play, SmilePlus, Star, Trash2 } from 'lucide-react';
 import { cn, formatMessageTimeOnly, formatMessageTimestamp } from '../../lib/utils';
 import { resolveAssetUrl } from '../../lib/api';
 import type { ServerEmoji } from '../../lib/api';
 import { voiceManager } from '../../lib/webrtc';
 import { useAppStore } from '../../store/useAppStore';
-import type { Message } from '../../store/useAppStore';
+import type { LightboxItem, Message } from '../../store/useAppStore';
 import { MarkdownContent } from './MarkdownContent';
 import { EmojiPicker } from './EmojiPicker';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
@@ -77,13 +77,11 @@ export function MessageItem({
   onContextMenu,
   onLongPress
 }: MessageProps) {
-  const { setUserPopout, users, servers, activeServerId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif, relationships } = useAppStore();
+  const { setUserPopout, users, servers, activeServerId, activeChannelId, currentUser, fontSize, compactMode, activeVoiceChannelId, bookmarkedIds, toggleBookmark, favoriteGifs, toggleFavoriteGif, relationships, openLightbox } = useAppStore();
   const [showBlocked, setShowBlocked] = useState(false);
   const [editValue, setEditValue] = useState(message.content || '');
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
   const pickerOpen = Boolean(pickerAnchor);
-  const [lightboxUrl, setLightboxUrl] = useState<{ url: string; name: string } | null>(null);
-  const [lightboxZoom, setLightboxZoom] = useState<1 | 1.75 | 2.5>(1);
   const [playingYoutubeId, setPlayingYoutubeId] = useState<string | null>(null);
   const [msgCtx, setMsgCtx] = useState<{ x: number; y: number } | null>(null);
   const [swipeX, setSwipeX] = useState(0);
@@ -94,6 +92,33 @@ export function MessageItem({
   const swipeXRef = useRef(0);
   const swipeVibratedRef = useRef(false);
 
+  const openChannelImage = (clickedUrl: string, clickedName: string) => {
+    const chMsgs = activeChannelId ? (useAppStore.getState().messagesByChannel[activeChannelId] || []) : [];
+    const items: LightboxItem[] = [];
+    for (const m of chMsgs) {
+      if (m.type === 'divider') continue;
+      const authorName = m.author?.name || 'Пользователь';
+      const ts = formatMessageTimestamp(m.createdAt, m.timestamp);
+      for (const att of m.attachments || []) {
+        if (att.mimeType?.startsWith('image/')) {
+          const url = resolveAssetUrl(att.url) || att.url;
+          items.push({ url, name: att.name, authorName, timestamp: ts });
+        }
+      }
+      for (const em of m.embeds || []) {
+        if (em.image) {
+          items.push({ url: em.image, name: em.title || 'preview', authorName, timestamp: ts });
+        }
+      }
+    }
+    const idx = items.findIndex((it) => it.url === clickedUrl);
+    if (idx >= 0) {
+      openLightbox(items, idx);
+    } else {
+      openLightbox([{ url: clickedUrl, name: clickedName, authorName: message.author?.name, timestamp: formatMessageTimestamp(message.createdAt, message.timestamp) }], 0);
+    }
+  };
+
   const clearLongPress = () => {
     if (longPressTimerRef.current) {
       clearTimeout(longPressTimerRef.current);
@@ -101,18 +126,6 @@ export function MessageItem({
     }
     longPressStartRef.current = null;
   };
-
-  useEffect(() => {
-    if (!lightboxUrl) {
-      setLightboxZoom(1);
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxUrl(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxUrl]);
 
   useEffect(() => {
     if (!msgCtx) return;
@@ -799,7 +812,7 @@ export function MessageItem({
               <img
                 src={url}
                 alt={att.name}
-                onClick={() => setLightboxUrl({ url, name: att.name })}
+                onClick={() => openChannelImage(url, att.name)}
                 className={cn(
                   'cursor-zoom-in bg-[#1e1f22]',
                   isGrid
@@ -959,7 +972,7 @@ export function MessageItem({
                 <img
                   src={em.image}
                   alt={em.title || ''}
-                  onClick={() => setLightboxUrl({ url: em.image!, name: em.title || 'preview' })}
+                  onClick={() => openChannelImage(em.image!, em.title || 'preview')}
                   className="max-w-full max-h-[240px] rounded object-cover cursor-zoom-in"
                 />
               )}
@@ -1070,67 +1083,6 @@ export function MessageItem({
           })}
         </div>
       )}
-
-      {/* Lightbox */}
-      {lightboxUrl &&
-        createPortal(
-          <div
-            onClick={() => setLightboxUrl(null)}
-            className="fixed inset-0 z-[320] bg-black/90 backdrop-blur-[2px] flex flex-col items-center justify-center p-6 animate-backdrop-in"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute top-4 right-4 flex items-center gap-2 z-10"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  setLightboxZoom((z) => (z === 1 ? 1.75 : z === 1.75 ? 2.5 : 1))
-                }
-                title="Масштаб"
-                className="h-9 px-3 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer border border-white/10"
-              >
-                {lightboxZoom > 1 ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
-                <span>{lightboxZoom}x</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLightboxUrl(null)}
-                title="Закрыть (ESC)"
-                className="w-9 h-9 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer border border-white/10"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="max-w-[92vw] max-h-[82vh] overflow-auto flex items-center justify-center">
-              <img
-                src={lightboxUrl.url}
-                alt={lightboxUrl.name}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxZoom((z) => (z === 1 ? 1.75 : z === 1.75 ? 2.5 : 1));
-                }}
-                style={{
-                  transform: `scale(${lightboxZoom})`,
-                  transformOrigin: 'center center'
-                }}
-                className={cn(
-                  'max-w-[90vw] max-h-[80vh] object-contain rounded shadow-2xl transition-transform duration-200',
-                  lightboxZoom > 1 ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                )}
-              />
-            </div>
-            <div className="mt-3 flex items-center gap-4 text-sm text-gray-300" onClick={(e) => e.stopPropagation()}>
-              <a href={lightboxUrl.url} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">
-                Открыть оригинал
-              </a>
-              <a href={lightboxUrl.url} download={lightboxUrl.name} className="hover:text-white hover:underline flex items-center gap-1">
-                <Download className="w-4 h-4" /> Скачать
-              </a>
-            </div>
-          </div>,
-          document.body
-        )}
 
       {/* Message Right-Click Context Menu */}
       {msgCtx &&

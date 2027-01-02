@@ -326,6 +326,13 @@ export interface SoundboardToast {
   ts: number;
 }
 
+export interface LightboxItem {
+  url: string;
+  name: string;
+  authorName?: string;
+  timestamp?: string;
+}
+
 export interface ServerSettingsState {
   serverId: string;
   tab?: 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'emojis' | 'stickers' | 'soundboard';
@@ -404,6 +411,11 @@ interface AppState {
   profileModalUserId: string | null;
   profileModalInitialTab: 'about' | 'servers';
   setProfileModalUserId: (userId: string | null, tab?: 'about' | 'servers') => void;
+
+  lightbox: { items: LightboxItem[]; index: number } | null;
+  openLightbox: (items: LightboxItem[], index: number) => void;
+  closeLightbox: () => void;
+  setLightboxIndex: (index: number) => void;
 
   userActivities: Record<string, UserActivity>;
   setUserActivities: (activities: Record<string, UserActivity>) => void;
@@ -858,6 +870,19 @@ export const useAppStore = create<AppState>((set) => ({
 
   serverSettings: null,
   setServerSettings: (settings) => set({ serverSettings: settings }),
+
+  lightbox: null,
+  openLightbox: (items, index) =>
+    set({
+      lightbox: items.length > 0 ? { items, index: Math.max(0, Math.min(index, items.length - 1)) } : null
+    }),
+  closeLightbox: () => set({ lightbox: null }),
+  setLightboxIndex: (index) =>
+    set((state) => {
+      if (!state.lightbox) return {};
+      const clamped = Math.max(0, Math.min(index, state.lightbox.items.length - 1));
+      return { lightbox: { ...state.lightbox, index: clamped } };
+    }),
 
   userPopout: null,
   setUserPopout: (popout) => set({ userPopout: popout }),

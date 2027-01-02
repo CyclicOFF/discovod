@@ -1,6 +1,7 @@
 import { useAppStore } from '../store/useAppStore';
 import { socketClient } from './socket';
 import { voiceManager } from './webrtc';
+import { computeUnreadBadgeCount } from './unreadBadge';
 
 export const DESKTOP_RELEASES_URL = 'https://github.com/CyclicOFF/discovod/releases/latest';
 
@@ -262,29 +263,8 @@ export function initDesktopBridge(
       let lastShareGame = useAppStore.getState().desktopPrefs.shareGameActivity;
       let lastBadgeCount = -1;
 
-      const computeUnreadBadge = () => {
-        const s = useAppStore.getState();
-        let count = 0;
-        const myId = s.currentUser?.id;
-        const uname = s.currentUser?.username?.toLowerCase();
-        for (const [chId, msgs] of Object.entries(s.messagesByChannel)) {
-          if (chId === s.activeChannelId) continue;
-          const lastRead = s.readStates[chId] || 0;
-          const isDm = s.dms.some((d) => d.id === chId);
-          for (const m of msgs) {
-            if (m.type === 'divider' || (m.createdAt || 0) <= lastRead) continue;
-            if (m.authorId && myId && m.authorId === myId) continue;
-            const txt = (m.content || '').toLowerCase();
-            if (isDm || txt.includes('@everyone') || (uname && txt.includes(`@${uname}`))) {
-              count++;
-            }
-          }
-        }
-        return count;
-      };
-
       const syncBadge = async () => {
-        const nextCount = computeUnreadBadge();
+        const nextCount = computeUnreadBadgeCount(useAppStore.getState());
         if (nextCount === lastBadgeCount) return;
         lastBadgeCount = nextCount;
         try {
